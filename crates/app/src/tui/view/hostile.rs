@@ -6,6 +6,8 @@
 use ratatui::buffer::Buffer;
 
 /// Hostile text with a visible `marker`, as a PR author could write it.
+/// Pick markers the interface never draws on its own, such as `«ti»`, so a
+/// marker can't be found on screen by accident.
 /// The invisible characters come first, so they survive even in narrow,
 /// truncated columns: bidi override, zero-width and tag characters. Then the
 /// marker, then an OSC 52 clipboard write, a screen clear, CR/LF and a C1 CSI.
