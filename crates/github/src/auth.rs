@@ -1,6 +1,9 @@
 //! Credential discovery, modelled as a *chain of responsibility*: each
 //! [`TokenSource`] either yields a token or defers to the next one.
 
+use std::process::Stdio;
+use std::time::Duration;
+
 use async_trait::async_trait;
 use secrecy::SecretString;
 use secrecy::zeroize::Zeroizing;
@@ -42,13 +45,23 @@ impl TokenSource for EnvTokenSource {
 #[derive(Debug)]
 pub struct GhCliTokenSource {
     program: String,
+    timeout: Duration,
 }
 
 impl GhCliTokenSource {
+    /// `gh auth token` answers from local config; a few seconds is plenty.
+    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
     pub fn new(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
+            timeout: Self::DEFAULT_TIMEOUT,
         }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
@@ -65,11 +78,19 @@ impl TokenSource for GhCliTokenSource {
     }
 
     async fn token(&self) -> Option<SecretString> {
-        let output = tokio::process::Command::new(&self.program)
+        let command = tokio::process::Command::new(&self.program)
             .args(["auth", "token"])
-            .output()
-            .await
-            .ok()?;
+            .stdin(Stdio::null())
+            // Dropping the future on timeout kills the child.
+            .kill_on_drop(true)
+            .output();
+        let output = match tokio::time::timeout(self.timeout, command).await {
+            Ok(result) => result.ok()?,
+            Err(_) => {
+                tracing::warn!(program = %self.program, timeout = ?self.timeout, "`auth token` timed out");
+                return None;
+            }
+        };
         if !output.status.success() {
             return None;
         }
@@ -149,6 +170,24 @@ mod tests {
         ]);
         let token = chain.token().await.unwrap();
         assert_eq!(token.expose_secret(), "second");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hanging_cli_times_out() {
+        let dir = std::env::temp_dir().join(format!("revu-gh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("gh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, executable).unwrap();
+
+        let source = GhCliTokenSource::new(script.to_str().unwrap())
+            .with_timeout(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        assert!(source.token().await.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
