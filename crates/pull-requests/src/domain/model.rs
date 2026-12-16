@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use revu_kernel::{PullRequestRef, WebUrl};
 
 /// Which slice of open pull requests the inbox shows.
@@ -63,7 +63,7 @@ pub struct PullRequestSummary {
     pub author: String,
     pub url: WebUrl,
     pub is_draft: bool,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     pub additions: u32,
     pub deletions: u32,
     /// `None` when the repository doesn't require reviews.

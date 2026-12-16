@@ -112,7 +112,7 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeDelta, Utc};
+    use jiff::{SignedDuration, Timestamp};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
@@ -149,7 +149,7 @@ mod tests {
             author: "octocat".into(),
             url: WebUrl::parse("https://github.com/acme/api", "github.com").unwrap(),
             is_draft,
-            updated_at: Utc::now() - TimeDelta::hours(3),
+            updated_at: Timestamp::now() - SignedDuration::from_hours(3),
             additions: 120,
             deletions: 7,
             review_decision: decision,

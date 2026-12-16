@@ -1,4 +1,4 @@
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 /// Make untrusted text (PR titles, logins, server messages, agent output)
 /// safe to draw. Drops:
@@ -56,11 +56,11 @@ fn is_hidden(c: char) -> bool {
 }
 
 /// Compact age, as in "5m", "3h", "2d", "3w", "4mo", "1y".
-pub fn age(since: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    let elapsed = (now - since).max(TimeDelta::zero());
-    let minutes = elapsed.num_minutes();
-    let hours = elapsed.num_hours();
-    let days = elapsed.num_days();
+pub fn age(since: Timestamp, now: Timestamp) -> String {
+    let elapsed = now.duration_since(since).max(SignedDuration::ZERO);
+    let minutes = elapsed.as_mins();
+    let hours = elapsed.as_hours();
+    let days = hours / 24;
     match () {
         _ if minutes < 1 => "now".to_owned(),
         _ if hours < 1 => format!("{minutes}m"),
@@ -100,16 +100,17 @@ mod tests {
 
     #[test]
     fn formats_ages() {
-        let now = Utc::now();
+        let now = Timestamp::now();
+        let days = |n: i64| SignedDuration::from_hours(24 * n);
         let cases = [
-            (TimeDelta::seconds(20), "now"),
-            (TimeDelta::minutes(5), "5m"),
-            (TimeDelta::hours(3), "3h"),
-            (TimeDelta::days(2), "2d"),
-            (TimeDelta::days(21), "3w"),
-            (TimeDelta::days(125), "4mo"),
-            (TimeDelta::days(800), "2y"),
-            (TimeDelta::minutes(-5), "now"),
+            (SignedDuration::from_secs(20), "now"),
+            (SignedDuration::from_mins(5), "5m"),
+            (SignedDuration::from_hours(3), "3h"),
+            (days(2), "2d"),
+            (days(21), "3w"),
+            (days(125), "4mo"),
+            (days(800), "2y"),
+            (SignedDuration::from_mins(-5), "now"),
         ];
         for (elapsed, expected) in cases {
             assert_eq!(age(now - elapsed, now), expected, "{elapsed}");

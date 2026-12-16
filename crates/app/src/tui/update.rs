@@ -70,7 +70,6 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use crossterm::event::KeyEvent;
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary};
@@ -93,7 +92,7 @@ mod tests {
             )
             .unwrap(),
             is_draft: false,
-            updated_at: Utc::now(),
+            updated_at: jiff::Timestamp::now(),
             additions: 1,
             deletions: 1,
             review_decision: None,
