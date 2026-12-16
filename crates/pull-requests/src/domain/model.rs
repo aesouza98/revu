@@ -35,6 +35,16 @@ pub enum ReviewDecision {
     ReviewRequired,
 }
 
+/// The combined result of the checks and commit statuses on a pull
+/// request's latest commit, as GitHub's status rollup reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiStatus {
+    Passed,
+    Failed,
+    /// Still running, or expected but not reported yet.
+    Running,
+}
+
 /// What one inbox filter found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InboxPage {
@@ -68,4 +78,6 @@ pub struct PullRequestSummary {
     pub deletions: u32,
     /// `None` when the repository doesn't require reviews.
     pub review_decision: Option<ReviewDecision>,
+    /// `None` when the latest commit has no checks or statuses.
+    pub ci: Option<CiStatus>,
 }
