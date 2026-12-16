@@ -3,6 +3,7 @@ name = "revu"
 description = "Review GitHub pull requests from your terminal, with an AI co-reviewer"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 default-run = "revu"
 

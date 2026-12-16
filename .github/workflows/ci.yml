@@ -84,6 +84,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
 
+  # The oldest Rust we support: keep in step with `rust-version` in Cargo.toml.
+  msrv:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
   # Known vulnerabilities in the dependency tree (RustSec advisory database).
   audit:
     needs: changes
@@ -101,7 +114,7 @@ jobs:
   # runner.
   ci:
     if: always()
-    needs: [changes, fmt, clippy, test, audit]
+    needs: [changes, fmt, clippy, test, msrv, audit]
     runs-on: ubuntu-latest
     steps:
       - env:

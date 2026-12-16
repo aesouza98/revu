@@ -14,7 +14,7 @@
 
 ## Requirements
 
-- Rust 1.85+ (edition 2024)
+- Rust 1.88+ (edition 2024)
 - A GitHub token: `revu` uses `$GITHUB_TOKEN`, `$GH_TOKEN` or your [`gh`](https://cli.github.com/) login, in that order
 - Optional, for the AI assistant: [Claude Code](https://code.claude.com) (`claude`) on your `PATH`
 
