@@ -28,7 +28,12 @@ impl GithubClient {
         Self::with_token(&token, API_URL)
     }
 
+    /// `base_url` must be https: the token is never sent in clear text.
     pub fn with_token(token: &str, base_url: impl Into<String>) -> Result<Self, GithubError> {
+        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        if !base_url.starts_with("https://") || base_url.len() == "https://".len() {
+            return Err(GithubError::InsecureUrl(base_url));
+        }
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|_| GithubError::InvalidToken)?;
         auth.set_sensitive(true);
@@ -48,11 +53,10 @@ impl GithubClient {
             .user_agent(concat!("revu/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .timeout(Duration::from_secs(30))
+            // Also covers redirects: never follow one to plain http.
+            .https_only(true)
             .build()?;
-        Ok(Self {
-            http,
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
-        })
+        Ok(Self { http, base_url })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, GithubError> {
@@ -287,6 +291,25 @@ fn parse_next_link(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_url_must_be_https() {
+        for insecure in [
+            "http://api.github.com",
+            "api.github.com",
+            "ftp://x",
+            "https://",
+        ] {
+            assert!(
+                matches!(
+                    GithubClient::with_token("t", insecure),
+                    Err(GithubError::InsecureUrl(_))
+                ),
+                "{insecure:?} should be refused"
+            );
+        }
+        assert!(GithubClient::with_token("t", "https://ghe.example/api/v3").is_ok());
+    }
 
     #[test]
     fn tokens_that_cannot_be_a_header_are_rejected() {

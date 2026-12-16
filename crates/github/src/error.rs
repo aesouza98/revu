@@ -10,6 +10,8 @@ pub enum GithubError {
     NotFound(String),
     #[error("{0}")]
     Rejected(String),
+    #[error("the GitHub API URL must use https: {0}")]
+    InsecureUrl(String),
     #[error("refusing to send GitHub credentials to {0}")]
     ForeignUrl(String),
     #[error("GitHub API rate limit exceeded")]
