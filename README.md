@@ -36,8 +36,22 @@ cargo run --release
 - **Classic token**, if you review across many organizations: `repo` scope (`public_repo` if you only review
   public repositories).
 
-Then run `GITHUB_TOKEN=<token> revu`. `revu` sends the token only over HTTPS to the GitHub API and never
-writes it to its log.
+Don't type the token on the command line (`GITHUB_TOKEN=ghp_… revu`): it stays in your shell history.
+Either let `gh` store it in your system keychain:
+
+```sh
+gh auth login --with-token   # paste the token, then Ctrl+D
+revu
+```
+
+or read it without echoing it, for the current shell session only:
+
+```sh
+read -rs GITHUB_TOKEN && export GITHUB_TOKEN   # paste the token, then Enter
+revu
+```
+
+`revu` sends the token only over HTTPS to the GitHub API and never writes it to its log.
 
 ## Security
 
