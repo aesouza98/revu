@@ -30,7 +30,7 @@ fragment PrFields on PullRequest {
 
 #[derive(Debug, Clone)]
 pub struct GithubPullRequests {
-    client: GithubClient,
+    pub(super) client: GithubClient,
 }
 
 impl GithubPullRequests {
@@ -100,12 +100,13 @@ fn search_query(filter: InboxFilter) -> String {
     format!("is:pr is:open archived:false {qualifiers} sort:updated-desc")
 }
 
-fn to_domain_error(error: GithubError) -> PullRequestError {
+pub(super) fn to_domain_error(error: GithubError) -> PullRequestError {
     match error {
         GithubError::NoCredentials(_) | GithubError::InvalidToken | GithubError::Unauthorized => {
             PullRequestError::Unauthorized(error.to_string())
         }
         GithubError::RateLimited => PullRequestError::RateLimited,
+        GithubError::NotFound(what) => PullRequestError::NotFound(what),
         other => PullRequestError::Provider(other.to_string()),
     }
 }
@@ -144,7 +145,7 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
     })
 }
 
-fn review_decision(value: &str) -> Option<ReviewDecision> {
+pub(super) fn review_decision(value: &str) -> Option<ReviewDecision> {
     match value {
         "APPROVED" => Some(ReviewDecision::Approved),
         "CHANGES_REQUESTED" => Some(ReviewDecision::ChangesRequested),
