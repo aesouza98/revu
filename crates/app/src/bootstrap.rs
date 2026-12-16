@@ -1,0 +1,36 @@
+//! Composition root: the only place that knows concrete adapters.
+
+use std::fmt;
+use std::sync::Arc;
+
+use anyhow::Context;
+use revu_github::{ChainTokenSource, GithubClient};
+use revu_pull_requests::adapter::GithubPullRequests;
+use revu_pull_requests::domain::PullRequestService;
+use revu_pull_requests::port::inbound::BrowsePullRequests;
+
+/// The use cases the UI depends on, as inbound-port trait objects.
+#[derive(Clone)]
+pub struct Services {
+    pub inbox: Arc<dyn BrowsePullRequests>,
+}
+
+impl fmt::Debug for Services {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Services").finish_non_exhaustive()
+    }
+}
+
+/// Build the adapters and inject them into the feature services.
+pub async fn wire() -> anyhow::Result<Services> {
+    let github = GithubClient::connect(&ChainTokenSource::default_chain())
+        .await
+        .context("could not connect to GitHub")?;
+
+    let pull_requests = Arc::new(GithubPullRequests::new(github));
+    let pull_request_service = Arc::new(PullRequestService::new(pull_requests));
+
+    Ok(Services {
+        inbox: pull_request_service,
+    })
+}

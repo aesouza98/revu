@@ -1,0 +1,139 @@
+use chrono::Utc;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use revu_pull_requests::domain::{PullRequestSummary, ReviewDecision};
+
+use super::{ACCENT, format, spinner};
+use crate::tui::state::{App, InboxTab, LoadState};
+
+pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
+    let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    draw_header(frame, header, app);
+    draw_list(frame, list, app);
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let [brand, tabs] = Layout::horizontal([Constraint::Length(7), Constraint::Min(1)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(" revu ").style(Style::new().fg(Color::Black).bg(ACCENT).bold()),
+        brand,
+    );
+
+    let titles = app.inbox.tabs.iter().enumerate().map(|(i, tab)| {
+        let count = match tab.load {
+            LoadState::Loaded => format!(" ({})", tab.items.len()),
+            _ => String::new(),
+        };
+        format!("{} {}{count}", i + 1, tab.filter.label())
+    });
+    let tabs_widget = Tabs::new(titles)
+        .select(app.inbox.active)
+        .style(Style::new().dark_gray())
+        .highlight_style(Style::new().fg(ACCENT).bold().underlined())
+        .divider("·");
+    frame.render_widget(tabs_widget, tabs);
+}
+
+fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
+    let tab = app.inbox.active();
+    let refreshing = tab.load == LoadState::Loading && !tab.items.is_empty();
+    let title = if refreshing {
+        format!(" {} {} refreshing ", tab.filter.label(), spinner(app))
+    } else {
+        format!(" {} ", tab.filter.label())
+    };
+    let block = Block::bordered()
+        .title(title)
+        .border_style(Style::new().dark_gray());
+
+    if tab.items.is_empty() {
+        let message = empty_message(tab, app);
+        frame.render_widget(
+            Paragraph::new(message)
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+
+    let now = Utc::now();
+    let rows = tab.items.iter().map(|pr| row(pr, now));
+    let widths = [
+        Constraint::Max(28),
+        Constraint::Fill(1),
+        Constraint::Max(16),
+        Constraint::Length(13),
+        Constraint::Length(12),
+        Constraint::Length(4),
+    ];
+    let header = Row::new([
+        "Pull request",
+        "Title",
+        "Author",
+        "Changes",
+        "Review",
+        "Age",
+    ])
+    .style(Style::new().dark_gray().add_modifier(Modifier::BOLD));
+    let table = Table::new(rows, widths)
+        .header(header)
+        .block(block)
+        .column_spacing(2)
+        .row_highlight_style(Style::new().bg(Color::DarkGray).bold())
+        .highlight_symbol("▌");
+    let mut state = TableState::default().with_selected(Some(tab.selected));
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
+    match &tab.load {
+        LoadState::NotLoaded | LoadState::Loading => {
+            Line::from(format!(" {} Loading pull requests…", spinner(app)))
+        }
+        LoadState::Failed(error) => Line::from(vec![
+            Span::raw(format!(" Could not load pull requests: {error}. ")).red(),
+            Span::raw("Press r to retry.").dark_gray(),
+        ]),
+        LoadState::Loaded => {
+            Line::from(" Nothing here: no open pull requests match this filter.").dark_gray()
+        }
+    }
+}
+
+fn row(pr: &PullRequestSummary, now: chrono::DateTime<Utc>) -> Row<'static> {
+    let id = Cell::from(pr.id.to_string()).style(Style::new().fg(ACCENT));
+    let title = if pr.is_draft {
+        Cell::from(Line::from(vec![
+            Span::raw("[draft] ").dark_gray(),
+            Span::raw(pr.title.clone()).dark_gray(),
+        ]))
+    } else {
+        Cell::from(pr.title.clone())
+    };
+    let changes = Cell::from(Line::from(vec![
+        Span::raw(format!("+{}", pr.additions)).green(),
+        Span::raw(" "),
+        Span::raw(format!("−{}", pr.deletions)).red(),
+    ]));
+    Row::new([
+        id,
+        title,
+        Cell::from(pr.author.clone()),
+        changes,
+        review_cell(pr.review_decision),
+        Cell::from(format::age(pr.updated_at, now)).style(Style::new().dark_gray()),
+    ])
+}
+
+fn review_cell(decision: Option<ReviewDecision>) -> Cell<'static> {
+    match decision {
+        Some(ReviewDecision::Approved) => Cell::from("✓ approved").green(),
+        Some(ReviewDecision::ChangesRequested) => Cell::from("✗ changes").red(),
+        Some(ReviewDecision::ReviewRequired) => Cell::from("● pending").yellow(),
+        None => Cell::from("–").dark_gray(),
+    }
+}

@@ -1,0 +1,59 @@
+//! The terminal UI, built on the Elm architecture:
+//!
+//! - [`state`]: everything on screen, as plain data;
+//! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested;
+//! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
+//! - [`view`]: draws the state.
+
+mod effects;
+mod msg;
+mod state;
+mod update;
+mod view;
+
+use std::time::Duration;
+
+use crossterm::event::{Event, EventStream, KeyEventKind};
+use futures::StreamExt;
+use ratatui::DefaultTerminal;
+use tokio::sync::mpsc;
+
+use crate::bootstrap::Services;
+use effects::EffectRunner;
+use msg::Msg;
+use state::App;
+
+/// How often the spinner moves.
+const TICK: Duration = Duration::from_millis(120);
+
+pub async fn run(services: Services) -> anyhow::Result<()> {
+    let mut terminal = ratatui::init();
+    let result = event_loop(&mut terminal, services).await;
+    ratatui::restore();
+    result
+}
+
+async fn event_loop(terminal: &mut DefaultTerminal, services: Services) -> anyhow::Result<()> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let runner = EffectRunner::new(services, tx);
+    let mut app = App::new();
+    runner.run_all(app.start());
+
+    let mut events = EventStream::new();
+    let mut ticker = tokio::time::interval(TICK);
+    while !app.should_quit {
+        terminal.draw(|frame| view::draw(frame, &app))?;
+        let msg = tokio::select! {
+            Some(event) = events.next() => match event? {
+                Event::Key(key) if key.kind == KeyEventKind::Press => Some(Msg::Key(key)),
+                _ => None, // resize and others: just redraw
+            },
+            Some(msg) = rx.recv() => Some(msg),
+            _ = ticker.tick() => Some(Msg::Tick),
+        };
+        if let Some(msg) = msg {
+            runner.run_all(update::update(&mut app, msg));
+        }
+    }
+    Ok(())
+}
