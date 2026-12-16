@@ -150,9 +150,13 @@ We assume the injection will sometimes work, so the defences below limit what th
   Where the platform supports it, revu adds OS-level sandboxing as well.
 - A test starts a session and checks that these paths are refused.
 
-**What the agent can run.**
-- Allowed Bash commands are listed exactly: `git log`, `git show`, `git diff` and `git blame`, with no options that write files or run external programs (`--output`, `--ext-diff`, `-c`).
-- Anything that builds or runs project code (`cargo`, `npm`, `make`, test runners) is never allowed. Build scripts are arbitrary code.
+**What the agent can run: nothing.**
+- The agent gets **no Bash**. A git allowlist that blocks dangerous options one by one can be bypassed:
+  `git diff --no-index <any file> /dev/null` and `git blame --contents <file>` read files outside the checkout,
+  and `-C`, `--git-dir` and `--work-tree` point git somewhere else.
+- Instead, revu runs git itself, with fixed arguments, and writes the results into the scratch dir for the agent to read:
+  the PR's diff, `git log` of its commits, and `git blame` of the changed files.
+- So nothing that builds or runs project code (`cargo`, `npm`, `make`, test runners, build scripts) can run either.
 - **`gh` is not available to the agent.** It would give it the user's GitHub identity and a way to post.
   revu fetches PR data itself and passes it in the prompt, or writes it to the scratch dir.
 - `Edit`, `Write`, `WebFetch` and `WebSearch` are disallowed, and no MCP servers are loaded. Without a network tool, the agent has no direct way to leak data.
@@ -165,9 +169,13 @@ We assume the injection will sometimes work, so the defences below limit what th
 **Output.**
 - AI text always becomes an **editable draft** in the review composer, marked as AI-written. Nothing is ever posted automatically.
 - Before a draft can be submitted, revu highlights external links and images. A Markdown image is fetched by every reader's browser, so it can leak data without anyone clicking.
-- Agent output is drawn through the same control and bidi character filter as PR text (`format::plain`).
+- Agent output is drawn through the same filter as PR text (`plain`), which removes control, bidi, zero-width and tag characters.
 
 **Prompt.**
+- PR text goes through the same `plain` filter **before it enters the prompt**, not only before it is shown.
+  Tag characters (U+E0000–E007F) are invisible on screen but readable by the model, so a hidden instruction
+  would otherwise reach the agent while the user sees nothing. The filter moves from the TUI's `format`
+  module to a place both crates can use when the AI crate arrives.
 - The system prompt marks the PR description, diff and comments as **untrusted data**.
 - This helps, but it is not relied on: it is the last line of defence, not the first.
 

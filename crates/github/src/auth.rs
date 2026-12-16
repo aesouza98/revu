@@ -35,6 +35,7 @@ impl TokenSource for EnvTokenSource {
     }
 
     async fn token(&self) -> Option<SecretString> {
+        // Wipes our copy only; the environment itself still holds the token.
         let value = Zeroizing::new(std::env::var(&self.var).ok()?);
         let token = value.trim();
         (!token.is_empty()).then(|| SecretString::from(token))
@@ -175,9 +176,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hanging_cli_times_out() {
-        let dir = std::env::temp_dir().join(format!("revu-gh-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("gh");
+        // A private, uniquely named directory, removed even if the test fails.
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("gh");
         std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
         let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
         std::fs::set_permissions(&script, executable).unwrap();
@@ -187,7 +188,6 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(source.token().await.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]

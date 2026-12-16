@@ -12,5 +12,10 @@ mod error;
 pub use auth::{ChainTokenSource, EnvTokenSource, GhCliTokenSource, TokenSource};
 pub use client::{GithubClient, GraphQlResponse, WEB_HOST};
 pub use error::GithubError;
-/// Tokens are wrapped so they can't be printed by `Debug` or logged.
+/// Tokens are wrapped so `Debug` and logs can't print them.
+///
+/// Zeroizing is best effort: our own copies are wiped when dropped, but
+/// others are not. The `Authorization` header (reqwest keeps it for the
+/// client's lifetime), the process environment for `$GITHUB_TOKEN`, and
+/// buffers inside std and the OS all keep theirs.
 pub use secrecy::{ExposeSecret, SecretString};
