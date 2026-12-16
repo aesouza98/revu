@@ -57,12 +57,10 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 None => Vec::new(),
             };
         }
-        KeyCode::Enter => {
-            if inbox.active().selected_item().is_some() {
-                app.status = Some(Status::info(
-                    "The pull request view arrives in the next phase; press o to open it in the browser",
-                ));
-            }
+        KeyCode::Enter if inbox.active().selected_item().is_some() => {
+            app.status = Some(Status::info(
+                "The pull request view arrives in the next phase; press o to open it in the browser",
+            ));
         }
         _ => {}
     }
