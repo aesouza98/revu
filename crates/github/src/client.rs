@@ -56,19 +56,21 @@ impl GithubClient {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, GithubError> {
-        let response = self.send(self.http.get(self.url(path))).await?;
+        let response = self.send(self.http.get(self.url(path)?)).await?;
         decode(response).await
     }
 
     /// GET every page of a list endpoint, following `Link: rel="next"`.
     pub async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, GithubError> {
         let separator = if path.contains('?') { '&' } else { '?' };
-        let mut next = Some(self.url(&format!("{path}{separator}per_page=100")));
+        let mut next = Some(self.url(&format!("{path}{separator}per_page=100"))?);
         let mut items = Vec::new();
         for _ in 0..MAX_PAGES {
             let Some(url) = next.take() else { break };
             let response = self.send(self.http.get(url)).await?;
-            next = next_page(response.headers());
+            next = next_page(response.headers())
+                .map(|link| self.url(&link))
+                .transpose()?;
             items.extend(decode::<Vec<T>>(response).await?);
         }
         Ok(items)
@@ -79,7 +81,9 @@ impl GithubClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
-        let response = self.send(self.http.post(self.url(path)).json(body)).await?;
+        let response = self
+            .send(self.http.post(self.url(path)?).json(body))
+            .await?;
         decode(response).await
     }
 
@@ -93,7 +97,7 @@ impl GithubClient {
     ) -> Result<GraphQlResponse<T>, GithubError> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let response = self
-            .send(self.http.post(self.url("/graphql")).json(&body))
+            .send(self.http.post(self.url("/graphql")?).json(&body))
             .await?;
         // GitHub reports GraphQL rate limits with HTTP 200, so the headers
         // must be read before the body.
@@ -102,11 +106,19 @@ impl GithubClient {
         interpret_graphql(envelope, signals)
     }
 
-    fn url(&self, path: &str) -> String {
-        if path.starts_with("http") {
-            path.to_owned()
+    /// Resolve `path` against the base URL. The client carries the token, so
+    /// absolute URLs (e.g. pagination links) must point under the base URL.
+    fn url(&self, path: &str) -> Result<String, GithubError> {
+        if path.starts_with('/') {
+            return Ok(format!("{}{path}", self.base_url));
+        }
+        let under_base = path
+            .strip_prefix(&self.base_url)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?']));
+        if under_base {
+            Ok(path.to_owned())
         } else {
-            format!("{}{path}", self.base_url)
+            Err(GithubError::ForeignUrl(path.to_owned()))
         }
     }
 
@@ -267,6 +279,30 @@ fn parse_next_link(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_urls_under_the_base_url_get_the_token() {
+        let client = GithubClient::with_token("t", "https://api.github.com/").unwrap();
+        let ok = |p: &str| client.url(p).unwrap();
+        assert_eq!(ok("/user"), "https://api.github.com/user");
+        assert_eq!(
+            ok("https://api.github.com/x?page=2"),
+            "https://api.github.com/x?page=2"
+        );
+        for foreign in [
+            "https://evil.example/x",
+            "http://api.github.com/x",
+            "https://api.github.com.evil.example/x",
+            "https://api.github.comx/y",
+            "user",
+            "",
+        ] {
+            assert!(
+                matches!(client.url(foreign), Err(GithubError::ForeignUrl(_))),
+                "{foreign:?} should be refused"
+            );
+        }
+    }
 
     #[test]
     fn finds_next_link() {
