@@ -9,18 +9,20 @@ use tracing_subscriber::EnvFilter;
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Log to `<cache dir>/revu/revu.log`: the terminal belongs to the TUI.
-/// Returns the log path, or `None` if logging couldn't be set up.
-pub fn init() -> Option<PathBuf> {
-    let dir = dirs::cache_dir()?.join("revu");
-    let (path, file) = open_log(&dir).ok()?;
+/// Returns the log path, or why logging couldn't be set up.
+pub fn init() -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir()
+        .ok_or("no cache directory for this user")?
+        .join("revu");
+    let (path, file) = open_log(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let filter = EnvFilter::try_from_env("REVU_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(Mutex::new(file))
         .with_ansi(false)
         .try_init()
-        .ok()?;
-    Some(path)
+        .map_err(|error| error.to_string())?;
+    Ok(path)
 }
 
 /// The log names private repositories and quotes GitHub errors, so on Unix

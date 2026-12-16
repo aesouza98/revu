@@ -36,8 +36,10 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    if let Some(path) = logging::init() {
-        tracing::info!(log = %path.display(), "revu starting");
+    match logging::init() {
+        Ok(path) => tracing::info!(log = %path.display(), "revu starting"),
+        // Printed before the TUI takes over; it is still there after you quit.
+        Err(reason) => eprintln!("revu: running without a log ({reason})"),
     }
     let services = bootstrap::wire().await?;
     tui::run(services).await
