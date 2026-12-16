@@ -141,7 +141,7 @@ mod tests {
         is_draft: bool,
     ) -> PullRequestSummary {
         PullRequestSummary {
-            id: PullRequestRef::new("acme/api".parse().unwrap(), number),
+            id: PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap(),
             title: title.into(),
             author: "octocat".into(),
             url: String::new(),
