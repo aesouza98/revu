@@ -123,9 +123,13 @@ Rules:
 | Submit review | `POST /repos/{o}/{r}/pulls/{n}/reviews` `{commit_id, event, body, comments[{path,line,side,body}]}` |
 | Comment | `POST /repos/{o}/{r}/issues/{n}/comments` |
 
-The four lists of a PR load at the same time as its details. Each list stops at its limit and says so
+The four lists of a PR load at the same time as its details. Each list stops at its limit, and items
+revu can't read (or reviews with an unknown state) are skipped; both are recorded per list
 (`Incomplete`), so the screen can show "more on GitHub". Reviews come oldest first, so a cut list may
-miss the newest verdicts; `reviewDecision` is still right.
+miss the newest verdicts, and a skipped review may have been one; `reviewDecision` is still right.
+
+Memory stays bounded: each page is mapped as it arrives, each diff has at most 20,000 lines, and a PR's
+diffs share a budget of 200,000 lines. A file past it is `FileDiff::NotLoaded`, for the browser.
 
 ## 7. AI assistant
 
