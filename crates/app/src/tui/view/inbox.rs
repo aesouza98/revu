@@ -25,8 +25,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 
     let titles = app.inbox.tabs.iter().enumerate().map(|(i, tab)| {
         let count = match tab.load {
-            LoadState::Loaded if tab.is_complete() => format!(" ({})", tab.items.len()),
-            LoadState::Loaded => format!(" ({}+)", tab.items.len()),
+            LoadState::Loaded if tab.page.is_complete() => format!(" ({})", tab.items().len()),
+            LoadState::Loaded => format!(" ({}+)", tab.items().len()),
             _ => String::new(),
         };
         format!("{} {}{count}", i + 1, tab.filter.label())
@@ -41,7 +41,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
-    let refreshing = tab.load == LoadState::Loading && !tab.items.is_empty();
+    let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
     let title = if refreshing {
         format!(" {} {} refreshing ", tab.filter.label(), spinner(app))
     } else {
@@ -54,7 +54,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         block = block.title_bottom(note);
     }
 
-    if tab.items.is_empty() {
+    if tab.items().is_empty() {
         let message = empty_message(tab, app);
         frame.render_widget(
             Paragraph::new(message)
@@ -66,7 +66,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     let now = Utc::now();
-    let rows = tab.items.iter().map(|pr| row(pr, now));
+    let rows = tab.items().iter().map(|pr| row(pr, now));
     let widths = [
         Constraint::Max(28),
         Constraint::Fill(1),
@@ -99,19 +99,19 @@ fn completeness_note(tab: &InboxTab) -> Option<Line<'static>> {
     if tab.load != LoadState::Loaded {
         return None;
     }
-    if let Some(warning) = tab.warnings.first() {
-        let more = match tab.warnings.len() {
+    if let Some(warning) = tab.page.warnings.first() {
+        let more = match tab.page.warnings.len() {
             1 => String::new(),
             n => format!(" (+{} more)", n - 1),
         };
         let warning = plain(warning);
         return Some(Line::from(format!(" ⚠ Some results are hidden: {warning}{more} ")).yellow());
     }
-    (!tab.is_complete()).then(|| {
+    (!tab.page.is_complete()).then(|| {
         Line::from(format!(
             " Showing {} of {} matches; narrow the search on GitHub to see the rest ",
-            tab.items.len(),
-            tab.total_matches
+            tab.items().len(),
+            tab.page.total_matches
         ))
         .dark_gray()
     })
