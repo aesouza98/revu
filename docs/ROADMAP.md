@@ -9,6 +9,7 @@ clean, plus something runnable or demonstrable.
 - [x] `github`: `GithubClient` (REST GET/POST, Link pagination, GraphQL, error mapping),
       token chain `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token` (+ tests)
 - [x] `docs/ARCHITECTURE.md`, this roadmap
+- [x] CI: fmt, clippy, tests on Linux/macOS/Windows, MSRV check, cargo audit; `main` protected by rulesets
 
 ## Phase 1 — Pull-request inbox ✅
 - [x] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
@@ -53,4 +54,4 @@ clean, plus something runnable or demonstrable.
 - [ ] direct Claude Messages API adapter (raw HTTP)
 - [ ] caching / ETags, background refresh of the inbox
 - [ ] CLI arg `revu owner/repo#123` to jump straight to a PR
-- [ ] CI (fmt, clippy, test), release builds
+- [ ] release builds (prebuilt binaries, install instructions)
