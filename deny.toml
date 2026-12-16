@@ -1,0 +1,52 @@
+# cargo-deny: supply-chain checks run in CI (`cargo deny check`).
+
+[graph]
+# The platforms revu ships on; dependencies for other targets are ignored.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# RustSec advisories: vulnerable, unmaintained and yanked crates fail the build.
+yanked = "deny"
+ignore = [
+    # chrono is soft-deprecated by its maintainer, no vulnerability. Replacing
+    # it (jiff is the recommended successor) is tracked separately; remove
+    # this entry when that lands.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; migration to jiff planned" },
+]
+
+[licenses]
+# Permissive licenses compatible with revu's MIT OR Apache-2.0.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+exceptions = [
+    # Weak (file-level) copyleft, used unmodified through `dirs`.
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io: no git dependencies, no other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

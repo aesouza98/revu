@@ -104,8 +104,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --workspace --all-targets --locked
 
-  # Known vulnerabilities in the dependency tree (RustSec advisory database).
-  audit:
+  # Supply chain (deny.toml): RustSec advisories, licenses, crates.io-only
+  # sources. Replaces cargo-audit, whose advisory check it includes.
+  deny:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -113,15 +114,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
-          tool: cargo-audit
-      - run: cargo audit
+          tool: cargo-deny
+      - run: cargo deny --locked check
 
   # The check merges require. It passes when every other job passed or was
   # skipped, and fails if any failed or was cancelled, e.g. for lack of a
   # runner.
   ci:
     if: always()
-    needs: [changes, fmt, clippy, test, msrv, audit]
+    needs: [changes, fmt, clippy, test, msrv, deny]
     runs-on: ubuntu-latest
     steps:
       - env:

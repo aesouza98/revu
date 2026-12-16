@@ -9,7 +9,7 @@ clean, plus something runnable or demonstrable.
 - [x] `github`: `GithubClient` (REST GET/POST, Link pagination, GraphQL, error mapping),
       token chain `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token` (+ tests)
 - [x] `docs/ARCHITECTURE.md`, this roadmap
-- [x] CI: fmt, clippy, tests on Linux/macOS/Windows, MSRV check, cargo audit; `main` protected by rulesets
+- [x] CI: fmt, clippy, tests on Linux/macOS/Windows, MSRV check, cargo-deny (advisories, licenses, sources); `main` protected by rulesets
 
 ## Phase 1 — Pull-request inbox ✅
 - [x] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
