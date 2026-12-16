@@ -143,11 +143,13 @@ mod tests {
         decision: Option<ReviewDecision>,
         is_draft: bool,
     ) -> PullRequestSummary {
+        let id = PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap();
+        let url = WebUrl::pull_request("github.com", &id).unwrap();
         PullRequestSummary {
-            id: PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap(),
+            id,
+            url,
             title: title.into(),
             author: "octocat".into(),
-            url: WebUrl::parse("https://github.com/acme/api", "github.com").unwrap(),
             is_draft,
             updated_at: Utc::now() - TimeDelta::hours(3),
             additions: 120,
