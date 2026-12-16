@@ -252,7 +252,8 @@ mod tests {
     fn untrusted_text_cannot_inject_terminal_sequences() {
         let mut app = App::new();
         app.start();
-        let title = "ok\x1b]52;c;ZXZpbA==\x07\x1b[2J\u{202e}gnp.exe\r\nX\u{9b}31m";
+        let title = "ok\x1b]52;c;ZXZpbA==\x07\x1b[2J\u{202e}gnp.exe\r\nX\u{9b}31m\
+                     \u{200B}\u{200D}\u{2060}\u{FEFF}\u{00AD}\u{206A}\u{FFF9}\u{E0001}\u{E0069}\u{E007F}\u{FE0F}";
         load(
             &mut app,
             InboxPage {
@@ -264,10 +265,12 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
         terminal.draw(|frame| draw(frame, &app)).unwrap();
         let buffer = terminal.backend().buffer();
+        // Checked independently of format::plain's own list.
         let dangerous = |c: char| {
             c.is_control()
-                || ('\u{202a}'..='\u{202e}').contains(&c)
-                || ('\u{2066}'..='\u{2069}').contains(&c)
+                || "\u{202e}\u{200B}\u{200D}\u{2060}\u{FEFF}\u{00AD}\u{206A}\u{FFF9}\u{FE0F}"
+                    .contains(c)
+                || ('\u{E0000}'..='\u{E007F}').contains(&c)
         };
         for cell in buffer.content() {
             assert!(
