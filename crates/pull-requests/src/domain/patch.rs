@@ -1,9 +1,10 @@
 //! A file's diff, as GitHub sends it in the `patch` field of a changed file:
 //! unified-diff hunks without the `---`/`+++` file headers.
 //!
-//! The text is written by the pull request's author, so the parser never
-//! panics and never trusts the hunk headers: every count is checked against
-//! the lines that follow, and line numbers use checked arithmetic.
+//! GitHub writes the hunk headers and the PR's author writes the lines.
+//! Neither is trusted: the parser never panics, every count in a header is
+//! checked against the lines that follow, line numbers are checked, and the
+//! number of lines is capped.
 
 use revu_kernel::{DiffSide, LineAnchor};
 
