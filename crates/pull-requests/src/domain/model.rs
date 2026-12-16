@@ -6,7 +6,9 @@ use revu_kernel::PullRequestRef;
 pub enum InboxFilter {
     /// My review was requested, directly or through a team.
     ReviewRequested,
-    /// I take part (assigned, mentioned, commented, reviewed) but didn't open it.
+    /// I'm assigned, mentioned or have commented, and I didn't open it
+    /// (GitHub's `involves`). Can overlap with [`Self::ReviewRequested`]
+    /// when I've also commented on a pull request that awaits my review.
     Involved,
     /// I opened it.
     Authored,

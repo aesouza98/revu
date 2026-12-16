@@ -1,4 +1,6 @@
 mod error;
+#[cfg(test)]
+mod fixtures;
 pub mod inbox;
 mod model;
 mod service;

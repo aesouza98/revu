@@ -21,24 +21,8 @@ pub fn organize(mut prs: Vec<PullRequestSummary>) -> Vec<PullRequestSummary> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
-    use revu_kernel::PullRequestRef;
-
     use super::*;
-
-    fn pr(number: u64, hour: u32, is_draft: bool) -> PullRequestSummary {
-        PullRequestSummary {
-            id: PullRequestRef::new("o/r".parse().unwrap(), number),
-            title: format!("PR {number}"),
-            author: "someone".into(),
-            url: String::new(),
-            is_draft,
-            updated_at: Utc.with_ymd_and_hms(2026, 12, 1, hour, 0, 0).unwrap(),
-            additions: 0,
-            deletions: 0,
-            review_decision: None,
-        }
-    }
+    use crate::domain::fixtures::summary as pr;
 
     fn numbers(prs: &[PullRequestSummary]) -> Vec<u64> {
         prs.iter().map(|pr| pr.id.number).collect()

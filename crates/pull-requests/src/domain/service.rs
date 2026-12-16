@@ -37,11 +37,8 @@ impl BrowsePullRequests for PullRequestService {
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::{TimeZone, Utc};
-    use revu_kernel::PullRequestRef;
-
     use super::*;
-    use crate::domain::PullRequestSummary;
+    use crate::domain::fixtures::summary;
 
     /// In-memory finder: records the filters it was asked for.
     #[derive(Default)]
@@ -67,25 +64,15 @@ mod tests {
         }
     }
 
-    fn pr(number: u64, hour: u32) -> PullRequestSummary {
-        PullRequestSummary {
-            id: PullRequestRef::new("o/r".parse().unwrap(), number),
-            title: String::new(),
-            author: String::new(),
-            url: String::new(),
-            is_draft: false,
-            updated_at: Utc.with_ymd_and_hms(2026, 12, 1, hour, 0, 0).unwrap(),
-            additions: 0,
-            deletions: 0,
-            review_decision: None,
-        }
-    }
-
     #[tokio::test]
     async fn inbox_asks_the_finder_and_applies_the_inbox_policy() {
         let finder = Arc::new(FakeFinder {
             page: InboxPage {
-                pull_requests: vec![pr(1, 8), pr(2, 9), pr(1, 8)],
+                pull_requests: vec![
+                    summary(1, 8, false),
+                    summary(2, 9, false),
+                    summary(1, 8, false),
+                ],
                 total_matches: 120,
                 warnings: vec!["hidden".into()],
             },

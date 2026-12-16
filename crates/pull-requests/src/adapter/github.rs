@@ -271,7 +271,13 @@ mod tests {
             search_query(InboxFilter::ReviewRequested),
             "is:pr is:open archived:false review-requested:@me sort:updated-desc"
         );
-        assert!(search_query(InboxFilter::Involved).contains("involves:@me -author:@me"));
-        assert!(search_query(InboxFilter::Authored).contains("author:@me"));
+        assert_eq!(
+            search_query(InboxFilter::Involved),
+            "is:pr is:open archived:false involves:@me -author:@me sort:updated-desc"
+        );
+        assert_eq!(
+            search_query(InboxFilter::Authored),
+            "is:pr is:open archived:false author:@me sort:updated-desc"
+        );
     }
 }
