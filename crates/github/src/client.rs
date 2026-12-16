@@ -9,7 +9,12 @@ use serde::de::DeserializeOwned;
 
 use crate::{GithubError, TokenSource};
 
+/// The API this client talks to, and the website whose links revu opens.
+/// They belong to the same GitHub instance and must change together: links
+/// to any other host are refused, so a new API host (e.g. GitHub Enterprise
+/// Server) with the old web host would make every pull request "untrusted".
 const API_URL: &str = "https://api.github.com";
+pub const WEB_HOST: &str = "github.com";
 /// Largest response body we read. Generous for diffs and file lists, but a
 /// broken proxy or server can't make us buffer without bound.
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;

@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use revu_github::{GithubClient, GithubError};
-use revu_kernel::{PullRequestRef, RepoName};
+use revu_github::{GithubClient, GithubError, WEB_HOST};
+use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ query($q: String!, $first: Int!) {
   }
 }
 fragment PrFields on PullRequest {
-  number title url isDraft updatedAt additions deletions reviewDecision
+  number title isDraft updatedAt additions deletions reviewDecision
   author { login }
   repository { nameWithOwner }
 }";
@@ -116,12 +116,16 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
     let id = PullRequestRef::new(repo, node.number)
         .inspect_err(|error| tracing::warn!(%error, "skipping search result"))
         .ok()?;
+    // Built from the id rather than taken from the server's `url` field.
+    let url = WebUrl::pull_request(WEB_HOST, &id)
+        .inspect_err(|error| tracing::warn!(%error, "skipping search result"))
+        .ok()?;
     Some(PullRequestSummary {
         id,
         title: node.title,
         // A deleted account shows up as GitHub's "ghost" user.
         author: node.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
-        url: node.url,
+        url,
         is_draft: node.is_draft,
         updated_at: node.updated_at,
         additions: node.additions,
@@ -159,7 +163,6 @@ struct SearchResults {
 struct PrNode {
     number: u64,
     title: String,
-    url: String,
     is_draft: bool,
     updated_at: DateTime<Utc>,
     additions: u32,
@@ -188,7 +191,6 @@ mod tests {
         json!({
             "number": 42,
             "title": "Add inbox",
-            "url": "https://github.com/o/r/pull/42",
             "isDraft": false,
             "updatedAt": "2026-12-01T10:00:00Z",
             "additions": 120,
@@ -208,6 +210,15 @@ mod tests {
         assert_eq!((pr.additions, pr.deletions), (120, 7));
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
         assert_eq!(pr.updated_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
+        assert_eq!(pr.url.as_str(), "https://github.com/o/r/pull/42");
+    }
+
+    #[test]
+    fn the_link_ignores_whatever_url_the_server_sends() {
+        let mut node = node();
+        node["url"] = json!("https://evil.example/o/r/pull/42");
+        let pr = summary_from_node(node).unwrap();
+        assert_eq!(pr.url.as_str(), "https://github.com/o/r/pull/42");
     }
 
     #[test]
