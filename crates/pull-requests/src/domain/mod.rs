@@ -9,7 +9,8 @@ mod pull_request;
 mod service;
 
 pub use discussion::{
-    Comment, Review, ReviewComment, ReviewState, ReviewThread, ReviewerVerdict, Verdict,
+    Association, Comment, Review, ReviewComment, ReviewState, ReviewThread, ReviewerVerdict,
+    Verdict,
 };
 pub use error::PullRequestError;
 pub use model::{InboxFilter, InboxPage, PullRequestSummary, ReviewDecision};

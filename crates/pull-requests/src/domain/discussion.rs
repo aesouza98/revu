@@ -19,9 +19,38 @@ pub enum ReviewState {
     Pending,
 }
 
+/// How someone is related to the repository, as GitHub reports it
+/// (`author_association`). Anyone can review or comment on a public pull
+/// request, but GitHub only counts approvals from people with write access,
+/// so the screen shows who is who.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Association {
+    Owner,
+    Member,
+    Collaborator,
+    /// Has had a pull request merged before.
+    Contributor,
+    FirstTimeContributor,
+    /// First contribution to GitHub at all.
+    FirstTimer,
+    /// A placeholder account from an import.
+    Mannequin,
+    /// No relation to the repository. Also used for values GitHub adds later.
+    Unaffiliated,
+}
+
+impl Association {
+    /// Owner, organization member or collaborator: someone who may have write
+    /// access, so their approval can count. Everyone else's never does.
+    pub fn is_maintainer(self) -> bool {
+        matches!(self, Self::Owner | Self::Member | Self::Collaborator)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub author: String,
+    pub association: Association,
     pub state: ReviewState,
     pub body: String,
     /// Missing for a pending review.
@@ -44,6 +73,8 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewerVerdict {
     pub reviewer: String,
+    /// From their latest review.
+    pub association: Association,
     pub verdict: Verdict,
     /// When their latest review was submitted.
     pub at: Timestamp,
@@ -74,12 +105,14 @@ pub(crate) fn verdicts(reviews: &[Review], pr_author: &str) -> Vec<ReviewerVerdi
         match current.iter_mut().find(|v| v.reviewer == review.author) {
             Some(existing) => {
                 existing.at = at;
+                existing.association = review.association;
                 if verdict != Verdict::Commented {
                     existing.verdict = verdict;
                 }
             }
             None => current.push(ReviewerVerdict {
                 reviewer: review.author.clone(),
+                association: review.association,
                 verdict,
                 at,
             }),
@@ -93,6 +126,7 @@ pub(crate) fn verdicts(reviews: &[Review], pr_author: &str) -> Vec<ReviewerVerdi
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     pub author: String,
+    pub association: Association,
     pub body: String,
     pub created_at: Timestamp,
 }
@@ -104,6 +138,7 @@ pub struct ReviewComment {
     /// The first comment of the thread this one answers.
     pub in_reply_to: Option<u64>,
     pub author: String,
+    pub association: Association,
     pub body: String,
     pub created_at: Timestamp,
     /// `None` when the line no longer exists in the latest diff (outdated).
@@ -195,6 +230,7 @@ mod tests {
     fn review(author: &str, state: ReviewState, minute: u32) -> Review {
         Review {
             author: author.into(),
+            association: Association::Collaborator,
             state,
             body: String::new(),
             submitted_at: (state != ReviewState::Pending).then(|| at(minute)),
@@ -252,6 +288,41 @@ mod tests {
     }
 
     #[test]
+    fn verdicts_say_who_the_reviewer_is() {
+        use ReviewState::*;
+        let outsider = Review {
+            association: Association::Unaffiliated,
+            ..review("mallory", Approved, 1)
+        };
+        let joined = Review {
+            association: Association::Member,
+            ..review("ana", Commented, 3)
+        };
+        let reviews = [outsider, review("ana", Approved, 2), joined];
+        let verdicts = verdicts(&reviews, "author");
+        let who: Vec<_> = verdicts
+            .iter()
+            .map(|v| {
+                (
+                    v.reviewer.as_str(),
+                    v.verdict,
+                    v.association.is_maintainer(),
+                )
+            })
+            .collect();
+        // Both "approved", but only ana's can count. Her latest review says
+        // she is now a member.
+        assert_eq!(
+            who,
+            [
+                ("ana", Verdict::Approved, true),
+                ("mallory", Verdict::Approved, false)
+            ]
+        );
+        assert_eq!(verdicts[0].association, Association::Member);
+    }
+
+    #[test]
     fn reviews_out_of_order_are_sorted_by_time() {
         use ReviewState::*;
         let reviews = [
@@ -269,6 +340,7 @@ mod tests {
             id,
             in_reply_to: reply_to,
             author: format!("user{id}"),
+            association: Association::Unaffiliated,
             body: format!("comment {id}"),
             created_at: at(minute),
             anchor: line.map(|line| LineAnchor {

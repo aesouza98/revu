@@ -4,6 +4,7 @@ use jiff::Timestamp;
 use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
 
 use super::discussion::{Comment, Review, ReviewThread, ReviewerVerdict, verdicts};
+use super::model::ReviewDecision;
 use super::patch::{Patch, PatchError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub struct PullRequest {
     pub head_branch: String,
     /// The commit reviews and inline comments are written against.
     pub head_sha: CommitSha,
+    /// GitHub's overall review status, which counts only approvals from
+    /// people with write access. `None` when unknown or not required.
+    pub review_decision: Option<ReviewDecision>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     pub files: Vec<ChangedFile>,
@@ -38,7 +42,9 @@ pub struct PullRequest {
 }
 
 impl PullRequest {
-    /// Each reviewer's current verdict, newest first.
+    /// Each reviewer's current verdict, newest first. Includes reviews that
+    /// don't count; see [`ReviewerVerdict::association`] and
+    /// [`Self::review_decision`].
     pub fn verdicts(&self) -> Vec<ReviewerVerdict> {
         verdicts(&self.reviews, &self.author)
     }
@@ -108,7 +114,7 @@ mod tests {
     use revu_kernel::{DiffSide, LineAnchor};
 
     use super::*;
-    use crate::domain::discussion::{ReviewComment, ReviewState, Verdict};
+    use crate::domain::discussion::{Association, ReviewComment, ReviewState, Verdict};
     use crate::domain::patch::Problem;
 
     fn file(path: &str, additions: u32, deletions: u32) -> ChangedFile {
@@ -129,6 +135,7 @@ mod tests {
             id,
             in_reply_to: None,
             author: "ana".into(),
+            association: Association::Member,
             body: "hm".into(),
             created_at: at,
             anchor: Some(LineAnchor {
@@ -148,12 +155,14 @@ mod tests {
             base_branch: "main".into(),
             head_branch: "limits".into(),
             head_sha: CommitSha::new("abc1234").unwrap(),
+            review_decision: Some(ReviewDecision::Approved),
             created_at: at,
             updated_at: at,
             files: vec![file("a.rs", 10, 2), file("b.rs", u32::MAX, 1)],
             reviews: vec![
                 Review {
                     author: "octocat".into(),
+                    association: Association::Owner,
                     state: ReviewState::Commented,
                     body: String::new(),
                     submitted_at: Some(at),
@@ -161,6 +170,7 @@ mod tests {
                 },
                 Review {
                     author: "ana".into(),
+                    association: Association::Member,
                     state: ReviewState::Approved,
                     body: String::new(),
                     submitted_at: Some(at),
