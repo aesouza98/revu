@@ -41,8 +41,9 @@ pub enum Association {
 
 impl Association {
     /// Owner, organization member or collaborator: someone who may have write
-    /// access, so their approval can count. Everyone else's never does.
-    pub fn is_maintainer(self) -> bool {
+    /// access, so their approval can count. Everyone else's never does. Not a
+    /// guarantee: an organization member can have read access only.
+    pub fn may_have_write_access(self) -> bool {
         matches!(self, Self::Owner | Self::Member | Self::Collaborator)
     }
 }
@@ -301,7 +302,7 @@ mod tests {
                 (
                     v.reviewer.as_str(),
                     v.verdict,
-                    v.association.is_maintainer(),
+                    v.association.may_have_write_access(),
                 )
             })
             .collect();
