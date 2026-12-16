@@ -22,8 +22,10 @@ pub enum KernelError {
     UntrustedUrl(String, String),
 }
 
-/// Rejected input, made safe to show or log: quoted and escaped with
-/// `{:?}` (no raw control characters) and cut to 64 characters.
+/// Rejected input, made safe to show or log: cut to 64 characters, then
+/// quoted and escaped with `{:?}` (no raw control characters). Escaping can
+/// make it longer (`\u{10ffff}` is 10 characters), so the result stays under
+/// about 650 characters.
 fn excerpt(input: &str) -> String {
     const MAX_CHARS: usize = 64;
     let mut chars = input.chars();

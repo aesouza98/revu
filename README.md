@@ -41,14 +41,15 @@ cargo run --release
   public repositories).
 
 Don't type the token on the command line (`GITHUB_TOKEN=ghp_… revu`): it stays in your shell history.
-Either let `gh` store it in your system keychain:
+Either let `gh` store it in your system keychain (where there is none, as on headless Linux or in
+containers, `gh` warns and keeps it in plain text in `~/.config/gh/hosts.yml`):
 
 ```sh
 gh auth login --with-token   # paste the token, then Ctrl+D
 revu
 ```
 
-or read it without echoing it, for the current shell session only:
+or read it without echoing it, for the current shell session only (`read -rs` is bash/zsh syntax):
 
 ```sh
 read -rs GITHUB_TOKEN && export GITHUB_TOKEN   # paste the token, then Enter
