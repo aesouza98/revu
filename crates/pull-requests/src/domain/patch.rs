@@ -30,21 +30,19 @@ pub struct Hunk {
     pub lines: Vec<DiffLine>,
 }
 
+/// What a line is, with the line numbers it has: a removed line exists only
+/// in the old file, an added one only in the new file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineKind {
-    Context,
-    Added,
-    Removed,
+    Context { old: u32, new: u32 },
+    Added { new: u32 },
+    Removed { old: u32 },
 }
 
-/// One line of a hunk, with its line numbers in the old and new file.
+/// One line of a hunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
     pub kind: LineKind,
-    /// Set for context and removed lines.
-    pub old_line: Option<u32>,
-    /// Set for context and added lines.
-    pub new_line: Option<u32>,
     /// The line without its `+`, `-` or ` ` prefix.
     pub text: String,
     /// Followed by `\ No newline at end of file`.
@@ -52,17 +50,32 @@ pub struct DiffLine {
 }
 
 impl DiffLine {
+    /// The line's number in the old file, unless it was added.
+    pub fn old_line(&self) -> Option<u32> {
+        match self.kind {
+            LineKind::Context { old, .. } | LineKind::Removed { old } => Some(old),
+            LineKind::Added { .. } => None,
+        }
+    }
+
+    /// The line's number in the new file, unless it was removed.
+    pub fn new_line(&self) -> Option<u32> {
+        match self.kind {
+            LineKind::Context { new, .. } | LineKind::Added { new } => Some(new),
+            LineKind::Removed { .. } => None,
+        }
+    }
+
     /// Where a review comment on this line attaches: removed lines on the
     /// old side, everything else on the new side.
     pub fn anchor(&self, path: &str) -> LineAnchor {
         let (line, side) = match self.kind {
-            LineKind::Removed => (self.old_line, DiffSide::Left),
-            LineKind::Context | LineKind::Added => (self.new_line, DiffSide::Right),
+            LineKind::Removed { old } => (old, DiffSide::Left),
+            LineKind::Context { new, .. } | LineKind::Added { new } => (new, DiffSide::Right),
         };
         LineAnchor {
             path: path.to_owned(),
-            // Always set for these kinds; the parser guarantees it.
-            line: line.unwrap_or_default(),
+            line,
             side,
         }
     }
@@ -143,30 +156,30 @@ impl Patch {
                 Some(c) => (c, &raw[c.len_utf8()..]),
                 None => (' ', ""),
             };
-            let kind = match prefix {
-                ' ' => LineKind::Context,
-                '+' => LineKind::Added,
-                '-' => LineKind::Removed,
+            let (takes_old, takes_new) = match prefix {
+                ' ' => (true, true),
+                '+' => (false, true),
+                '-' => (true, false),
                 '@' => return Err(fail(Problem::HunkTooShort)),
                 _ => return Err(fail(Problem::BadLinePrefix)),
             };
-            let takes_old = kind != LineKind::Added;
-            let takes_new = kind != LineKind::Removed;
             if (takes_old && old_left == 0) || (takes_new && new_left == 0) {
                 return Err(fail(Problem::HunkTooLong));
             }
 
             let number =
                 |next: u64| u32::try_from(next).map_err(|_| fail(Problem::LineNumberOverflow));
-            let old_line = if takes_old {
-                Some(number(old_next)?)
-            } else {
-                None
-            };
-            let new_line = if takes_new {
-                Some(number(new_next)?)
-            } else {
-                None
+            let kind = match (takes_old, takes_new) {
+                (true, true) => LineKind::Context {
+                    old: number(old_next)?,
+                    new: number(new_next)?,
+                },
+                (false, _) => LineKind::Added {
+                    new: number(new_next)?,
+                },
+                (true, false) => LineKind::Removed {
+                    old: number(old_next)?,
+                },
             };
             if takes_old {
                 old_left -= 1;
@@ -183,8 +196,6 @@ impl Patch {
             };
             hunk.lines.push(DiffLine {
                 kind,
-                old_line,
-                new_line,
                 text: body.to_owned(),
                 no_newline_at_end: false,
             });
@@ -253,12 +264,12 @@ mod tests {
  }
 ";
 
-    fn numbers(patch: &Patch) -> Vec<(LineKind, Option<u32>, Option<u32>)> {
+    fn kinds(patch: &Patch) -> Vec<LineKind> {
         patch
             .hunks
             .iter()
             .flat_map(|h| &h.lines)
-            .map(|l| (l.kind, l.old_line, l.new_line))
+            .map(|l| l.kind)
             .collect()
     }
 
@@ -285,19 +296,26 @@ mod tests {
         assert_eq!(first.section, "impl Limiter {");
         assert_eq!(patch.hunks[1].section, "fn reset");
         assert_eq!(
-            numbers(&patch),
+            kinds(&patch),
             [
-                (Context, Some(12), Some(12)),
-                (Removed, Some(13), None),
-                (Added, None, Some(13)),
-                (Added, None, Some(14)),
-                (Context, Some(14), Some(15)),
-                (Context, Some(15), Some(16)),
-                (Removed, Some(40), None),
-                (Added, None, Some(41)),
-                (Context, Some(41), Some(42)),
+                Context { old: 12, new: 12 },
+                Removed { old: 13 },
+                Added { new: 13 },
+                Added { new: 14 },
+                Context { old: 14, new: 15 },
+                Context { old: 15, new: 16 },
+                Removed { old: 40 },
+                Added { new: 41 },
+                Context { old: 41, new: 42 },
             ]
         );
+        let lines = &first.lines;
+        assert_eq!(
+            (lines[0].old_line(), lines[0].new_line()),
+            (Some(12), Some(12))
+        );
+        assert_eq!((lines[1].old_line(), lines[1].new_line()), (Some(13), None));
+        assert_eq!((lines[2].old_line(), lines[2].new_line()), (None, Some(13)));
         assert_eq!(first.lines[1].text, "        let count = self.count();");
     }
 
@@ -330,19 +348,13 @@ mod tests {
     fn new_and_deleted_files() {
         let added = Patch::parse("@@ -0,0 +1,2 @@\n+a\n+b").unwrap();
         assert_eq!(
-            numbers(&added),
-            [
-                (LineKind::Added, None, Some(1)),
-                (LineKind::Added, None, Some(2))
-            ]
+            kinds(&added),
+            [LineKind::Added { new: 1 }, LineKind::Added { new: 2 }]
         );
         let deleted = Patch::parse("@@ -1,2 +0,0 @@\n-a\n-b\n").unwrap();
         assert_eq!(
-            numbers(&deleted),
-            [
-                (LineKind::Removed, Some(1), None),
-                (LineKind::Removed, Some(2), None)
-            ]
+            kinds(&deleted),
+            [LineKind::Removed { old: 1 }, LineKind::Removed { old: 2 }]
         );
     }
 
