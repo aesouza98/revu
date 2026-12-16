@@ -148,7 +148,6 @@ mod tests {
             additions: 120,
             deletions: 7,
             review_decision: decision,
-            comment_count: 0,
         }
     }
 

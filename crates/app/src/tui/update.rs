@@ -92,7 +92,6 @@ mod tests {
             additions: 1,
             deletions: 1,
             review_decision: None,
-            comment_count: 0,
         }
     }
 

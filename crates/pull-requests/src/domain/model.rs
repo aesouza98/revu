@@ -46,5 +46,4 @@ pub struct PullRequestSummary {
     pub deletions: u32,
     /// `None` when the repository doesn't require reviews.
     pub review_decision: Option<ReviewDecision>,
-    pub comment_count: u32,
 }

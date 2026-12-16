@@ -37,7 +37,6 @@ mod tests {
             additions: 0,
             deletions: 0,
             review_decision: None,
-            comment_count: 0,
         }
     }
 

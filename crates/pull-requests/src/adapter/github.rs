@@ -23,7 +23,6 @@ fragment PrFields on PullRequest {
   number title url isDraft updatedAt additions deletions reviewDecision
   author { login }
   repository { nameWithOwner }
-  comments { totalCount }
 }";
 
 #[derive(Debug, Clone)]
@@ -98,7 +97,6 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         additions: node.additions,
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
-        comment_count: node.comments.total_count,
     })
 }
 
@@ -137,7 +135,6 @@ struct PrNode {
     review_decision: Option<String>,
     author: Option<Actor>,
     repository: Repository,
-    comments: Count,
 }
 
 #[derive(Deserialize)]
@@ -149,12 +146,6 @@ struct Actor {
 #[serde(rename_all = "camelCase")]
 struct Repository {
     name_with_owner: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Count {
-    total_count: u32,
 }
 
 #[cfg(test)]
@@ -172,8 +163,7 @@ mod tests {
             "deletions": 7,
             "reviewDecision": "CHANGES_REQUESTED",
             "author": { "login": "octocat" },
-            "repository": { "nameWithOwner": "o/r" },
-            "comments": { "totalCount": 3 }
+            "repository": { "nameWithOwner": "o/r" }
         })
     }
 
@@ -183,7 +173,7 @@ mod tests {
         assert_eq!(pr.id.to_string(), "o/r#42");
         assert_eq!(pr.title, "Add inbox");
         assert_eq!(pr.author, "octocat");
-        assert_eq!((pr.additions, pr.deletions, pr.comment_count), (120, 7, 3));
+        assert_eq!((pr.additions, pr.deletions), (120, 7));
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
         assert_eq!(pr.updated_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
     }
