@@ -81,15 +81,19 @@ pub struct ReviewerVerdict {
     pub at: Timestamp,
 }
 
+/// The login GitHub shows for every deleted account.
+pub const DELETED_ACCOUNT: &str = "ghost";
+
 /// Each reviewer's current verdict, as GitHub counts it: their latest
 /// approve, request-changes or dismissed review wins, and a later comment
-/// doesn't undo it. Someone who only commented is listed as such. The PR's
-/// author and pending drafts are left out. Newest first.
+/// doesn't undo it. Someone who only commented is listed as such. Left out:
+/// the PR's author, pending drafts, and deleted accounts, which all share
+/// one login and can't be told apart. Newest first.
 pub(crate) fn verdicts(reviews: &[Review], pr_author: &str) -> Vec<ReviewerVerdict> {
     let mut current: Vec<ReviewerVerdict> = Vec::new();
     let mut submitted: Vec<(&Review, Timestamp)> = reviews
         .iter()
-        .filter(|r| r.author != pr_author)
+        .filter(|r| r.author != pr_author && r.author != DELETED_ACCOUNT)
         .filter_map(|r| Some((r, r.submitted_at?)))
         .collect();
     // Stable: reviews with the same time keep GitHub's order.
@@ -142,28 +146,30 @@ pub struct ReviewComment {
     pub association: Association,
     pub body: String,
     pub created_at: Timestamp,
-    /// `None` when the line no longer exists in the latest diff (outdated).
+    /// `None` when the comment is not on a line: its line no longer exists
+    /// in the latest diff (outdated), or it is about the whole file.
     pub anchor: Option<LineAnchor>,
 }
 
 /// A first inline comment and its replies, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
-    /// Where the thread's first comment sits; `None` if outdated.
+    /// Where the thread's first comment sits; `None` if not on a line.
     pub anchor: Option<LineAnchor>,
     pub comments: Vec<ReviewComment>,
 }
 
 impl ReviewThread {
-    pub fn is_outdated(&self) -> bool {
-        self.anchor.is_none()
+    /// `false` for outdated threads and comments on a whole file.
+    pub fn is_on_a_line(&self) -> bool {
+        self.anchor.is_some()
     }
 
     /// Group inline comments into threads. GitHub points every reply at the
     /// thread's first comment, so this is one lookup per comment: no chains are
     /// followed, and a reply whose first comment is missing (deleted, or past
     /// the last page) starts a thread of its own. Threads are ordered by file
-    /// and line, outdated ones last.
+    /// and line; threads not on a line (outdated, whole file) last.
     pub fn group(comments: Vec<ReviewComment>) -> Vec<Self> {
         let roots: HashSet<u64> = comments
             .iter()
@@ -203,7 +209,7 @@ impl ReviewThread {
                     .as_ref()
                     .map(|a| (a.path.clone(), a.line, a.side == DiffSide::Right))
             };
-            // `None` (outdated) sorts after every anchored thread.
+            // `None` (not on a line) sorts after every anchored thread.
             match (key(a), key(b)) {
                 (Some(x), Some(y)) => x.cmp(&y),
                 (Some(_), None) => Ordering::Less,
@@ -280,6 +286,21 @@ mod tests {
         assert_eq!(
             summary(&verdicts(&reviews, "author")),
             [("cy", Verdict::Commented), ("ana", Verdict::Dismissed)]
+        );
+    }
+
+    #[test]
+    fn deleted_accounts_are_left_out_not_merged() {
+        use ReviewState::*;
+        // Two different deleted reviewers would otherwise become one "ghost".
+        let reviews = [
+            review(DELETED_ACCOUNT, Approved, 1),
+            review(DELETED_ACCOUNT, ChangesRequested, 2),
+            review("ana", Approved, 3),
+        ];
+        assert_eq!(
+            summary(&verdicts(&reviews, "author")),
+            [("ana", Verdict::Approved)]
         );
     }
 
@@ -374,7 +395,7 @@ mod tests {
             comment(2, None, Some(3), 2),
         ]);
         assert_eq!(ids(&threads), [vec![2], vec![1]]);
-        assert!(threads[1].is_outdated());
+        assert!(!threads[1].is_on_a_line());
     }
 
     #[test]

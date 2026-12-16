@@ -3,7 +3,7 @@
 use jiff::Timestamp;
 use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
 
-use super::discussion::{Comment, Review, ReviewThread, ReviewerVerdict, verdicts};
+use super::discussion::{Association, Comment, Review, ReviewThread, ReviewerVerdict, verdicts};
 use super::model::ReviewDecision;
 use super::patch::{Patch, PatchError};
 
@@ -14,15 +14,16 @@ pub enum PullRequestState {
     Merged,
 }
 
-/// A pull request with its files and discussion.
+/// What GitHub says about a pull request itself, without its lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PullRequest {
+pub struct PullRequestDetails {
     pub id: PullRequestRef,
     pub url: WebUrl,
     pub title: String,
     /// The description; empty when there is none.
     pub body: String,
     pub author: String,
+    pub author_association: Association,
     pub state: PullRequestState,
     pub is_draft: bool,
     /// The branch it merges into.
@@ -37,18 +38,43 @@ pub struct PullRequest {
     pub review_decision: Option<ReviewDecision>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// Which lists stopped at their page limit: GitHub has more than revu
+/// loaded, and the screen says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Incomplete {
+    pub files: bool,
+    /// Reviews come oldest first, so a cut list misses the newest ones and
+    /// the verdicts may be out of date. `review_decision` is still right.
+    pub reviews: bool,
+    pub conversation: bool,
+    pub inline_comments: bool,
+}
+
+impl Incomplete {
+    pub fn any(self) -> bool {
+        self.files || self.reviews || self.conversation || self.inline_comments
+    }
+}
+
+/// A pull request with its files and discussion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub details: PullRequestDetails,
     pub files: Vec<ChangedFile>,
     pub reviews: Vec<Review>,
     pub conversation: Vec<Comment>,
     pub threads: Vec<ReviewThread>,
+    pub incomplete: Incomplete,
 }
 
 impl PullRequest {
     /// Each reviewer's current verdict, newest first. Includes reviews that
     /// don't count; see [`ReviewerVerdict::association`] and
-    /// [`Self::review_decision`].
+    /// [`PullRequestDetails::review_decision`].
     pub fn verdicts(&self) -> Vec<ReviewerVerdict> {
-        verdicts(&self.reviews, &self.author)
+        verdicts(&self.reviews, &self.details.author)
     }
 
     pub fn additions(&self) -> u64 {
@@ -59,7 +85,7 @@ impl PullRequest {
         self.files.iter().map(|f| u64::from(f.deletions)).sum()
     }
 
-    /// Threads on one file, in line order; outdated threads are not on any file.
+    /// Threads on one file's lines, in line order.
     pub fn threads_on<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a ReviewThread> {
         self.threads
             .iter()
@@ -119,7 +145,7 @@ mod tests {
     use revu_kernel::{DiffSide, LineAnchor};
 
     use super::*;
-    use crate::domain::discussion::{Association, ReviewComment, ReviewState, Verdict};
+    use crate::domain::discussion::{ReviewComment, ReviewState, Verdict};
     use crate::domain::patch::Problem;
 
     fn file(path: &str, additions: u32, deletions: u32) -> ChangedFile {
@@ -150,19 +176,22 @@ mod tests {
             }),
         };
         PullRequest {
-            url: WebUrl::pull_request("github.com", &id).unwrap(),
-            id,
-            title: "Add limits".into(),
-            body: String::new(),
-            author: "octocat".into(),
-            state: PullRequestState::Open,
-            is_draft: false,
-            base_branch: "main".into(),
-            head_branch: "limits".into(),
-            head_sha: CommitSha::new("abc1234").unwrap(),
-            review_decision: Some(ReviewDecision::Approved),
-            created_at: at,
-            updated_at: at,
+            details: PullRequestDetails {
+                url: WebUrl::pull_request("github.com", &id).unwrap(),
+                id,
+                title: "Add limits".into(),
+                body: String::new(),
+                author: "octocat".into(),
+                author_association: Association::Owner,
+                state: PullRequestState::Open,
+                is_draft: false,
+                base_branch: "main".into(),
+                head_branch: "limits".into(),
+                head_sha: CommitSha::new("abc1234").unwrap(),
+                review_decision: Some(ReviewDecision::Approved),
+                created_at: at,
+                updated_at: at,
+            },
             files: vec![file("a.rs", 10, 2), file("b.rs", u32::MAX, 1)],
             reviews: vec![
                 Review {
@@ -184,6 +213,7 @@ mod tests {
             ],
             conversation: Vec::new(),
             threads: ReviewThread::group(vec![comment(1, "a.rs"), comment(2, "b.rs")]),
+            incomplete: Incomplete::default(),
         }
     }
 

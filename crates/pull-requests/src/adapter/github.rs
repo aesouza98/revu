@@ -7,7 +7,9 @@ use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::domain::{InboxFilter, InboxPage, PullRequestError, PullRequestSummary, ReviewDecision};
+use crate::domain::{
+    DELETED_ACCOUNT, InboxFilter, InboxPage, PullRequestError, PullRequestSummary, ReviewDecision,
+};
 use crate::port::outbound::PullRequestFinder;
 
 /// How many pull requests one inbox tab shows.
@@ -130,8 +132,9 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
     Some(PullRequestSummary {
         id,
         title: node.title,
-        // A deleted account shows up as GitHub's "ghost" user.
-        author: node.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
+        author: node
+            .author
+            .map_or_else(|| DELETED_ACCOUNT.to_owned(), |a| a.login),
         url,
         is_draft: node.is_draft,
         updated_at: node.updated_at,
