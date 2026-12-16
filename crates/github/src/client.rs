@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, LINK};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, LINK, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -90,34 +90,15 @@ impl GithubClient {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<T, GithubError> {
-        #[derive(serde::Deserialize)]
-        struct Envelope<T> {
-            data: Option<T>,
-            #[serde(default)]
-            errors: Vec<GraphQlError>,
-        }
-        #[derive(serde::Deserialize)]
-        struct GraphQlError {
-            message: String,
-        }
-
         let body = serde_json::json!({ "query": query, "variables": variables });
-        let envelope: Envelope<T> = self.post("/graphql", &body).await?;
-        let messages = || {
-            envelope
-                .errors
-                .iter()
-                .map(|e| e.message.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
-        };
-        if !envelope.errors.is_empty() {
-            tracing::warn!(errors = %messages(), "GraphQL returned errors");
-        }
-        match envelope.data {
-            Some(data) => Ok(data),
-            None => Err(GithubError::GraphQl(messages())),
-        }
+        let response = self
+            .send(self.http.post(self.url("/graphql")).json(&body))
+            .await?;
+        // GitHub reports GraphQL rate limits with HTTP 200, so the headers
+        // must be read before the body.
+        let signals = RateLimitSignals::from_headers(response.headers());
+        let envelope: Envelope<T> = decode(response).await?;
+        interpret_graphql(envelope, signals)
     }
 
     fn url(&self, path: &str) -> String {
@@ -134,27 +115,105 @@ impl GithubClient {
         if status.is_success() {
             return Ok(response);
         }
-        let rate_limited = response
-            .headers()
-            .get("x-ratelimit-remaining")
-            .is_some_and(|v| v.as_bytes() == b"0");
+        let signals = RateLimitSignals::from_headers(response.headers());
         let url = response.url().path().to_owned();
         let message = error_message(&response.text().await.unwrap_or_default());
         tracing::warn!(%status, %url, %message, "GitHub request failed");
-        Err(match status {
-            StatusCode::UNAUTHORIZED => GithubError::Unauthorized,
-            StatusCode::TOO_MANY_REQUESTS => GithubError::RateLimited,
-            StatusCode::FORBIDDEN if rate_limited => GithubError::RateLimited,
-            StatusCode::NOT_FOUND => GithubError::NotFound(url),
-            StatusCode::FORBIDDEN | StatusCode::UNPROCESSABLE_ENTITY => {
-                GithubError::Rejected(message)
-            }
-            other => GithubError::Http {
-                status: other.as_u16(),
-                message,
-            },
-        })
+        Err(classify_failure(status, signals, url, message))
     }
+}
+
+/// Response headers that GitHub uses to signal rate limiting.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RateLimitSignals {
+    /// `x-ratelimit-remaining: 0`: the primary limit is used up.
+    exhausted: bool,
+    /// `retry-after` is present: a secondary limit was hit.
+    retry_after: bool,
+}
+
+impl RateLimitSignals {
+    fn from_headers(headers: &HeaderMap) -> Self {
+        Self {
+            exhausted: headers
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v.as_bytes() == b"0"),
+            retry_after: headers.contains_key(RETRY_AFTER),
+        }
+    }
+
+    fn any(self) -> bool {
+        self.exhausted || self.retry_after
+    }
+}
+
+fn mentions_rate_limit(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("rate limit")
+}
+
+/// Map a failed REST response to an error. Per GitHub's docs, both primary
+/// and secondary rate limits can come back as 403 or 429.
+fn classify_failure(
+    status: StatusCode,
+    signals: RateLimitSignals,
+    url: String,
+    message: String,
+) -> GithubError {
+    match status {
+        StatusCode::UNAUTHORIZED => GithubError::Unauthorized,
+        StatusCode::TOO_MANY_REQUESTS => GithubError::RateLimited,
+        StatusCode::FORBIDDEN if signals.any() || mentions_rate_limit(&message) => {
+            GithubError::RateLimited
+        }
+        StatusCode::NOT_FOUND => GithubError::NotFound(url),
+        StatusCode::FORBIDDEN | StatusCode::UNPROCESSABLE_ENTITY => GithubError::Rejected(message),
+        other => GithubError::Http {
+            status: other.as_u16(),
+            message,
+        },
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Envelope<T> {
+    data: Option<T>,
+    #[serde(default)]
+    errors: Vec<GraphQlError>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct GraphQlError {
+    message: String,
+    /// Undocumented, but GitHub sends e.g. `"RATE_LIMITED"` or `"FORBIDDEN"`.
+    #[serde(rename = "type")]
+    kind: Option<String>,
+}
+
+/// Turn a GraphQL envelope into a result. Per GitHub's docs, an exceeded
+/// primary limit is HTTP 200 with an error and `x-ratelimit-remaining: 0`,
+/// and a secondary limit may also be HTTP 200 with an error.
+fn interpret_graphql<T>(
+    envelope: Envelope<T>,
+    signals: RateLimitSignals,
+) -> Result<T, GithubError> {
+    let rate_limited = envelope
+        .errors
+        .iter()
+        .any(|e| e.kind.as_deref() == Some("RATE_LIMITED") || mentions_rate_limit(&e.message))
+        || (!envelope.errors.is_empty() && signals.any());
+    if rate_limited {
+        return Err(GithubError::RateLimited);
+    }
+    let messages = envelope
+        .errors
+        .iter()
+        .map(|e| e.message.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
+    if !messages.is_empty() {
+        tracing::warn!(errors = %messages, "GraphQL returned errors");
+    }
+    envelope.data.ok_or(GithubError::GraphQl(messages))
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, GithubError> {
@@ -211,6 +270,99 @@ mod tests {
             Some("https://api.github.com/x?page=2")
         );
         assert_eq!(parse_next_link(r#"<https://a/x?page=1>; rel="prev""#), None);
+    }
+
+    fn envelope(json: serde_json::Value) -> Envelope<serde_json::Value> {
+        serde_json::from_value(json).unwrap()
+    }
+
+    const EXHAUSTED: RateLimitSignals = RateLimitSignals {
+        exhausted: true,
+        retry_after: false,
+    };
+
+    #[test]
+    fn graphql_rate_limits_with_http_200_are_detected() {
+        let typed = envelope(serde_json::json!({
+            "data": null,
+            "errors": [{ "type": "RATE_LIMITED", "message": "API rate limit already exceeded for user ID 1." }]
+        }));
+        assert!(matches!(
+            interpret_graphql(typed, RateLimitSignals::default()),
+            Err(GithubError::RateLimited)
+        ));
+
+        let by_header =
+            envelope(serde_json::json!({ "data": null, "errors": [{ "message": "something" }] }));
+        assert!(matches!(
+            interpret_graphql(by_header, EXHAUSTED),
+            Err(GithubError::RateLimited)
+        ));
+
+        let secondary = envelope(serde_json::json!({
+            "errors": [{ "message": "You have exceeded a secondary rate limit. Please wait a few minutes." }]
+        }));
+        assert!(matches!(
+            interpret_graphql(secondary, RateLimitSignals::default()),
+            Err(GithubError::RateLimited)
+        ));
+    }
+
+    #[test]
+    fn graphql_data_and_other_errors() {
+        let ok = envelope(serde_json::json!({ "data": { "x": 1 } }));
+        assert_eq!(interpret_graphql(ok, EXHAUSTED).unwrap()["x"], 1);
+
+        let failed =
+            envelope(serde_json::json!({ "data": null, "errors": [{ "message": "bad query" }] }));
+        assert!(matches!(
+            interpret_graphql(failed, RateLimitSignals::default()),
+            Err(GithubError::GraphQl(m)) if m == "bad query"
+        ));
+    }
+
+    #[test]
+    fn rest_rate_limits_are_detected() {
+        let classify = |status, signals, message: &str| {
+            classify_failure(status, signals, "/x".into(), message.into())
+        };
+        let retry = RateLimitSignals {
+            exhausted: false,
+            retry_after: true,
+        };
+        let none = RateLimitSignals::default();
+        assert!(matches!(
+            classify(StatusCode::TOO_MANY_REQUESTS, none, ""),
+            GithubError::RateLimited
+        ));
+        assert!(matches!(
+            classify(StatusCode::FORBIDDEN, EXHAUSTED, ""),
+            GithubError::RateLimited
+        ));
+        assert!(matches!(
+            classify(StatusCode::FORBIDDEN, retry, ""),
+            GithubError::RateLimited
+        ));
+        assert!(matches!(
+            classify(
+                StatusCode::FORBIDDEN,
+                none,
+                "You have exceeded a secondary rate limit"
+            ),
+            GithubError::RateLimited
+        ));
+        assert!(matches!(
+            classify(
+                StatusCode::FORBIDDEN,
+                none,
+                "Resource not accessible by integration"
+            ),
+            GithubError::Rejected(_)
+        ));
+        assert!(matches!(
+            classify(StatusCode::UNAUTHORIZED, none, ""),
+            GithubError::Unauthorized
+        ));
     }
 
     #[test]
