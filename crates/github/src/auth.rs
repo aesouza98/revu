@@ -35,6 +35,7 @@ impl TokenSource for EnvTokenSource {
     }
 
     async fn token(&self) -> Option<SecretString> {
+        // Wipes our copy only; the environment itself still holds the token.
         let value = Zeroizing::new(std::env::var(&self.var).ok()?);
         let token = value.trim();
         (!token.is_empty()).then(|| SecretString::from(token))
