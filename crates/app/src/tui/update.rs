@@ -83,15 +83,13 @@ mod tests {
     }
 
     fn pr(number: u64) -> PullRequestSummary {
+        let id = PullRequestRef::new("o/r".parse().unwrap(), number).unwrap();
+        let url = WebUrl::pull_request("github.com", &id).unwrap();
         PullRequestSummary {
-            id: PullRequestRef::new("o/r".parse().unwrap(), number).unwrap(),
+            id,
+            url,
             title: format!("PR {number}"),
             author: "octocat".into(),
-            url: WebUrl::parse(
-                &format!("https://github.com/o/r/pull/{number}"),
-                "github.com",
-            )
-            .unwrap(),
             is_draft: false,
             updated_at: Utc::now(),
             additions: 1,
