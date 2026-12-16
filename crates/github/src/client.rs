@@ -10,6 +10,11 @@ use serde::de::DeserializeOwned;
 use crate::{GithubError, TokenSource};
 
 const API_URL: &str = "https://api.github.com";
+/// Largest response body we read. Generous for diffs and file lists, but a
+/// broken proxy or server can't make us buffer without bound.
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+/// Error bodies only feed a one-line message.
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 /// Safety net for runaway pagination (GitHub caps PR files at 3000 = 30 pages).
 const MAX_PAGES: usize = 30;
 
@@ -149,7 +154,10 @@ impl GithubClient {
         }
         let signals = RateLimitSignals::from_headers(response.headers());
         let url = response.url().path().to_owned();
-        let message = error_message(&response.text().await.unwrap_or_default());
+        let body = read_body(response, MAX_ERROR_BODY_BYTES)
+            .await
+            .unwrap_or_default();
+        let message = error_message(&String::from_utf8_lossy(&body));
         tracing::warn!(%status, %url, %message, "GitHub request failed");
         Err(classify_failure(status, signals, url, message))
     }
@@ -254,15 +262,35 @@ fn interpret_graphql<T>(
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, GithubError> {
-    let bytes = response.bytes().await?;
+    let bytes = read_body(response, MAX_BODY_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|e| GithubError::Decode(e.to_string()))
+}
+
+/// Read the body, failing as soon as it grows past `limit` bytes.
+async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>, GithubError> {
+    let too_large = || GithubError::Decode(format!("response body larger than {limit} bytes"));
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Extract a readable message from a GitHub error body:
 /// `{"message": "...", "errors": ["..." | {"message": "..."}]}`.
 fn error_message(body: &str) -> String {
+    const MAX_CHARS: usize = 300;
     let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
-        return body.chars().take(200).collect();
+        return body.chars().take(MAX_CHARS).collect();
     };
     let mut parts: Vec<String> = json["message"]
         .as_str()
@@ -276,7 +304,7 @@ fn error_message(body: &str) -> String {
                 .map(str::to_owned)
         }));
     }
-    parts.join(": ")
+    parts.join(": ").chars().take(MAX_CHARS).collect()
 }
 
 fn next_page(headers: &HeaderMap) -> Option<String> {
@@ -301,6 +329,28 @@ mod tests {
 
     fn secret(token: &str) -> SecretString {
         SecretString::from(token)
+    }
+
+    fn response(body: Vec<u8>) -> Response {
+        Response::from(http::Response::new(body))
+    }
+
+    #[tokio::test]
+    async fn bodies_over_the_limit_are_refused() {
+        assert_eq!(
+            read_body(response(vec![b'x'; 10]), 10).await.unwrap().len(),
+            10
+        );
+        assert!(matches!(
+            read_body(response(vec![b'x'; 11]), 10).await,
+            Err(GithubError::Decode(message)) if message.contains("larger than 10 bytes")
+        ));
+    }
+
+    #[test]
+    fn error_messages_are_capped() {
+        let body = serde_json::json!({ "message": "x".repeat(10_000) }).to_string();
+        assert_eq!(error_message(&body).len(), 300);
     }
 
     #[test]
