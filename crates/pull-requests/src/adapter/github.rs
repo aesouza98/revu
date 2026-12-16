@@ -113,8 +113,11 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         .parse()
         .inspect_err(|error| tracing::warn!(%error, "skipping search result"))
         .ok()?;
+    let id = PullRequestRef::new(repo, node.number)
+        .inspect_err(|error| tracing::warn!(%error, "skipping search result"))
+        .ok()?;
     Some(PullRequestSummary {
-        id: PullRequestRef::new(repo, node.number),
+        id,
         title: node.title,
         // A deleted account shows up as GitHub's "ghost" user.
         author: node.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
@@ -223,6 +226,12 @@ mod tests {
         let mut bad_repo = node();
         bad_repo["repository"]["nameWithOwner"] = json!("not-a-repo");
         assert!(summary_from_node(bad_repo).is_none());
+        let mut traversal = node();
+        traversal["repository"]["nameWithOwner"] = json!("o/../../user");
+        assert!(summary_from_node(traversal).is_none());
+        let mut zero = node();
+        zero["number"] = json!(0);
+        assert!(summary_from_node(zero).is_none());
     }
 
     fn results(issue_count: usize, nodes: Vec<Value>) -> SearchResults {

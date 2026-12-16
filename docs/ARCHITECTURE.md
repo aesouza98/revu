@@ -129,13 +129,46 @@ First adapter is **Claude Code headless**: `claude -p --output-format stream-jso
 - The prompt is sent on stdin, so large diffs never hit argv limits.
 - `--resume <session_id>` is used for follow-up questions.
 - The session's working directory is the local checkout when one is configured, otherwise a scratch dir.
-- **Read-only tools only:** `Read`, `Grep`, `Glob`, `git log/show/diff/blame`, `gh pr view/diff`.
-  `Edit`/`Write` are disallowed. The agent never posts to GitHub; the human decides.
-- The system prompt marks the PR description and diff as **untrusted data**, to guard against prompt injection from PR content.
 - Stdout JSON lines are mapped to `AgentEvent`s. When the UI cancels (drops the stream), the child process is killed.
 
 Later, a second adapter could call the Claude Messages API directly over raw HTTP,
 because Rust has no official SDK. That would be a new adapter behind the same port.
+
+### 7.1 Security design (not implemented yet)
+
+**Threat.** PR text, code and comments are written by people we don't trust, and the agent reads all of it.
+A prompt injection could make it read secrets (`~/.config/gh`, `~/.ssh`, `.env` files, cloud credentials).
+It could then leak them through a network tool, or hide them in a review comment the user posts without reading closely.
+We assume the injection will sometimes work, so the defences below limit what the agent *can do*. The prompt alone is not a defence.
+
+**What the agent can read.**
+- `Read`, `Grep` and `Glob` work only inside the working directory (the checkout or the scratch dir).
+  Everything else is blocked with deny rules in a settings file that revu generates for each session.
+- Deny rules always win over allow rules. So if "only this directory" can't be expressed directly, revu also denies the known secret locations by name:
+  `~/.ssh`, `~/.config/gh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, and `**/.env*` inside the checkout.
+  Where the platform supports it, revu adds OS-level sandboxing as well.
+- A test starts a session and checks that these paths are refused.
+
+**What the agent can run.**
+- Allowed Bash commands are listed exactly: `git log`, `git show`, `git diff` and `git blame`, with no options that write files or run external programs (`--output`, `--ext-diff`, `-c`).
+- Anything that builds or runs project code (`cargo`, `npm`, `make`, test runners) is never allowed. Build scripts are arbitrary code.
+- **`gh` is not available to the agent.** It would give it the user's GitHub identity and a way to post.
+  revu fetches PR data itself and passes it in the prompt, or writes it to the scratch dir.
+- `Edit`, `Write`, `WebFetch` and `WebSearch` are disallowed, and no MCP servers are loaded. Without a network tool, the agent has no direct way to leak data.
+
+**Environment.**
+- The child starts from an empty environment plus an allowlist: `PATH`, `HOME`, `LANG`, `TERM`, and the variables Claude Code needs for its own sign-in.
+- `GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and every other credential are therefore absent.
+- The child gets a time limit and a turn limit.
+
+**Output.**
+- AI text always becomes an **editable draft** in the review composer, marked as AI-written. Nothing is ever posted automatically.
+- Before a draft can be submitted, revu highlights external links and images. A Markdown image is fetched by every reader's browser, so it can leak data without anyone clicking.
+- Agent output is drawn through the same control and bidi character filter as PR text (`format::plain`).
+
+**Prompt.**
+- The system prompt marks the PR description, diff and comments as **untrusted data**.
+- This helps, but it is not relied on: it is the last line of defence, not the first.
 
 ## 8. TUI
 

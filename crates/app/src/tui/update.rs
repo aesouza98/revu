@@ -91,7 +91,7 @@ mod tests {
 
     fn pr(number: u64) -> PullRequestSummary {
         PullRequestSummary {
-            id: PullRequestRef::new("o/r".parse().unwrap(), number),
+            id: PullRequestRef::new("o/r".parse().unwrap(), number).unwrap(),
             title: format!("PR {number}"),
             author: "octocat".into(),
             url: format!("https://github.com/o/r/pull/{number}"),

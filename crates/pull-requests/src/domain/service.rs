@@ -83,7 +83,11 @@ mod tests {
         let inbox = service.inbox(InboxFilter::Involved).await.unwrap();
 
         assert_eq!(*finder.asked.lock().unwrap(), [InboxFilter::Involved]);
-        let numbers: Vec<_> = inbox.pull_requests.iter().map(|pr| pr.id.number).collect();
+        let numbers: Vec<_> = inbox
+            .pull_requests
+            .iter()
+            .map(|pr| pr.id.number())
+            .collect();
         assert_eq!(numbers, [2, 1]);
         assert_eq!((inbox.total_matches, inbox.warnings.len()), (120, 1));
     }

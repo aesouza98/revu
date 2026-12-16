@@ -8,7 +8,7 @@ use super::PullRequestSummary;
 /// A pull request in `o/r`, updated on 2026-12-01 at `hour`:00 UTC.
 pub fn summary(number: u64, hour: u32, is_draft: bool) -> PullRequestSummary {
     PullRequestSummary {
-        id: PullRequestRef::new("o/r".parse().unwrap(), number),
+        id: PullRequestRef::new("o/r".parse().unwrap(), number).unwrap(),
         title: format!("PR {number}"),
         author: "someone".into(),
         url: String::new(),

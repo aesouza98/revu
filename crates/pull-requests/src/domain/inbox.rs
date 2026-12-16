@@ -25,7 +25,7 @@ mod tests {
     use crate::domain::fixtures::summary as pr;
 
     fn numbers(prs: &[PullRequestSummary]) -> Vec<u64> {
-        prs.iter().map(|pr| pr.id.number).collect()
+        prs.iter().map(|pr| pr.id.number()).collect()
     }
 
     #[test]

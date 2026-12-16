@@ -2,12 +2,19 @@ use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, LINK, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
+use secrecy::zeroize::Zeroizing;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{GithubError, TokenSource};
 
 const API_URL: &str = "https://api.github.com";
+/// Largest response body we read. Generous for diffs and file lists, but a
+/// broken proxy or server can't make us buffer without bound.
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+/// Error bodies only feed a one-line message.
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 /// Safety net for runaway pagination (GitHub caps PR files at 3000 = 30 pages).
 const MAX_PAGES: usize = 30;
 
@@ -28,9 +35,19 @@ impl GithubClient {
         Self::with_token(&token, API_URL)
     }
 
-    pub fn with_token(token: &str, base_url: impl Into<String>) -> Result<Self, GithubError> {
-        let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| GithubError::InvalidToken)?;
+    /// `base_url` must be https: the token is never sent in clear text.
+    pub fn with_token(
+        token: &SecretString,
+        base_url: impl Into<String>,
+    ) -> Result<Self, GithubError> {
+        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        if !base_url.starts_with("https://") || base_url.len() == "https://".len() {
+            return Err(GithubError::InsecureUrl(base_url));
+        }
+        // The only place the token is exposed: straight into a header that is
+        // itself marked sensitive (redacted from Debug output).
+        let bearer = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
+        let mut auth = HeaderValue::from_str(&bearer).map_err(|_| GithubError::InvalidToken)?;
         auth.set_sensitive(true);
 
         let mut headers = HeaderMap::new();
@@ -48,11 +65,10 @@ impl GithubClient {
             .user_agent(concat!("revu/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .timeout(Duration::from_secs(30))
+            // Also covers redirects: never follow one to plain http.
+            .https_only(true)
             .build()?;
-        Ok(Self {
-            http,
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
-        })
+        Ok(Self { http, base_url })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, GithubError> {
@@ -138,7 +154,10 @@ impl GithubClient {
         }
         let signals = RateLimitSignals::from_headers(response.headers());
         let url = response.url().path().to_owned();
-        let message = error_message(&response.text().await.unwrap_or_default());
+        let body = read_body(response, MAX_ERROR_BODY_BYTES)
+            .await
+            .unwrap_or_default();
+        let message = error_message(&String::from_utf8_lossy(&body));
         tracing::warn!(%status, %url, %message, "GitHub request failed");
         Err(classify_failure(status, signals, url, message))
     }
@@ -243,15 +262,35 @@ fn interpret_graphql<T>(
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, GithubError> {
-    let bytes = response.bytes().await?;
+    let bytes = read_body(response, MAX_BODY_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|e| GithubError::Decode(e.to_string()))
+}
+
+/// Read the body, failing as soon as it grows past `limit` bytes.
+async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>, GithubError> {
+    let too_large = || GithubError::Decode(format!("response body larger than {limit} bytes"));
+    if response
+        .content_length()
+        .is_some_and(|len| len > limit as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Extract a readable message from a GitHub error body:
 /// `{"message": "...", "errors": ["..." | {"message": "..."}]}`.
 fn error_message(body: &str) -> String {
+    const MAX_CHARS: usize = 300;
     let Ok(json) = serde_json::from_str::<serde_json::Value>(body) else {
-        return body.chars().take(200).collect();
+        return body.chars().take(MAX_CHARS).collect();
     };
     let mut parts: Vec<String> = json["message"]
         .as_str()
@@ -265,7 +304,7 @@ fn error_message(body: &str) -> String {
                 .map(str::to_owned)
         }));
     }
-    parts.join(": ")
+    parts.join(": ").chars().take(MAX_CHARS).collect()
 }
 
 fn next_page(headers: &HeaderMap) -> Option<String> {
@@ -288,17 +327,70 @@ fn parse_next_link(link: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn secret(token: &str) -> SecretString {
+        SecretString::from(token)
+    }
+
+    fn response(body: Vec<u8>) -> Response {
+        Response::from(http::Response::new(body))
+    }
+
+    #[tokio::test]
+    async fn bodies_over_the_limit_are_refused() {
+        assert_eq!(
+            read_body(response(vec![b'x'; 10]), 10).await.unwrap().len(),
+            10
+        );
+        assert!(matches!(
+            read_body(response(vec![b'x'; 11]), 10).await,
+            Err(GithubError::Decode(message)) if message.contains("larger than 10 bytes")
+        ));
+    }
+
+    #[test]
+    fn error_messages_are_capped() {
+        let body = serde_json::json!({ "message": "x".repeat(10_000) }).to_string();
+        assert_eq!(error_message(&body).len(), 300);
+    }
+
+    #[test]
+    fn debug_output_never_contains_the_token() {
+        let token = secret("ghp_s3cr3tvalue");
+        let client = GithubClient::with_token(&token, API_URL).unwrap();
+        let printed = format!("{token:?} {client:?}");
+        assert!(!printed.contains("s3cr3t"), "{printed}");
+    }
+
+    #[test]
+    fn base_url_must_be_https() {
+        for insecure in [
+            "http://api.github.com",
+            "api.github.com",
+            "ftp://x",
+            "https://",
+        ] {
+            assert!(
+                matches!(
+                    GithubClient::with_token(&secret("t"), insecure),
+                    Err(GithubError::InsecureUrl(_))
+                ),
+                "{insecure:?} should be refused"
+            );
+        }
+        assert!(GithubClient::with_token(&secret("t"), "https://ghe.example/api/v3").is_ok());
+    }
+
     #[test]
     fn tokens_that_cannot_be_a_header_are_rejected() {
         assert!(matches!(
-            GithubClient::with_token("abc\ndef", API_URL),
+            GithubClient::with_token(&secret("abc\ndef"), API_URL),
             Err(GithubError::InvalidToken)
         ));
     }
 
     #[test]
     fn only_urls_under_the_base_url_get_the_token() {
-        let client = GithubClient::with_token("t", "https://api.github.com/").unwrap();
+        let client = GithubClient::with_token(&secret("t"), "https://api.github.com/").unwrap();
         let ok = |p: &str| client.url(p).unwrap();
         assert_eq!(ok("/user"), "https://api.github.com/user");
         assert_eq!(

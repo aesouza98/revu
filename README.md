@@ -24,6 +24,25 @@
 cargo run --release
 ```
 
+## Which GitHub token to use
+
+`revu` can do whatever its token can do, so give it no more than it needs. Your `gh` login usually also has
+`workflow`, `gist` and `admin:public_key` access, which `revu` doesn't use.
+
+- **Fine-grained token (recommended)**: [create one](https://github.com/settings/personal-access-tokens/new)
+  with *Pull requests: Read and write* and *Contents: Read* (*Metadata: Read* is added automatically), an
+  expiry date, and only the repositories you review. A fine-grained token covers one account or
+  organization, and some organizations must approve it first.
+- **Classic token**, if you review across many organizations: `repo` scope (`public_repo` if you only review
+  public repositories).
+
+Then run `GITHUB_TOKEN=<token> revu`. `revu` sends the token only over HTTPS to the GitHub API and never
+writes it to its log.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
 ## Design
 
 `revu` is a modular monolith. Each feature (`pull-requests`, `review`, `ai-assistant`) is its own crate,

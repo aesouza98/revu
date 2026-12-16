@@ -1,14 +1,19 @@
 //! Credential discovery, modelled as a *chain of responsibility*: each
 //! [`TokenSource`] either yields a token or defers to the next one.
 
+use std::process::Stdio;
+use std::time::Duration;
+
 use async_trait::async_trait;
+use secrecy::SecretString;
+use secrecy::zeroize::Zeroizing;
 
 #[async_trait]
 pub trait TokenSource: Send + Sync + std::fmt::Debug {
     /// Human readable description, used in error messages.
     fn describe(&self) -> String;
     /// `None` means "I have nothing, ask the next source".
-    async fn token(&self) -> Option<String>;
+    async fn token(&self) -> Option<SecretString>;
 }
 
 /// Reads a token from an environment variable.
@@ -29,11 +34,10 @@ impl TokenSource for EnvTokenSource {
         format!("${}", self.var)
     }
 
-    async fn token(&self) -> Option<String> {
-        std::env::var(&self.var)
-            .ok()
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty())
+    async fn token(&self) -> Option<SecretString> {
+        let value = Zeroizing::new(std::env::var(&self.var).ok()?);
+        let token = value.trim();
+        (!token.is_empty()).then(|| SecretString::from(token))
     }
 }
 
@@ -41,13 +45,23 @@ impl TokenSource for EnvTokenSource {
 #[derive(Debug)]
 pub struct GhCliTokenSource {
     program: String,
+    timeout: Duration,
 }
 
 impl GhCliTokenSource {
+    /// `gh auth token` answers from local config; a few seconds is plenty.
+    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
     pub fn new(program: impl Into<String>) -> Self {
         Self {
             program: program.into(),
+            timeout: Self::DEFAULT_TIMEOUT,
         }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
@@ -63,17 +77,26 @@ impl TokenSource for GhCliTokenSource {
         format!("`{} auth token`", self.program)
     }
 
-    async fn token(&self) -> Option<String> {
-        let output = tokio::process::Command::new(&self.program)
+    async fn token(&self) -> Option<SecretString> {
+        let command = tokio::process::Command::new(&self.program)
             .args(["auth", "token"])
-            .output()
-            .await
-            .ok()?;
+            .stdin(Stdio::null())
+            // Dropping the future on timeout kills the child.
+            .kill_on_drop(true)
+            .output();
+        let output = match tokio::time::timeout(self.timeout, command).await {
+            Ok(result) => result.ok()?,
+            Err(_) => {
+                tracing::warn!(program = %self.program, timeout = ?self.timeout, "`auth token` timed out");
+                return None;
+            }
+        };
         if !output.status.success() {
             return None;
         }
-        let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (!token.is_empty()).then_some(token)
+        let stdout = Zeroizing::new(output.stdout);
+        let token = std::str::from_utf8(&stdout).ok()?.trim();
+        (!token.is_empty()).then(|| SecretString::from(token))
     }
 }
 
@@ -108,7 +131,7 @@ impl TokenSource for ChainTokenSource {
             .join(", ")
     }
 
-    async fn token(&self) -> Option<String> {
+    async fn token(&self) -> Option<SecretString> {
         for source in &self.sources {
             if let Some(token) = source.token().await {
                 tracing::debug!(source = %source.describe(), "using GitHub token");
@@ -121,6 +144,8 @@ impl TokenSource for ChainTokenSource {
 
 #[cfg(test)]
 mod tests {
+    use secrecy::ExposeSecret;
+
     use super::*;
 
     #[derive(Debug)]
@@ -131,8 +156,8 @@ mod tests {
         fn describe(&self) -> String {
             "fixed".into()
         }
-        async fn token(&self) -> Option<String> {
-            self.0.map(str::to_owned)
+        async fn token(&self) -> Option<SecretString> {
+            self.0.map(SecretString::from)
         }
     }
 
@@ -143,11 +168,30 @@ mod tests {
             Box::new(Fixed(Some("second"))),
             Box::new(Fixed(Some("third"))),
         ]);
-        assert_eq!(chain.token().await.as_deref(), Some("second"));
+        let token = chain.token().await.unwrap();
+        assert_eq!(token.expose_secret(), "second");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hanging_cli_times_out() {
+        let dir = std::env::temp_dir().join(format!("revu-gh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("gh");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(&script, executable).unwrap();
+
+        let source = GhCliTokenSource::new(script.to_str().unwrap())
+            .with_timeout(Duration::from_millis(200));
+        let started = std::time::Instant::now();
+        assert!(source.token().await.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn empty_chain_yields_nothing() {
-        assert_eq!(ChainTokenSource::new(vec![]).token().await, None);
+        assert!(ChainTokenSource::new(vec![]).token().await.is_none());
     }
 }
