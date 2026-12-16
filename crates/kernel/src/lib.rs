@@ -17,7 +17,8 @@ pub enum KernelError {
     /// Holds [`excerpt`] of the rejected input.
     #[error("invalid commit hash {0}")]
     InvalidCommitSha(String),
-    #[error("refusing link `{0}`: only https links to {1} are allowed")]
+    /// Holds [`excerpt`] of the rejected link, then the expected host.
+    #[error("refusing link {0}: only https links to {1} are allowed")]
     UntrustedUrl(String, String),
 }
 
@@ -131,7 +132,7 @@ pub struct WebUrl(url::Url);
 impl WebUrl {
     /// Accept `text` only if it is an https link to `host` (e.g. `github.com`).
     pub fn parse(text: &str, host: &str) -> Result<Self, KernelError> {
-        let refuse = || KernelError::UntrustedUrl(text.to_owned(), host.to_owned());
+        let refuse = || KernelError::UntrustedUrl(excerpt(text), host.to_owned());
         let url = url::Url::parse(text).map_err(|_| refuse())?;
         let trusted = url.scheme() == "https"
             && url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host))
@@ -317,6 +318,11 @@ mod tests {
         let error = CommitSha::new(long).unwrap_err().to_string();
         assert!(error.len() < 100, "{error}");
         assert!(error.ends_with("\"…"), "{error}");
+
+        let link = format!("https://evil.example/\x1b[2J{}", "x".repeat(10_000));
+        let error = WebUrl::parse(&link, "github.com").unwrap_err().to_string();
+        assert!(error.len() < 150, "{error}");
+        assert!(error.contains(r"\u{1b}"), "{error}");
     }
 
     #[test]
