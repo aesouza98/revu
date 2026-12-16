@@ -6,7 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
 use revu_pull_requests::domain::{PullRequestSummary, ReviewDecision};
 
-use super::{ACCENT, format, spinner};
+use super::format::{self, plain};
+use super::{ACCENT, spinner};
 use crate::tui::state::{App, InboxTab, LoadState};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
@@ -103,6 +104,7 @@ fn completeness_note(tab: &InboxTab) -> Option<Line<'static>> {
             1 => String::new(),
             n => format!(" (+{} more)", n - 1),
         };
+        let warning = plain(warning);
         return Some(Line::from(format!(" ⚠ Some results are hidden: {warning}{more} ")).yellow());
     }
     (!tab.is_complete()).then(|| {
@@ -121,7 +123,7 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Line::from(format!(" {} Loading pull requests…", spinner(app)))
         }
         LoadState::Failed(error) => Line::from(vec![
-            Span::raw(format!(" Could not load pull requests: {error}. ")).red(),
+            Span::raw(format!(" Could not load pull requests: {}. ", plain(error))).red(),
             Span::raw("Press r to retry.").dark_gray(),
         ]),
         LoadState::Loaded => {
@@ -135,10 +137,10 @@ fn row(pr: &PullRequestSummary, now: chrono::DateTime<Utc>) -> Row<'static> {
     let title = if pr.is_draft {
         Cell::from(Line::from(vec![
             Span::raw("[draft] ").dark_gray(),
-            Span::raw(pr.title.clone()).dark_gray(),
+            Span::raw(plain(&pr.title)).dark_gray(),
         ]))
     } else {
-        Cell::from(pr.title.clone())
+        Cell::from(plain(&pr.title))
     };
     let changes = Cell::from(Line::from(vec![
         Span::raw(format!("+{}", pr.additions)).green(),
@@ -148,7 +150,7 @@ fn row(pr: &PullRequestSummary, now: chrono::DateTime<Utc>) -> Row<'static> {
     Row::new([
         id,
         title,
-        Cell::from(pr.author.clone()),
+        Cell::from(plain(&pr.author)),
         changes,
         review_cell(pr.review_decision),
         Cell::from(format::age(pr.updated_at, now)).style(Style::new().dark_gray()),

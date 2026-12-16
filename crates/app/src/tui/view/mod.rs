@@ -33,8 +33,10 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
             .areas(area);
 
     let line = match &app.status {
-        Some(status) if status.is_error => Line::from(format!(" {}", status.text)).red(),
-        Some(status) => Line::from(format!(" {}", status.text)),
+        Some(status) if status.is_error => {
+            Line::from(format!(" {}", format::plain(&status.text))).red()
+        }
+        Some(status) => Line::from(format!(" {}", format::plain(&status.text))),
         None => hints(&[
             ("j/k", "move"),
             ("Tab", "filter"),
@@ -242,6 +244,38 @@ mod tests {
             screen.contains("⚠ Some results are hidden: Resource protected by SAML (+1 more)"),
             "{screen}"
         );
+    }
+
+    /// PR titles and logins are untrusted: control characters (ANSI/OSC
+    /// escapes, CR/LF) and bidi overrides must never reach the terminal.
+    #[test]
+    fn untrusted_text_cannot_inject_terminal_sequences() {
+        let mut app = App::new();
+        app.start();
+        let title = "ok\x1b]52;c;ZXZpbA==\x07\x1b[2J\u{202e}gnp.exe\r\nX\u{9b}31m";
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![pr(1, title, None, false)],
+                total_matches: 1,
+                warnings: vec!["warn\x1b[31m".into()],
+            },
+        );
+        let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let dangerous = |c: char| {
+            c.is_control()
+                || ('\u{202a}'..='\u{202e}').contains(&c)
+                || ('\u{2066}'..='\u{2069}').contains(&c)
+        };
+        for cell in buffer.content() {
+            assert!(
+                !cell.symbol().chars().any(dangerous),
+                "unsafe cell {:?}",
+                cell.symbol()
+            );
+        }
     }
 
     #[test]
