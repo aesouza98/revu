@@ -73,6 +73,14 @@ impl GithubClient {
                 .transpose()?;
             items.extend(decode::<Vec<T>>(response).await?);
         }
+        if next.is_some() {
+            tracing::warn!(
+                path,
+                pages = MAX_PAGES,
+                items = items.len(),
+                "stopped paginating: results are incomplete"
+            );
+        }
         Ok(items)
     }
 
