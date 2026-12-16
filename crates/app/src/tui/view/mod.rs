@@ -255,18 +255,18 @@ mod tests {
     fn untrusted_text_cannot_inject_terminal_sequences() {
         let mut app = App::new();
         app.start();
-        let mut item = pr(1, &hostile::text("~ti"), None, false);
-        item.author = hostile::text("~au");
+        let mut item = pr(1, &hostile::text("«ti»"), None, false);
+        item.author = hostile::text("«au»");
         load(
             &mut app,
             InboxPage {
                 pull_requests: vec![item],
                 total_matches: 1,
-                warnings: vec![hostile::text("~wa")],
+                warnings: vec![hostile::text("«wa»")],
             },
         );
-        app.status = Some(Status::error(hostile::text("~st")));
-        hostile::assert_safe(&render_buffer(&app), &["~ti", "~au", "~wa", "~st"]);
+        app.status = Some(Status::error(hostile::text("«st»")));
+        hostile::assert_safe(&render_buffer(&app), &["«ti»", "«au»", "«wa»", "«st»"]);
 
         // A failed load on a tab that has nothing to show yet.
         let mut app = App::new();
@@ -275,10 +275,10 @@ mod tests {
             &mut app,
             Msg::InboxLoaded {
                 filter: InboxFilter::ReviewRequested,
-                result: Err(hostile::text("~er")),
+                result: Err(hostile::text("«er»")),
             },
         );
-        hostile::assert_safe(&render_buffer(&app), &["~er"]);
+        hostile::assert_safe(&render_buffer(&app), &["«er»"]);
     }
 
     fn render_buffer(app: &App) -> ratatui::buffer::Buffer {
