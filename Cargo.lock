@@ -921,9 +921,13 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "revu-github",
  "revu-kernel",
+ "serde",
+ "serde_json",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

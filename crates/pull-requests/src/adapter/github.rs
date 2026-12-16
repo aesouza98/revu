@@ -1,0 +1,218 @@
+//! GitHub implementation of the outbound ports, using the GraphQL search API.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use revu_github::{GithubClient, GithubError};
+use revu_kernel::{PullRequestRef, RepoName};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::domain::{InboxFilter, PullRequestError, PullRequestSummary, ReviewDecision};
+use crate::port::outbound::PullRequestFinder;
+
+/// How many pull requests one inbox tab shows.
+const PAGE_SIZE: u32 = 50;
+
+const SEARCH_QUERY: &str = "
+query($q: String!, $first: Int!) {
+  search(query: $q, type: ISSUE, first: $first) {
+    nodes { ...PrFields }
+  }
+}
+fragment PrFields on PullRequest {
+  number title url isDraft updatedAt additions deletions reviewDecision
+  author { login }
+  repository { nameWithOwner }
+  comments { totalCount }
+}";
+
+#[derive(Debug, Clone)]
+pub struct GithubPullRequests {
+    client: GithubClient,
+}
+
+impl GithubPullRequests {
+    pub fn new(client: GithubClient) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait]
+impl PullRequestFinder for GithubPullRequests {
+    async fn find(&self, filter: InboxFilter) -> Result<Vec<PullRequestSummary>, PullRequestError> {
+        let variables = json!({ "q": search_query(filter), "first": PAGE_SIZE });
+        let data: SearchData = self
+            .client
+            .graphql(SEARCH_QUERY, variables)
+            .await
+            .map_err(to_domain_error)?;
+        Ok(data
+            .search
+            .nodes
+            .into_iter()
+            .filter_map(summary_from_node)
+            .collect())
+    }
+}
+
+/// GitHub search syntax for each inbox filter.
+fn search_query(filter: InboxFilter) -> String {
+    let qualifiers = match filter {
+        InboxFilter::ReviewRequested => "review-requested:@me",
+        InboxFilter::Involved => "involves:@me -author:@me",
+        InboxFilter::Authored => "author:@me",
+    };
+    format!("is:pr is:open archived:false {qualifiers} sort:updated-desc")
+}
+
+fn to_domain_error(error: GithubError) -> PullRequestError {
+    match error {
+        GithubError::NoCredentials(_) | GithubError::Unauthorized => {
+            PullRequestError::Unauthorized(error.to_string())
+        }
+        GithubError::RateLimited => PullRequestError::RateLimited,
+        other => PullRequestError::Provider(other.to_string()),
+    }
+}
+
+/// A node that can't be read is logged and skipped rather than failing the
+/// whole inbox.
+fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
+    let node: PrNode = serde_json::from_value(node)
+        .inspect_err(|error| tracing::warn!(%error, "skipping unreadable search result"))
+        .ok()?;
+    let repo: RepoName = node
+        .repository
+        .name_with_owner
+        .parse()
+        .inspect_err(|error| tracing::warn!(%error, "skipping search result"))
+        .ok()?;
+    Some(PullRequestSummary {
+        id: PullRequestRef::new(repo, node.number),
+        title: node.title,
+        // A deleted account shows up as GitHub's "ghost" user.
+        author: node.author.map_or_else(|| "ghost".to_owned(), |a| a.login),
+        url: node.url,
+        is_draft: node.is_draft,
+        updated_at: node.updated_at,
+        additions: node.additions,
+        deletions: node.deletions,
+        review_decision: node.review_decision.as_deref().and_then(review_decision),
+        comment_count: node.comments.total_count,
+    })
+}
+
+fn review_decision(value: &str) -> Option<ReviewDecision> {
+    match value {
+        "APPROVED" => Some(ReviewDecision::Approved),
+        "CHANGES_REQUESTED" => Some(ReviewDecision::ChangesRequested),
+        "REVIEW_REQUIRED" => Some(ReviewDecision::ReviewRequired),
+        _ => None,
+    }
+}
+
+// --- GitHub payloads (private to this adapter) ---
+
+#[derive(Deserialize)]
+struct SearchData {
+    search: SearchResults,
+}
+
+#[derive(Deserialize)]
+struct SearchResults {
+    /// Kept raw so one unexpected node can be skipped on its own.
+    nodes: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrNode {
+    number: u64,
+    title: String,
+    url: String,
+    is_draft: bool,
+    updated_at: DateTime<Utc>,
+    additions: u32,
+    deletions: u32,
+    review_decision: Option<String>,
+    author: Option<Actor>,
+    repository: Repository,
+    comments: Count,
+}
+
+#[derive(Deserialize)]
+struct Actor {
+    login: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repository {
+    name_with_owner: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    total_count: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node() -> Value {
+        json!({
+            "number": 42,
+            "title": "Add inbox",
+            "url": "https://github.com/o/r/pull/42",
+            "isDraft": false,
+            "updatedAt": "2026-12-01T10:00:00Z",
+            "additions": 120,
+            "deletions": 7,
+            "reviewDecision": "CHANGES_REQUESTED",
+            "author": { "login": "octocat" },
+            "repository": { "nameWithOwner": "o/r" },
+            "comments": { "totalCount": 3 }
+        })
+    }
+
+    #[test]
+    fn maps_a_search_node_to_a_summary() {
+        let pr = summary_from_node(node()).unwrap();
+        assert_eq!(pr.id.to_string(), "o/r#42");
+        assert_eq!(pr.title, "Add inbox");
+        assert_eq!(pr.author, "octocat");
+        assert_eq!((pr.additions, pr.deletions, pr.comment_count), (120, 7, 3));
+        assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
+        assert_eq!(pr.updated_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
+    }
+
+    #[test]
+    fn deleted_authors_become_ghost_and_unknown_decisions_none() {
+        let mut node = node();
+        node["author"] = Value::Null;
+        node["reviewDecision"] = Value::Null;
+        let pr = summary_from_node(node).unwrap();
+        assert_eq!(pr.author, "ghost");
+        assert_eq!(pr.review_decision, None);
+    }
+
+    #[test]
+    fn unreadable_nodes_are_skipped() {
+        assert!(summary_from_node(json!({})).is_none());
+        let mut bad_repo = node();
+        bad_repo["repository"]["nameWithOwner"] = json!("not-a-repo");
+        assert!(summary_from_node(bad_repo).is_none());
+    }
+
+    #[test]
+    fn search_queries_per_filter() {
+        assert_eq!(
+            search_query(InboxFilter::ReviewRequested),
+            "is:pr is:open archived:false review-requested:@me sort:updated-desc"
+        );
+        assert!(search_query(InboxFilter::Involved).contains("involves:@me -author:@me"));
+        assert!(search_query(InboxFilter::Authored).contains("author:@me"));
+    }
+}
