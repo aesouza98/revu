@@ -158,65 +158,60 @@ impl ReviewThread {
         self.anchor.is_none()
     }
 
-    /// See [`group_threads`].
+    /// Group inline comments into threads. GitHub points every reply at the
+    /// thread's first comment, so this is one lookup per comment: no chains are
+    /// followed, and a reply whose first comment is missing (deleted, or past
+    /// the last page) starts a thread of its own. Threads are ordered by file
+    /// and line, outdated ones last.
     pub fn group(comments: Vec<ReviewComment>) -> Vec<Self> {
-        group_threads(comments)
-    }
-}
+        let roots: HashSet<u64> = comments
+            .iter()
+            .filter(|c| c.in_reply_to.is_none())
+            .map(|c| c.id)
+            .collect();
+        let mut threads: Vec<Self> = Vec::new();
+        let mut index: HashMap<u64, usize> = HashMap::new();
 
-/// Group inline comments into threads. GitHub points every reply at the
-/// thread's first comment, so this is one lookup per comment: no chains are
-/// followed, and a reply whose first comment is missing (deleted, or past
-/// the last page) starts a thread of its own. Threads are ordered by file
-/// and line, outdated ones last.
-fn group_threads(comments: Vec<ReviewComment>) -> Vec<ReviewThread> {
-    let roots: HashSet<u64> = comments
-        .iter()
-        .filter(|c| c.in_reply_to.is_none())
-        .map(|c| c.id)
-        .collect();
-    let mut threads: Vec<ReviewThread> = Vec::new();
-    let mut index: HashMap<u64, usize> = HashMap::new();
+        let (replies, firsts): (Vec<_>, Vec<_>) = comments
+            .into_iter()
+            .partition(|c| c.in_reply_to.is_some_and(|root| roots.contains(&root)));
+        for comment in firsts {
+            index.insert(comment.id, threads.len());
+            threads.push(ReviewThread {
+                anchor: comment.anchor.clone(),
+                comments: vec![comment],
+            });
+        }
+        for reply in replies {
+            let slot = reply.in_reply_to.and_then(|root| index.get(&root).copied());
+            match slot {
+                Some(slot) => threads[slot].comments.push(reply),
+                None => threads.push(ReviewThread {
+                    anchor: reply.anchor.clone(),
+                    comments: vec![reply],
+                }),
+            }
+        }
 
-    let (replies, firsts): (Vec<_>, Vec<_>) = comments
-        .into_iter()
-        .partition(|c| c.in_reply_to.is_some_and(|root| roots.contains(&root)));
-    for comment in firsts {
-        index.insert(comment.id, threads.len());
-        threads.push(ReviewThread {
-            anchor: comment.anchor.clone(),
-            comments: vec![comment],
+        for thread in &mut threads {
+            thread.comments.sort_by_key(|c| (c.created_at, c.id));
+        }
+        threads.sort_by(|a, b| {
+            let key = |t: &ReviewThread| {
+                t.anchor
+                    .as_ref()
+                    .map(|a| (a.path.clone(), a.line, a.side == DiffSide::Right))
+            };
+            // `None` (outdated) sorts after every anchored thread.
+            match (key(a), key(b)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => a.comments[0].created_at.cmp(&b.comments[0].created_at),
+            }
         });
+        threads
     }
-    for reply in replies {
-        let slot = reply.in_reply_to.and_then(|root| index.get(&root).copied());
-        match slot {
-            Some(slot) => threads[slot].comments.push(reply),
-            None => threads.push(ReviewThread {
-                anchor: reply.anchor.clone(),
-                comments: vec![reply],
-            }),
-        }
-    }
-
-    for thread in &mut threads {
-        thread.comments.sort_by_key(|c| (c.created_at, c.id));
-    }
-    threads.sort_by(|a, b| {
-        let key = |t: &ReviewThread| {
-            t.anchor
-                .as_ref()
-                .map(|a| (a.path.clone(), a.line, a.side == DiffSide::Right))
-        };
-        // `None` (outdated) sorts after every anchored thread.
-        match (key(a), key(b)) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => a.comments[0].created_at.cmp(&b.comments[0].created_at),
-        }
-    });
-    threads
 }
 
 #[cfg(test)]
