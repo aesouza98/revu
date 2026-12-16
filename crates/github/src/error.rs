@@ -2,6 +2,8 @@
 pub enum GithubError {
     #[error("no GitHub credentials found (tried {0}); set GITHUB_TOKEN or run `gh auth login`")]
     NoCredentials(String),
+    #[error("the GitHub token contains characters that can't be sent in a header")]
+    InvalidToken,
     #[error("GitHub rejected the credentials (401); is the token still valid?")]
     Unauthorized,
     #[error("not found or no access: {0}")]

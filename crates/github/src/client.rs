@@ -30,7 +30,7 @@ impl GithubClient {
 
     pub fn with_token(token: &str, base_url: impl Into<String>) -> Result<Self, GithubError> {
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| GithubError::NoCredentials("token contains invalid characters".into()))?;
+            .map_err(|_| GithubError::InvalidToken)?;
         auth.set_sensitive(true);
 
         let mut headers = HeaderMap::new();
@@ -287,6 +287,14 @@ fn parse_next_link(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_that_cannot_be_a_header_are_rejected() {
+        assert!(matches!(
+            GithubClient::with_token("abc\ndef", API_URL),
+            Err(GithubError::InvalidToken)
+        ));
+    }
 
     #[test]
     fn only_urls_under_the_base_url_get_the_token() {

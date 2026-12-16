@@ -93,7 +93,7 @@ fn search_query(filter: InboxFilter) -> String {
 
 fn to_domain_error(error: GithubError) -> PullRequestError {
     match error {
-        GithubError::NoCredentials(_) | GithubError::Unauthorized => {
+        GithubError::NoCredentials(_) | GithubError::InvalidToken | GithubError::Unauthorized => {
             PullRequestError::Unauthorized(error.to_string())
         }
         GithubError::RateLimited => PullRequestError::RateLimited,
