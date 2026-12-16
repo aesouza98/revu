@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use super::{Gap, Incomplete, PullRequest, PullRequestError, ReviewThread};
+use super::{Incomplete, PullRequest, PullRequestError, ReviewThread};
 use crate::port::inbound::InspectPullRequest;
 use crate::port::outbound::PullRequestReader;
 
@@ -42,22 +42,10 @@ impl InspectPullRequest for PullRequestInspector {
         Ok(PullRequest {
             details,
             incomplete: Incomplete {
-                files: Gap {
-                    cut: !files.complete,
-                    skipped: 0,
-                },
-                reviews: Gap {
-                    cut: !reviews.complete,
-                    skipped: 0,
-                },
-                conversation: Gap {
-                    cut: !conversation.complete,
-                    skipped: 0,
-                },
-                inline_comments: Gap {
-                    cut: !comments.complete,
-                    skipped: 0,
-                },
+                files: files.gap,
+                reviews: reviews.gap,
+                conversation: conversation.gap,
+                inline_comments: comments.gap,
             },
             files: files.items,
             reviews: reviews.items,
@@ -76,7 +64,7 @@ mod tests {
 
     use super::*;
     use crate::domain::{
-        Association, ChangedFile, Comment, FileDiff, FileStatus, PullRequestDetails,
+        Association, ChangedFile, Comment, FileDiff, FileStatus, Gap, PullRequestDetails,
         PullRequestState, Review, ReviewComment,
     };
     use crate::port::outbound::Loaded;
@@ -92,7 +80,7 @@ mod tests {
     fn all<T>(items: Vec<T>) -> Loaded<T> {
         Loaded {
             items,
-            complete: true,
+            gap: Gap::default(),
         }
     }
 
@@ -183,7 +171,10 @@ mod tests {
             };
             Ok(Loaded {
                 items: vec![comment(1, None), comment(2, Some(1))],
-                complete: !self.cut_comments,
+                gap: Gap {
+                    cut: self.cut_comments,
+                    skipped: 1,
+                },
             })
         }
     }
@@ -220,7 +211,7 @@ mod tests {
             Incomplete {
                 inline_comments: Gap {
                     cut: true,
-                    skipped: 0
+                    skipped: 1
                 },
                 ..Incomplete::default()
             }

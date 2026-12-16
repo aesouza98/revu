@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
 use crate::domain::{
-    ChangedFile, Comment, InboxFilter, InboxPage, PullRequestDetails, PullRequestError, Review,
-    ReviewComment,
+    ChangedFile, Comment, Gap, InboxFilter, InboxPage, PullRequestDetails, PullRequestError,
+    Review, ReviewComment,
 };
 
 /// Searches a code host for open pull requests matching a filter.
@@ -14,12 +14,12 @@ pub trait PullRequestFinder: Send + Sync {
     async fn find(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError>;
 }
 
-/// Part of a list, when the host has more than was loaded.
+/// A list as loaded: possibly cut at its limit, possibly with items skipped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loaded<T> {
     pub items: Vec<T>,
-    /// `false` when the host has more than `items`.
-    pub complete: bool,
+    /// What the host has that `items` doesn't.
+    pub gap: Gap,
 }
 
 /// Reads one pull request from a code host. Each list is loaded up to a

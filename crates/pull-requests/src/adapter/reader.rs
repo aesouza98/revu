@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::github::{GithubPullRequests, review_decision, to_domain_error};
 use crate::domain::{
-    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, PatchBudget,
+    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, Gap, PatchBudget,
     PullRequestDetails, PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,
 };
 use crate::port::outbound::{Loaded, PullRequestReader};
@@ -109,14 +109,24 @@ impl GithubPullRequests {
         T: Send,
     {
         let mut items = Vec::new();
+        let mut skipped = 0;
         let complete = self
             .client
             .get_pages::<Value, _>(path, max_pages, |page| {
-                items.extend(map_items(page, &mut map, path));
+                skipped += map_items(page, &mut map, &mut items, path);
             })
             .await
             .map_err(to_domain_error)?;
-        Ok(Loaded { items, complete })
+        if skipped > 0 {
+            tracing::warn!(path, skipped, "some items were skipped");
+        }
+        Ok(Loaded {
+            items,
+            gap: Gap {
+                cut: !complete,
+                skipped,
+            },
+        })
     }
 }
 
@@ -133,20 +143,22 @@ fn path(id: &PullRequestRef, kind: &str, list: &str) -> String {
     )
 }
 
+/// Map each item into `out`; returns how many were skipped, unreadable or
+/// refused by `map`, so the screen can say that something is missing.
 fn map_items<D: DeserializeOwned, T>(
     items: Vec<Value>,
     mut map: impl FnMut(D) -> Option<T>,
+    out: &mut Vec<T>,
     path: &str,
-) -> Vec<T> {
-    items
-        .into_iter()
-        .filter_map(|item| {
-            serde_json::from_value(item)
-                .inspect_err(|error| tracing::warn!(path, %error, "skipping unreadable item"))
-                .ok()
-                .and_then(&mut map)
-        })
-        .collect()
+) -> usize {
+    let before = out.len() + items.len();
+    out.extend(items.into_iter().filter_map(|item| {
+        serde_json::from_value(item)
+            .inspect_err(|error| tracing::warn!(path, %error, "skipping unreadable item"))
+            .ok()
+            .and_then(&mut map)
+    }));
+    before - out.len()
 }
 
 fn details_from(
@@ -425,11 +437,21 @@ mod tests {
         ));
     }
 
-    fn items<D: DeserializeOwned, T>(values: Value, map: fn(D) -> Option<T>) -> Vec<T> {
+    /// The mapped items and how many were skipped.
+    fn mapped<D: DeserializeOwned, T>(
+        values: Value,
+        map: impl FnMut(D) -> Option<T>,
+    ) -> (Vec<T>, usize) {
         let Value::Array(values) = values else {
             panic!("not a list")
         };
-        map_items(values, map, "/test")
+        let mut out = Vec::new();
+        let skipped = map_items(values, map, &mut out, "/test");
+        (out, skipped)
+    }
+
+    fn items<D: DeserializeOwned, T>(values: Value, map: impl FnMut(D) -> Option<T>) -> Vec<T> {
+        mapped(values, map).0
     }
 
     #[test]
@@ -457,7 +479,7 @@ mod tests {
 
     #[test]
     fn maps_reviews_and_skips_unknown_states() {
-        let reviews = items(
+        let (reviews, skipped) = mapped(
             json!([
                 { "user": { "login": "ana" }, "author_association": "MEMBER", "state": "APPROVED",
                   "body": "", "submitted_at": "2026-12-01T10:00:00Z",
@@ -476,6 +498,7 @@ mod tests {
             3,
             "the unknown state is skipped, not guessed"
         );
+        assert_eq!(skipped, 1, "and counted, since it may change the verdicts");
         assert_eq!(
             (reviews[0].state, reviews[0].association),
             (ReviewState::Approved, Association::Member)
@@ -531,7 +554,7 @@ mod tests {
 
     #[test]
     fn unreadable_items_are_skipped() {
-        let comments = items(
+        let (comments, skipped) = mapped(
             json!([
                 { "user": null, "author_association": "NONE", "body": "ok",
                   "created_at": "2026-12-01T10:00:00Z" },
@@ -540,7 +563,7 @@ mod tests {
             ]),
             comment_from,
         );
-        assert_eq!(comments.len(), 1);
+        assert_eq!((comments.len(), skipped), (1, 2));
     }
 
     #[test]
