@@ -2,16 +2,13 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use revu_github::{GithubClient, GithubError};
+use revu_github::{GithubClient, GithubError, WEB_HOST};
 use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::domain::{InboxFilter, InboxPage, PullRequestError, PullRequestSummary, ReviewDecision};
 use crate::port::outbound::PullRequestFinder;
-
-/// The only host whose links we hand to the browser.
-const WEB_HOST: &str = "github.com";
 
 /// How many pull requests one inbox tab shows.
 const PAGE_SIZE: u32 = 50;
