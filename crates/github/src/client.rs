@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, LINK, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
+use secrecy::zeroize::Zeroizing;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -29,13 +31,18 @@ impl GithubClient {
     }
 
     /// `base_url` must be https: the token is never sent in clear text.
-    pub fn with_token(token: &str, base_url: impl Into<String>) -> Result<Self, GithubError> {
+    pub fn with_token(
+        token: &SecretString,
+        base_url: impl Into<String>,
+    ) -> Result<Self, GithubError> {
         let base_url = base_url.into().trim_end_matches('/').to_owned();
         if !base_url.starts_with("https://") || base_url.len() == "https://".len() {
             return Err(GithubError::InsecureUrl(base_url));
         }
-        let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|_| GithubError::InvalidToken)?;
+        // The only place the token is exposed: straight into a header that is
+        // itself marked sensitive (redacted from Debug output).
+        let bearer = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
+        let mut auth = HeaderValue::from_str(&bearer).map_err(|_| GithubError::InvalidToken)?;
         auth.set_sensitive(true);
 
         let mut headers = HeaderMap::new();
@@ -292,6 +299,18 @@ fn parse_next_link(link: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn secret(token: &str) -> SecretString {
+        SecretString::from(token)
+    }
+
+    #[test]
+    fn debug_output_never_contains_the_token() {
+        let token = secret("ghp_s3cr3tvalue");
+        let client = GithubClient::with_token(&token, API_URL).unwrap();
+        let printed = format!("{token:?} {client:?}");
+        assert!(!printed.contains("s3cr3t"), "{printed}");
+    }
+
     #[test]
     fn base_url_must_be_https() {
         for insecure in [
@@ -302,26 +321,26 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    GithubClient::with_token("t", insecure),
+                    GithubClient::with_token(&secret("t"), insecure),
                     Err(GithubError::InsecureUrl(_))
                 ),
                 "{insecure:?} should be refused"
             );
         }
-        assert!(GithubClient::with_token("t", "https://ghe.example/api/v3").is_ok());
+        assert!(GithubClient::with_token(&secret("t"), "https://ghe.example/api/v3").is_ok());
     }
 
     #[test]
     fn tokens_that_cannot_be_a_header_are_rejected() {
         assert!(matches!(
-            GithubClient::with_token("abc\ndef", API_URL),
+            GithubClient::with_token(&secret("abc\ndef"), API_URL),
             Err(GithubError::InvalidToken)
         ));
     }
 
     #[test]
     fn only_urls_under_the_base_url_get_the_token() {
-        let client = GithubClient::with_token("t", "https://api.github.com/").unwrap();
+        let client = GithubClient::with_token(&secret("t"), "https://api.github.com/").unwrap();
         let ok = |p: &str| client.url(p).unwrap();
         assert_eq!(ok("/user"), "https://api.github.com/user");
         assert_eq!(

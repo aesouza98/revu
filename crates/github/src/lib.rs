@@ -12,3 +12,5 @@ mod error;
 pub use auth::{ChainTokenSource, EnvTokenSource, GhCliTokenSource, TokenSource};
 pub use client::{GithubClient, GraphQlResponse};
 pub use error::GithubError;
+/// Tokens are wrapped so they can't be printed by `Debug` or logged.
+pub use secrecy::{ExposeSecret, SecretString};

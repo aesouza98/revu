@@ -2,13 +2,15 @@
 //! [`TokenSource`] either yields a token or defers to the next one.
 
 use async_trait::async_trait;
+use secrecy::SecretString;
+use secrecy::zeroize::Zeroizing;
 
 #[async_trait]
 pub trait TokenSource: Send + Sync + std::fmt::Debug {
     /// Human readable description, used in error messages.
     fn describe(&self) -> String;
     /// `None` means "I have nothing, ask the next source".
-    async fn token(&self) -> Option<String>;
+    async fn token(&self) -> Option<SecretString>;
 }
 
 /// Reads a token from an environment variable.
@@ -29,11 +31,10 @@ impl TokenSource for EnvTokenSource {
         format!("${}", self.var)
     }
 
-    async fn token(&self) -> Option<String> {
-        std::env::var(&self.var)
-            .ok()
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty())
+    async fn token(&self) -> Option<SecretString> {
+        let value = Zeroizing::new(std::env::var(&self.var).ok()?);
+        let token = value.trim();
+        (!token.is_empty()).then(|| SecretString::from(token))
     }
 }
 
@@ -63,7 +64,7 @@ impl TokenSource for GhCliTokenSource {
         format!("`{} auth token`", self.program)
     }
 
-    async fn token(&self) -> Option<String> {
+    async fn token(&self) -> Option<SecretString> {
         let output = tokio::process::Command::new(&self.program)
             .args(["auth", "token"])
             .output()
@@ -72,8 +73,9 @@ impl TokenSource for GhCliTokenSource {
         if !output.status.success() {
             return None;
         }
-        let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (!token.is_empty()).then_some(token)
+        let stdout = Zeroizing::new(output.stdout);
+        let token = std::str::from_utf8(&stdout).ok()?.trim();
+        (!token.is_empty()).then(|| SecretString::from(token))
     }
 }
 
@@ -108,7 +110,7 @@ impl TokenSource for ChainTokenSource {
             .join(", ")
     }
 
-    async fn token(&self) -> Option<String> {
+    async fn token(&self) -> Option<SecretString> {
         for source in &self.sources {
             if let Some(token) = source.token().await {
                 tracing::debug!(source = %source.describe(), "using GitHub token");
@@ -121,6 +123,8 @@ impl TokenSource for ChainTokenSource {
 
 #[cfg(test)]
 mod tests {
+    use secrecy::ExposeSecret;
+
     use super::*;
 
     #[derive(Debug)]
@@ -131,8 +135,8 @@ mod tests {
         fn describe(&self) -> String {
             "fixed".into()
         }
-        async fn token(&self) -> Option<String> {
-            self.0.map(str::to_owned)
+        async fn token(&self) -> Option<SecretString> {
+            self.0.map(SecretString::from)
         }
     }
 
@@ -143,11 +147,12 @@ mod tests {
             Box::new(Fixed(Some("second"))),
             Box::new(Fixed(Some("third"))),
         ]);
-        assert_eq!(chain.token().await.as_deref(), Some("second"));
+        let token = chain.token().await.unwrap();
+        assert_eq!(token.expose_secret(), "second");
     }
 
     #[tokio::test]
     async fn empty_chain_yields_nothing() {
-        assert_eq!(ChainTokenSource::new(vec![]).token().await, None);
+        assert!(ChainTokenSource::new(vec![]).token().await.is_none());
     }
 }
