@@ -1,6 +1,5 @@
 //! Test data shared by the domain's unit tests.
 
-use chrono::{TimeZone, Utc};
 use revu_kernel::{PullRequestRef, WebUrl};
 
 use super::PullRequestSummary;
@@ -15,7 +14,7 @@ pub fn summary(number: u64, hour: u32, is_draft: bool) -> PullRequestSummary {
         title: format!("PR {number}"),
         author: "someone".into(),
         is_draft,
-        updated_at: Utc.with_ymd_and_hms(2026, 12, 1, hour, 0, 0).unwrap(),
+        updated_at: format!("2026-12-01T{hour:02}:00:00Z").parse().unwrap(),
         additions: 0,
         deletions: 0,
         review_decision: None,

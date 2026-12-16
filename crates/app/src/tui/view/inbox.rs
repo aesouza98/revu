@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -65,7 +65,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let rows = tab.items().iter().map(|pr| row(pr, now));
     let widths = [
         Constraint::Max(28),
@@ -132,7 +132,7 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
     }
 }
 
-fn row(pr: &PullRequestSummary, now: chrono::DateTime<Utc>) -> Row<'static> {
+fn row(pr: &PullRequestSummary, now: Timestamp) -> Row<'static> {
     let id = Cell::from(pr.id.to_string()).style(Style::new().fg(ACCENT));
     let title = if pr.is_draft {
         Cell::from(Line::from(vec![

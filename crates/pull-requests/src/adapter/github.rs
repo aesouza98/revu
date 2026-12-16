@@ -1,7 +1,7 @@
 //! GitHub implementation of the outbound ports, using the GraphQL search API.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use revu_github::{GithubClient, GithubError, WEB_HOST};
 use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
@@ -171,7 +171,7 @@ struct PrNode {
     number: u64,
     title: String,
     is_draft: bool,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
     additions: u32,
     deletions: u32,
     review_decision: Option<String>,
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(pr.author, "octocat");
         assert_eq!((pr.additions, pr.deletions), (120, 7));
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
-        assert_eq!(pr.updated_at.to_rfc3339(), "2026-12-01T10:00:00+00:00");
+        assert_eq!(pr.updated_at.to_string(), "2026-12-01T10:00:00Z");
         assert_eq!(pr.url.as_str(), "https://github.com/o/r/pull/42");
     }
 

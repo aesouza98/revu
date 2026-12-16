@@ -14,12 +14,7 @@ all-features = true
 [advisories]
 # RustSec advisories: vulnerable, unmaintained and yanked crates fail the build.
 yanked = "deny"
-ignore = [
-    # chrono is soft-deprecated by its maintainer, no vulnerability. Replacing
-    # it (jiff is the recommended successor) is tracked separately; remove
-    # this entry when that lands.
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; migration to jiff planned" },
-]
+ignore = []
 
 [licenses]
 # Permissive licenses compatible with revu's MIT OR Apache-2.0.
