@@ -1,0 +1,32 @@
+[package]
+name = "revu"
+description = "Review GitHub pull requests from your terminal, with an AI co-reviewer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+default-run = "revu"
+
+[[bin]]
+name = "revu"
+path = "src/main.rs"
+
+[dependencies]
+revu-github.workspace = true
+revu-pull-requests.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+crossterm.workspace = true
+dirs.workspace = true
+futures.workspace = true
+open.workspace = true
+ratatui.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+revu-kernel.workspace = true
+
+[lints]
+workspace = true

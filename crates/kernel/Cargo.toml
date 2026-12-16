@@ -3,6 +3,7 @@ name = "revu-kernel"
 description = "Shared kernel: value objects that every feature module agrees on"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

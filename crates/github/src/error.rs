@@ -2,12 +2,16 @@
 pub enum GithubError {
     #[error("no GitHub credentials found (tried {0}); set GITHUB_TOKEN or run `gh auth login`")]
     NoCredentials(String),
+    #[error("the GitHub token contains characters that can't be sent in a header")]
+    InvalidToken,
     #[error("GitHub rejected the credentials (401); is the token still valid?")]
     Unauthorized,
     #[error("not found or no access: {0}")]
     NotFound(String),
     #[error("{0}")]
     Rejected(String),
+    #[error("refusing to send GitHub credentials to {0}")]
+    ForeignUrl(String),
     #[error("GitHub API rate limit exceeded")]
     RateLimited,
     #[error("GitHub returned HTTP {status}: {message}")]

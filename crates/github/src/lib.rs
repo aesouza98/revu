@@ -10,5 +10,5 @@ mod client;
 mod error;
 
 pub use auth::{ChainTokenSource, EnvTokenSource, GhCliTokenSource, TokenSource};
-pub use client::GithubClient;
+pub use client::{GithubClient, GraphQlResponse};
 pub use error::GithubError;

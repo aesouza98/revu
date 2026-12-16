@@ -9,13 +9,14 @@ clean, plus something runnable or demonstrable.
 - [x] `github`: `GithubClient` (REST GET/POST, Link pagination, GraphQL, error mapping),
       token chain `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token` (+ tests)
 - [x] `docs/ARCHITECTURE.md`, this roadmap
+- [x] CI: fmt, clippy, tests on Linux/macOS/Windows, MSRV check, cargo audit; `main` protected by rulesets
 
-## Phase 1 — Pull-request inbox (read-only, first runnable TUI)
-- [ ] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
-- [ ] ports: `BrowsePullRequests` (in), `PullRequestFinder` (out)
-- [ ] GitHub adapter: GraphQL search for *Review requested / Involved / Mine*
-- [ ] `app` crate: config loading, file logging, composition root
-- [ ] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal
+## Phase 1 — Pull-request inbox ✅
+- [x] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
+- [x] ports: `BrowsePullRequests` (in), `PullRequestFinder` (out)
+- [x] GitHub adapter: GraphQL search for *Review requested / Involved / Mine*
+- [x] `app` crate: composition root, file logging, `--help` / `--version`
+- [x] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal, open in browser
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request
@@ -25,7 +26,7 @@ clean, plus something runnable or demonstrable.
 - [ ] adapter: REST details / files / comments / reviews
 - [ ] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
       existing inline comments shown under their lines, open in browser
-- [ ] *My repos* inbox filter (+ `watch` list in config)
+- [ ] config file (`~/.config/revu/config.toml`) and the *My repos* inbox filter (+ `watch` list)
 - **Demo:** browse any PR's description and full diff in the terminal
 
 ## Phase 3 — Reviewing
@@ -53,4 +54,4 @@ clean, plus something runnable or demonstrable.
 - [ ] direct Claude Messages API adapter (raw HTTP)
 - [ ] caching / ETags, background refresh of the inbox
 - [ ] CLI arg `revu owner/repo#123` to jump straight to a PR
-- [ ] CI (fmt, clippy, test), release builds
+- [ ] release builds (prebuilt binaries, install instructions)
