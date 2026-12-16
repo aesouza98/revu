@@ -1,4 +1,4 @@
-use revu_pull_requests::domain::{InboxFilter, PullRequestSummary};
+use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary};
 
 use super::msg::Effect;
 
@@ -116,17 +116,15 @@ impl Inbox {
         vec![Effect::LoadInbox(tab.filter)]
     }
 
-    pub fn receive(
-        &mut self,
-        filter: InboxFilter,
-        result: Result<Vec<PullRequestSummary>, String>,
-    ) {
+    pub fn receive(&mut self, filter: InboxFilter, result: Result<InboxPage, String>) {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return;
         };
         match result {
-            Ok(items) => {
-                tab.items = items;
+            Ok(page) => {
+                tab.items = page.pull_requests;
+                tab.total_matches = page.total_matches;
+                tab.warnings = page.warnings;
                 tab.selected = tab.selected.min(tab.items.len().saturating_sub(1));
                 tab.load = LoadState::Loaded;
             }
@@ -139,6 +137,10 @@ impl Inbox {
 pub struct InboxTab {
     pub filter: InboxFilter,
     pub items: Vec<PullRequestSummary>,
+    /// Matches on the server; more than `items.len()` when the list is incomplete.
+    pub total_matches: usize,
+    /// Why some results may be missing.
+    pub warnings: Vec<String>,
     pub selected: usize,
     pub load: LoadState,
 }
@@ -148,9 +150,15 @@ impl InboxTab {
         Self {
             filter,
             items: Vec::new(),
+            total_matches: 0,
+            warnings: Vec::new(),
             selected: 0,
             load: LoadState::NotLoaded,
         }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.total_matches <= self.items.len()
     }
 
     pub fn selected_item(&self) -> Option<&PullRequestSummary> {

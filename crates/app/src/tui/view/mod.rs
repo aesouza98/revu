@@ -112,7 +112,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use revu_kernel::PullRequestRef;
-    use revu_pull_requests::domain::{InboxFilter, PullRequestSummary, ReviewDecision};
+    use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary, ReviewDecision};
 
     use super::*;
     use crate::tui::msg::Msg;
@@ -168,7 +168,11 @@ mod tests {
             &mut app,
             Msg::InboxLoaded {
                 filter: InboxFilter::ReviewRequested,
-                result: Ok(items),
+                result: Ok(InboxPage {
+                    total_matches: items.len(),
+                    pull_requests: items,
+                    warnings: vec![],
+                }),
             },
         );
 
@@ -192,6 +196,52 @@ mod tests {
                 "missing {expected:?} in:\n{screen}"
             );
         }
+    }
+
+    fn load(app: &mut App, page: InboxPage) {
+        update(
+            app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page),
+            },
+        );
+    }
+
+    #[test]
+    fn incomplete_lists_say_so() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![pr(1, "One", None, false)],
+                total_matches: 120,
+                warnings: vec![],
+            },
+        );
+        let screen = render(&app);
+        assert!(screen.contains("1 Review requested (1+)"), "{screen}");
+        assert!(screen.contains("Showing 1 of 120 matches"), "{screen}");
+    }
+
+    #[test]
+    fn hidden_results_are_explained() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![],
+                total_matches: 2,
+                warnings: vec!["Resource protected by SAML".into(), "other".into()],
+            },
+        );
+        let screen = render(&app);
+        assert!(
+            screen.contains("⚠ Some results are hidden: Resource protected by SAML (+1 more)"),
+            "{screen}"
+        );
     }
 
     #[test]

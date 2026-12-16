@@ -24,7 +24,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 
     let titles = app.inbox.tabs.iter().enumerate().map(|(i, tab)| {
         let count = match tab.load {
-            LoadState::Loaded => format!(" ({})", tab.items.len()),
+            LoadState::Loaded if tab.is_complete() => format!(" ({})", tab.items.len()),
+            LoadState::Loaded => format!(" ({}+)", tab.items.len()),
             _ => String::new(),
         };
         format!("{} {}{count}", i + 1, tab.filter.label())
@@ -45,9 +46,12 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         format!(" {} ", tab.filter.label())
     };
-    let block = Block::bordered()
+    let mut block = Block::bordered()
         .title(title)
         .border_style(Style::new().dark_gray());
+    if let Some(note) = completeness_note(tab) {
+        block = block.title_bottom(note);
+    }
 
     if tab.items.is_empty() {
         let message = empty_message(tab, app);
@@ -87,6 +91,28 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         .highlight_symbol("▌");
     let mut state = TableState::default().with_selected(Some(tab.selected));
     frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// Says when the list doesn't show every match, and why.
+fn completeness_note(tab: &InboxTab) -> Option<Line<'static>> {
+    if tab.load != LoadState::Loaded {
+        return None;
+    }
+    if let Some(warning) = tab.warnings.first() {
+        let more = match tab.warnings.len() {
+            1 => String::new(),
+            n => format!(" (+{} more)", n - 1),
+        };
+        return Some(Line::from(format!(" ⚠ Some results are hidden: {warning}{more} ")).yellow());
+    }
+    (!tab.is_complete()).then(|| {
+        Line::from(format!(
+            " Showing {} of {} matches; narrow the search on GitHub to see the rest ",
+            tab.items.len(),
+            tab.total_matches
+        ))
+        .dark_gray()
+    })
 }
 
 fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {

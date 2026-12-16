@@ -33,6 +33,26 @@ pub enum ReviewDecision {
     ReviewRequired,
 }
 
+/// What one inbox filter found.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InboxPage {
+    pub pull_requests: Vec<PullRequestSummary>,
+    /// How many pull requests matched the filter. Larger than
+    /// `pull_requests.len()` when the list was cut short or some results
+    /// couldn't be shown.
+    pub total_matches: usize,
+    /// Why some results may be missing (e.g. an organization that requires
+    /// SSO authorization for the token).
+    pub warnings: Vec<String>,
+}
+
+impl InboxPage {
+    /// Whether every match is in `pull_requests`.
+    pub fn is_complete(&self) -> bool {
+        self.total_matches <= self.pull_requests.len()
+    }
+}
+
 /// One row of the inbox.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PullRequestSummary {

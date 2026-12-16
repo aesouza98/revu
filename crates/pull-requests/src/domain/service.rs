@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::{InboxFilter, PullRequestError, PullRequestSummary, inbox};
+use super::{InboxFilter, InboxPage, PullRequestError, inbox};
 use crate::port::inbound::BrowsePullRequests;
 use crate::port::outbound::PullRequestFinder;
 
@@ -26,12 +26,10 @@ impl fmt::Debug for PullRequestService {
 
 #[async_trait]
 impl BrowsePullRequests for PullRequestService {
-    async fn inbox(
-        &self,
-        filter: InboxFilter,
-    ) -> Result<Vec<PullRequestSummary>, PullRequestError> {
-        let found = self.finder.find(filter).await?;
-        Ok(inbox::organize(found))
+    async fn inbox(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {
+        let mut page = self.finder.find(filter).await?;
+        page.pull_requests = inbox::organize(page.pull_requests);
+        Ok(page)
     }
 }
 
@@ -43,22 +41,20 @@ mod tests {
     use revu_kernel::PullRequestRef;
 
     use super::*;
+    use crate::domain::PullRequestSummary;
 
     /// In-memory finder: records the filters it was asked for.
     #[derive(Default)]
     struct FakeFinder {
-        results: Vec<PullRequestSummary>,
+        page: InboxPage,
         asked: Mutex<Vec<InboxFilter>>,
     }
 
     #[async_trait]
     impl PullRequestFinder for FakeFinder {
-        async fn find(
-            &self,
-            filter: InboxFilter,
-        ) -> Result<Vec<PullRequestSummary>, PullRequestError> {
+        async fn find(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {
             self.asked.lock().unwrap().push(filter);
-            Ok(self.results.clone())
+            Ok(self.page.clone())
         }
     }
 
@@ -66,7 +62,7 @@ mod tests {
 
     #[async_trait]
     impl PullRequestFinder for FailingFinder {
-        async fn find(&self, _: InboxFilter) -> Result<Vec<PullRequestSummary>, PullRequestError> {
+        async fn find(&self, _: InboxFilter) -> Result<InboxPage, PullRequestError> {
             Err(PullRequestError::RateLimited)
         }
     }
@@ -88,7 +84,11 @@ mod tests {
     #[tokio::test]
     async fn inbox_asks_the_finder_and_applies_the_inbox_policy() {
         let finder = Arc::new(FakeFinder {
-            results: vec![pr(1, 8), pr(2, 9), pr(1, 8)],
+            page: InboxPage {
+                pull_requests: vec![pr(1, 8), pr(2, 9), pr(1, 8)],
+                total_matches: 120,
+                warnings: vec!["hidden".into()],
+            },
             ..Default::default()
         });
         let service = PullRequestService::new(finder.clone());
@@ -96,8 +96,9 @@ mod tests {
         let inbox = service.inbox(InboxFilter::Involved).await.unwrap();
 
         assert_eq!(*finder.asked.lock().unwrap(), [InboxFilter::Involved]);
-        let numbers: Vec<_> = inbox.iter().map(|pr| pr.id.number).collect();
+        let numbers: Vec<_> = inbox.pull_requests.iter().map(|pr| pr.id.number).collect();
         assert_eq!(numbers, [2, 1]);
+        assert_eq!((inbox.total_matches, inbox.warnings.len()), (120, 1));
     }
 
     #[tokio::test]

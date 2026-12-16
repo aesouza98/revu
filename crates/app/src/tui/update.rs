@@ -72,7 +72,7 @@ mod tests {
     use chrono::Utc;
     use crossterm::event::KeyEvent;
     use revu_kernel::PullRequestRef;
-    use revu_pull_requests::domain::{InboxFilter, PullRequestSummary};
+    use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary};
 
     use super::*;
     use crate::tui::state::LoadState;
@@ -95,6 +95,14 @@ mod tests {
         }
     }
 
+    fn page(pull_requests: Vec<PullRequestSummary>) -> InboxPage {
+        InboxPage {
+            total_matches: pull_requests.len(),
+            pull_requests,
+            warnings: Vec::new(),
+        }
+    }
+
     fn loaded_app(numbers: &[u64]) -> App {
         let mut app = App::new();
         app.start();
@@ -103,7 +111,7 @@ mod tests {
             &mut app,
             Msg::InboxLoaded {
                 filter: InboxFilter::ReviewRequested,
-                result: Ok(items),
+                result: Ok(page(items)),
             },
         );
         app
@@ -132,7 +140,7 @@ mod tests {
             &mut app,
             Msg::InboxLoaded {
                 filter: InboxFilter::Involved,
-                result: Ok(vec![]),
+                result: Ok(page(vec![])),
             },
         );
 
@@ -183,7 +191,7 @@ mod tests {
             &mut app,
             Msg::InboxLoaded {
                 filter: InboxFilter::ReviewRequested,
-                result: Ok(vec![pr(1)]),
+                result: Ok(page(vec![pr(1)])),
             },
         );
         assert_eq!(app.inbox.active().selected, 0);

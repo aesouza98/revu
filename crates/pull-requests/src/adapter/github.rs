@@ -7,7 +7,7 @@ use revu_kernel::{PullRequestRef, RepoName};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::domain::{InboxFilter, PullRequestError, PullRequestSummary, ReviewDecision};
+use crate::domain::{InboxFilter, InboxPage, PullRequestError, PullRequestSummary, ReviewDecision};
 use crate::port::outbound::PullRequestFinder;
 
 /// How many pull requests one inbox tab shows.
@@ -16,6 +16,7 @@ const PAGE_SIZE: u32 = 50;
 const SEARCH_QUERY: &str = "
 query($q: String!, $first: Int!) {
   search(query: $q, type: ISSUE, first: $first) {
+    issueCount
     nodes { ...PrFields }
   }
 }
@@ -38,20 +39,45 @@ impl GithubPullRequests {
 
 #[async_trait]
 impl PullRequestFinder for GithubPullRequests {
-    async fn find(&self, filter: InboxFilter) -> Result<Vec<PullRequestSummary>, PullRequestError> {
+    async fn find(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {
         let variables = json!({ "q": search_query(filter), "first": PAGE_SIZE });
         let response = self
             .client
             .graphql::<SearchData>(SEARCH_QUERY, variables)
             .await
             .map_err(to_domain_error)?;
-        Ok(response
-            .data
-            .search
-            .nodes
-            .into_iter()
-            .filter_map(summary_from_node)
-            .collect())
+        Ok(page_from_search(response.data.search, response.errors))
+    }
+}
+
+/// Build the page, keeping what couldn't be shown visible: GitHub's errors
+/// (e.g. SSO-protected organizations) become warnings, and `total_matches`
+/// keeps the full count when results were cut at [`PAGE_SIZE`] or skipped.
+fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
+    let fetched = results.nodes.len();
+    let pull_requests: Vec<_> = results
+        .nodes
+        .into_iter()
+        .filter_map(summary_from_node)
+        .collect();
+
+    let mut warnings: Vec<String> = Vec::new();
+    for error in errors {
+        if !warnings.contains(&error) {
+            warnings.push(error);
+        }
+    }
+    let skipped = fetched - pull_requests.len();
+    if skipped > 0 && warnings.is_empty() {
+        warnings.push(format!(
+            "{skipped} result(s) could not be read; see the log"
+        ));
+    }
+
+    InboxPage {
+        total_matches: results.issue_count.max(fetched),
+        pull_requests,
+        warnings,
     }
 }
 
@@ -118,7 +144,9 @@ struct SearchData {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SearchResults {
+    issue_count: usize,
     /// Kept raw so one unexpected node can be skipped on its own.
     nodes: Vec<Value>,
 }
@@ -195,6 +223,46 @@ mod tests {
         let mut bad_repo = node();
         bad_repo["repository"]["nameWithOwner"] = json!("not-a-repo");
         assert!(summary_from_node(bad_repo).is_none());
+    }
+
+    fn results(issue_count: usize, nodes: Vec<Value>) -> SearchResults {
+        SearchResults { issue_count, nodes }
+    }
+
+    #[test]
+    fn a_complete_page() {
+        let page = page_from_search(results(1, vec![node()]), vec![]);
+        assert_eq!((page.pull_requests.len(), page.total_matches), (1, 1));
+        assert!(page.is_complete());
+        assert!(page.warnings.is_empty());
+    }
+
+    #[test]
+    fn a_page_cut_at_the_page_size_is_incomplete() {
+        let page = page_from_search(results(120, vec![node(), node()]), vec![]);
+        assert_eq!(page.total_matches, 120);
+        assert!(!page.is_complete());
+    }
+
+    #[test]
+    fn graphql_errors_become_deduplicated_warnings() {
+        let sso = "Resource protected by organization SAML enforcement.".to_owned();
+        let page = page_from_search(
+            results(3, vec![node(), Value::Null, Value::Null]),
+            vec![sso.clone(), sso.clone()],
+        );
+        assert_eq!(page.warnings, [sso]);
+        assert_eq!((page.pull_requests.len(), page.total_matches), (1, 3));
+    }
+
+    #[test]
+    fn skipped_results_without_an_explanation_get_a_warning() {
+        let page = page_from_search(results(2, vec![node(), json!({})]), vec![]);
+        assert_eq!(
+            page.warnings,
+            ["1 result(s) could not be read; see the log"]
+        );
+        assert!(!page.is_complete());
     }
 
     #[test]

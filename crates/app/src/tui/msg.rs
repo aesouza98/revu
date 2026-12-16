@@ -1,5 +1,5 @@
 use crossterm::event::KeyEvent;
-use revu_pull_requests::domain::{InboxFilter, PullRequestSummary};
+use revu_pull_requests::domain::{InboxFilter, InboxPage};
 
 /// Something that happened: input, time passing, or the result of an effect.
 #[derive(Debug)]
@@ -8,7 +8,7 @@ pub enum Msg {
     Tick,
     InboxLoaded {
         filter: InboxFilter,
-        result: Result<Vec<PullRequestSummary>, String>,
+        result: Result<InboxPage, String>,
     },
     EffectFailed(String),
 }
