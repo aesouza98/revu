@@ -1,4 +1,6 @@
 mod format;
+#[cfg(test)]
+pub mod hostile;
 mod inbox;
 
 use ratatui::Frame;
@@ -118,6 +120,7 @@ mod tests {
 
     use super::*;
     use crate::tui::msg::Msg;
+    use crate::tui::state::Status;
     use crate::tui::update::update;
 
     fn render(app: &App) -> String {
@@ -246,39 +249,42 @@ mod tests {
         );
     }
 
-    /// PR titles and logins are untrusted: control characters (ANSI/OSC
-    /// escapes, CR/LF) and bidi overrides must never reach the terminal.
+    /// Every piece of other people's text on the inbox screen: title,
+    /// author, GitHub warnings, load errors and the status line.
     #[test]
     fn untrusted_text_cannot_inject_terminal_sequences() {
         let mut app = App::new();
         app.start();
-        let title = "ok\x1b]52;c;ZXZpbA==\x07\x1b[2J\u{202e}gnp.exe\r\nX\u{9b}31m\
-                     \u{200B}\u{200D}\u{2060}\u{FEFF}\u{00AD}\u{206A}\u{FFF9}\u{E0001}\u{E0069}\u{E007F}\u{FE0F}";
+        let mut item = pr(1, hostile::TEXT, None, false);
+        item.author = hostile::TEXT.into();
         load(
             &mut app,
             InboxPage {
-                pull_requests: vec![pr(1, title, None, false)],
+                pull_requests: vec![item],
                 total_matches: 1,
-                warnings: vec!["warn\x1b[31m".into()],
+                warnings: vec![hostile::TEXT.into()],
             },
         );
+        app.status = Some(Status::error(hostile::TEXT));
+        hostile::assert_safe(&render_buffer(&app));
+
+        // A failed load on a tab that has nothing to show yet.
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Err(hostile::TEXT.into()),
+            },
+        );
+        hostile::assert_safe(&render_buffer(&app));
+    }
+
+    fn render_buffer(app: &App) -> ratatui::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
-        terminal.draw(|frame| draw(frame, &app)).unwrap();
-        let buffer = terminal.backend().buffer();
-        // Checked independently of format::plain's own list.
-        let dangerous = |c: char| {
-            c.is_control()
-                || "\u{202e}\u{200B}\u{200D}\u{2060}\u{FEFF}\u{00AD}\u{206A}\u{FFF9}\u{FE0F}"
-                    .contains(c)
-                || ('\u{E0000}'..='\u{E007F}').contains(&c)
-        };
-        for cell in buffer.content() {
-            assert!(
-                !cell.symbol().chars().any(dangerous),
-                "unsafe cell {:?}",
-                cell.symbol()
-            );
-        }
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal.backend().buffer().clone()
     }
 
     #[test]
