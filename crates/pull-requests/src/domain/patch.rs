@@ -216,10 +216,13 @@ fn parse_range(range: &str) -> Option<(u32, u32)> {
             None
         }
     };
-    match range.split_once(',') {
-        Some((start, count)) => Some((number(start)?, number(count)?)),
-        None => Some((number(range)?, 1)),
-    }
+    let (start, count) = match range.split_once(',') {
+        Some((start, count)) => (number(start)?, number(count)?),
+        None => (number(range)?, 1),
+    };
+    // Lines count from 1; git writes a start of 0 only for an empty range
+    // (the old side of a new file, the new side of a deleted one).
+    (start > 0 || count == 0).then_some((start, count))
 }
 
 #[cfg(test)]
@@ -391,6 +394,9 @@ mod tests {
             "@@ - +1 @@",
             "@@ -1, +1 @@",
             "@@ -99999999999 +1 @@",
+            "@@ -0,2 +0,2 @@",
+            "@@ -0 +1 @@",
+            "@@ -1 +0,1 @@",
         ] {
             assert_eq!(problem(header), (1, BadHunkHeader), "{header:?}");
         }
