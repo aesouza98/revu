@@ -69,7 +69,8 @@ Rules:
 
 1. `domain` depends on nothing but `kernel` and the std/time/error crates.
    It contains no `reqwest`, `serde` DTOs or terminal code. `kernel` itself
-   adds only `url`, a parser with no I/O, for `WebUrl`.
+   adds only `url`, a parser with no I/O, for `WebUrl`. Services may use
+   `futures` combinators (`try_join!`) to run port calls at the same time.
 2. `port` holds traits (`#[async_trait]`, `Send + Sync`) that use domain types only.
 3. `adapter` depends on `port` + `domain` + infra. DTOs never leak out of an adapter.
 4. Services receive their dependencies through the constructor as
@@ -114,13 +115,21 @@ Rules:
 | Need | Endpoint |
 |---|---|
 | Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`; *My repos* = `viewer.repositories` + aliased `repository{pullRequests}` query |
-| Details | `GET /repos/{o}/{r}/pulls/{n}` |
-| Files + patches | `GET /repos/{o}/{r}/pulls/{n}/files` (paginated) |
-| Inline comments | `GET /repos/{o}/{r}/pulls/{n}/comments` |
-| Conversation | `GET /repos/{o}/{r}/issues/{n}/comments` |
-| Reviews | `GET /repos/{o}/{r}/pulls/{n}/reviews` |
+| Details | GraphQL `repository{pullRequest(number)}`: the only API with `reviewDecision` |
+| Files + patches | `GET /repos/{o}/{r}/pulls/{n}/files` (up to GitHub's cap of 3,000) |
+| Inline comments | `GET /repos/{o}/{r}/pulls/{n}/comments` (up to 1,000) |
+| Conversation | `GET /repos/{o}/{r}/issues/{n}/comments` (up to 1,000) |
+| Reviews | `GET /repos/{o}/{r}/pulls/{n}/reviews` (up to 1,000) |
 | Submit review | `POST /repos/{o}/{r}/pulls/{n}/reviews` `{commit_id, event, body, comments[{path,line,side,body}]}` |
 | Comment | `POST /repos/{o}/{r}/issues/{n}/comments` |
+
+The four lists of a PR load at the same time as its details. Each list stops at its limit, and items
+revu can't read (or reviews with an unknown state) are skipped; both are recorded per list
+(`Incomplete`), so the screen can show "more on GitHub". Reviews come oldest first, so a cut list may
+miss the newest verdicts, and a skipped review may have been one; `reviewDecision` is still right.
+
+Memory stays bounded: each page is mapped as it arrives, each diff has at most 20,000 lines, and a PR's
+diffs share a budget of 200,000 lines. A file past it is `FileDiff::NotLoaded`, for the browser.
 
 ## 7. AI assistant
 

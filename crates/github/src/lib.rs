@@ -10,7 +10,7 @@ mod client;
 mod error;
 
 pub use auth::{ChainTokenSource, EnvTokenSource, GhCliTokenSource, TokenSource};
-pub use client::{GithubClient, GraphQlResponse, WEB_HOST};
+pub use client::{GithubClient, GraphQlResponse, MAX_PAGES, WEB_HOST};
 pub use error::GithubError;
 /// Tokens are wrapped so `Debug` and logs can't print them.
 ///

@@ -20,8 +20,8 @@ pub const WEB_HOST: &str = "github.com";
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// Error bodies only feed a one-line message.
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-/// Safety net for runaway pagination (GitHub caps PR files at 3000 = 30 pages).
-const MAX_PAGES: usize = 30;
+/// Most pages any list fetch follows (GitHub caps PR files at 3000 = 30 pages).
+pub const MAX_PAGES: usize = 30;
 
 /// Authenticated GitHub API client. Cheap to clone (shares the connection pool).
 #[derive(Debug, Clone)]
@@ -81,28 +81,37 @@ impl GithubClient {
         decode(response).await
     }
 
-    /// GET every page of a list endpoint, following `Link: rel="next"`.
-    pub async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, GithubError> {
+    /// GET up to `max_pages` pages of 100 from a list endpoint, following
+    /// `Link: rel="next"`, and hand each page to `on_page` as it arrives, so
+    /// a long list is never held in memory twice. Callers choose the limit,
+    /// so a long list can't keep the client fetching; at most [`MAX_PAGES`]
+    /// either way. Returns whether the list is complete: `false` when the
+    /// limit was reached and GitHub has more.
+    pub async fn get_pages<T, F>(
+        &self,
+        path: &str,
+        max_pages: usize,
+        mut on_page: F,
+    ) -> Result<bool, GithubError>
+    where
+        T: DeserializeOwned,
+        F: FnMut(Vec<T>) + Send,
+    {
         let separator = if path.contains('?') { '&' } else { '?' };
         let mut next = Some(self.url(&format!("{path}{separator}per_page=100"))?);
-        let mut items = Vec::new();
-        for _ in 0..MAX_PAGES {
+        for _ in 0..max_pages.min(MAX_PAGES) {
             let Some(url) = next.take() else { break };
             let response = self.send(self.http.get(url)).await?;
             next = next_page(response.headers())
                 .map(|link| self.url(&link))
                 .transpose()?;
-            items.extend(decode::<Vec<T>>(response).await?);
+            on_page(decode::<Vec<T>>(response).await?);
         }
-        if next.is_some() {
-            tracing::warn!(
-                path,
-                pages = MAX_PAGES,
-                items = items.len(),
-                "stopped paginating: results are incomplete"
-            );
+        let complete = next.is_none();
+        if !complete {
+            tracing::info!(path, "stopped paginating at the page limit");
         }
-        Ok(items)
+        Ok(complete)
     }
 
     pub async fn post<B, T>(&self, path: &str, body: &B) -> Result<T, GithubError>
