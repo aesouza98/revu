@@ -156,6 +156,13 @@ We assume the injection will sometimes work, so the defences below limit what th
   and `-C`, `--git-dir` and `--work-tree` point git somewhere else.
 - Instead, revu runs git itself, with fixed arguments, and writes the results into the scratch dir for the agent to read:
   the PR's diff, `git log` of its commits, and `git blame` of the changed files.
+  Branch names, `.gitattributes` and the checkout's contents come from the PR author, so every call is pinned down:
+  - Revisions are only validated `CommitSha` values, passed after `--end-of-options`; never branch names
+    (a branch can be called `--output=…`).
+  - `--no-ext-diff --no-textconv`, so `.gitattributes` can't pick a diff driver that runs a program.
+  - `-c core.fsmonitor=false -c core.hooksPath=/dev/null`, so no configured helper or hook runs.
+  - git starts with every `GIT_*` variable removed (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_*`, …),
+    so the environment can't point it elsewhere or add config.
 - So nothing that builds or runs project code (`cargo`, `npm`, `make`, test runners, build scripts) can run either.
 - **`gh` is not available to the agent.** It would give it the user's GitHub identity and a way to post.
   revu fetches PR data itself and passes it in the prompt, or writes it to the scratch dir.
