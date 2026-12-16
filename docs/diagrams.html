@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>revu architecture diagrams</title>
+<meta name="claude:search" content="Architecture diagrams for revu, a terminal pull-request review tool written in Rust. Hand-drawn SVG figures show the crate dependency graph of the modular monolith, a hexagonal feature module, the Elm-style TUI event loop, the review submission sequence, the AI assistant flow, screen navigation and domain state machines, plus the phased roadmap.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spectral:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#e9e8f2);--mute:light-dark(#5b5f6e,#9ea3b8);--acc:light-dark(#1d2bd8,#8f9bff);--soft:light-dark(#eef0fd,#161a36);--line:light-dark(#e4e5ec,#23263b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+html{scroll-padding-top:72px}
+main{max-width:1240px;margin:0 auto;padding:40px 20px 80px}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:500;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px);max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:8px}
+.lede{font-size:17px;max-width:68ch;color:var(--mute);margin:14px 0 22px}
+nav{display:flex;flex-wrap:wrap;gap:6px 18px;padding:12px 0;border-block:1px solid var(--line);font-size:14px}
+nav a{color:var(--acc);text-decoration:none}
+nav a:hover,nav a:focus-visible{text-decoration:underline}
+section{padding-top:52px}
+section p{max-width:70ch;margin:0 0 18px}
+figure{margin:0;padding:22px;background:var(--soft);border-radius:14px}
+figcaption{font-size:14.5px;color:var(--mute);margin-top:14px;max-width:80ch}
+figcaption b{color:var(--ink);font-weight:600}
+code{font:0.9em ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+svg{display:block;width:100%;height:auto;color:var(--ink)}
+svg text{font-family:Inter,system-ui,sans-serif;font-size:12.5px;fill:currentColor;text-anchor:middle}
+svg .t{font-size:14px;font-weight:600}
+svg .s{font-size:11.5px;fill:var(--mute)}
+svg .at{fill:var(--acc);font-weight:600}
+svg .st{text-anchor:start}
+svg .lbl{font-size:11.5px;fill:var(--mute);paint-order:stroke;stroke:var(--soft);stroke-width:5px;stroke-linejoin:round}
+svg .albl{font-size:11.5px;fill:var(--acc);font-weight:500;paint-order:stroke;stroke:var(--soft);stroke-width:5px;stroke-linejoin:round}
+svg .box{fill:var(--bg);stroke:currentColor;stroke-width:1.2}
+svg .feat{fill:var(--bg);stroke:var(--acc);stroke-width:2}
+svg .zone{fill:none;stroke:var(--acc);stroke-width:1.6}
+svg .ext{fill:none;stroke:currentColor;stroke-width:1.2;stroke-dasharray:5 4}
+svg .ln{fill:none;stroke:currentColor;stroke-width:1.3}
+svg .aln{fill:none;stroke:var(--acc);stroke-width:1.6}
+svg .dash{stroke-dasharray:5 4}
+svg .life{stroke:var(--mute);stroke-width:1;stroke-dasharray:2 4}
+svg .mk{fill:currentColor}
+svg .amk{fill:var(--acc)}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px;list-style:none;padding:0;margin:0}
+.phases li{padding:16px;border-radius:12px;background:var(--soft);border-top:4px solid var(--line)}
+.phases li.done{border-top-color:var(--acc)}
+.phases b{display:block;font-size:15px;margin-bottom:4px}
+.phases span{display:block;font-size:13.5px;color:var(--mute)}
+.phases em{font-style:normal;font-size:12.5px;font-weight:600;color:var(--acc)}
+.wide{overflow-x:auto}
+.wide svg{min-width:640px}
+@media(max-width:600px){figure{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+<h1>revu: how the PR review tool fits together</h1>
+<p class="lede" style="margin-bottom:0;color:var(--acc)">Review GitHub pull requests from your terminal, with an AI co-reviewer.</p>
+<p class="lede">A Rust modular monolith. Each feature is its own crate, built as a small hexagon: <code>domain</code> in the middle, <code>port</code> traits on the edge, <code>adapter</code> implementations outside. Only the binary crate wires them together.</p>
+<nav class="scroll" aria-label="Sections">
+<a href="#crates">Crate map</a><a href="#hexagon">One feature</a><a href="#loop">Event loop</a><a href="#review">Submitting a review</a><a href="#ai">AI assistant</a><a href="#screens">Screens</a><a href="#states">State machines</a><a href="#roadmap">Roadmap</a>
+</nav>
+
+<section id="crates">
+<h2>Features never import each other</h2>
+<p>Every module is a separate crate, so the compiler enforces the boundaries. The <code>app</code> crate is the only one that sees every feature. It wires concrete adapters into services (dependency injection) and drives them through their inbound ports.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 900 500" role="img" aria-label="Crate dependency graph: app depends on the three feature crates; pull-requests and review use the github infrastructure crate; ai-assistant spawns the claude CLI; features do not depend on each other; kernel is shared by all.">
+<defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="box" x="330" y="24" width="240" height="64" rx="8"/>
+<text class="t" x="450" y="51">app · binary revu</text>
+<text class="s" x="450" y="72">composition root · config · TUI</text>
+<path class="ln" d="M450 88 L150 170" marker-end="url(#m1)"/>
+<path class="ln" d="M450 88 L450 170" marker-end="url(#m1)"/>
+<path class="ln" d="M450 88 L750 170" marker-end="url(#m1)"/>
+<text class="lbl" x="450" y="134">inbound ports</text>
+<rect class="feat" x="40" y="170" width="220" height="80" rx="8"/>
+<text class="t" x="150" y="196">pull-requests</text>
+<text class="s" x="150" y="216">inbox · details · diff</text>
+<text class="s at" x="150" y="236">domain · port · adapter</text>
+<rect class="feat" x="340" y="170" width="220" height="80" rx="8"/>
+<text class="t" x="450" y="196">review</text>
+<text class="s" x="450" y="216">drafts · verdicts · comments</text>
+<text class="s at" x="450" y="236">domain · port · adapter</text>
+<rect class="feat" x="640" y="170" width="220" height="80" rx="8"/>
+<text class="t" x="750" y="196">ai-assistant</text>
+<text class="s" x="750" y="216">prompt · session · events</text>
+<text class="s at" x="750" y="236">domain · port · adapter</text>
+<path class="aln dash" d="M266 210 H334"/><text class="albl" x="300" y="203">✕</text>
+<path class="aln dash" d="M566 210 H634"/><text class="albl" x="600" y="203">✕</text>
+<path class="ln" d="M150 250 L210 330" marker-end="url(#m1)"/>
+<path class="ln" d="M450 250 L330 330" marker-end="url(#m1)"/>
+<text class="lbl st" x="398" y="294">adapters use</text>
+<rect class="box" x="120" y="330" width="280" height="64" rx="8"/>
+<text class="t" x="260" y="356">github</text>
+<text class="s" x="260" y="377">REST · GraphQL · pagination · auth</text>
+<path class="ln" d="M750 250 L750 330" marker-end="url(#m1)"/>
+<text class="lbl st" x="760" y="294">spawns</text>
+<rect class="ext" x="640" y="330" width="220" height="64" rx="8"/>
+<text class="t" x="750" y="356">claude CLI</text>
+<text class="s" x="750" y="377">external process</text>
+<rect class="box" x="40" y="428" width="820" height="50" rx="8"/>
+<text class="t" x="450" y="449">kernel</text>
+<text class="s" x="450" y="468">RepoName · PullRequestRef · CommitSha · DiffSide · LineAnchor (used by every crate)</text>
+</svg>
+</div>
+<figcaption><b>Crate dependency graph.</b> Arrows mean "depends on". The dashed ✕ links are dependencies that cannot exist: when the AI assistant needs PR data, <code>app/context.rs</code> translates it (an anti-corruption layer).</figcaption>
+</figure>
+</section>
+
+<section id="hexagon">
+<h2>Inside a feature, dependencies point inward</h2>
+<p>Using <code>pull-requests</code> as the example: the domain owns its port traits, and adapters implement them. Because of this dependency inversion, a test fake can replace GitHub without the domain noticing.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 900 440" role="img" aria-label="Hexagonal module: the TUI calls inbound ports; the domain service implements them and depends on outbound ports; the GitHub adapter and a test fake implement the outbound ports; the adapter talks to api.github.com.">
+<defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
+<polygon class="zone" points="640,230 545,65 355,65 260,230 355,395 545,395"/>
+<text class="t at" x="450" y="50">pull-requests crate</text>
+<polygon class="box" points="535,230 492,156 408,156 365,230 408,304 492,304"/>
+<text class="t" x="450" y="202">domain</text>
+<text class="s" x="450" y="222">PullRequest · Patch</text>
+<text class="s" x="450" y="239">InboxFilter · rules</text>
+<text class="s at" x="450" y="262">PullRequestService</text>
+<rect class="box" x="200" y="196" width="130" height="68" rx="6"/>
+<text x="265" y="218" font-weight="600">port::inbound</text>
+<text class="s" x="265" y="237">BrowsePullRequests</text>
+<text class="s" x="265" y="253">InspectPullRequest</text>
+<rect class="box" x="570" y="196" width="130" height="68" rx="6"/>
+<text x="635" y="218" font-weight="600">port::outbound</text>
+<text class="s" x="635" y="237">PullRequestFinder</text>
+<text class="s" x="635" y="253">PullRequestReader</text>
+<rect class="box" x="20" y="200" width="140" height="60" rx="6"/>
+<text class="t" x="90" y="225">TUI</text>
+<text class="s" x="90" y="245">driving adapter</text>
+<path class="ln" d="M160 230 H198" marker-end="url(#m2)"/>
+<text class="lbl" x="180" y="190">calls</text>
+<path class="ln" d="M365 230 H332" marker-end="url(#m2)"/>
+<path class="ln" d="M535 230 H568" marker-end="url(#m2)"/>
+<rect class="box" x="740" y="200" width="140" height="60" rx="6"/>
+<text x="810" y="225" font-weight="600">adapter::github</text>
+<text class="s" x="810" y="245">GithubPullRequests</text>
+<path class="ln" d="M740 230 H702" marker-end="url(#m2)"/>
+<text class="lbl" x="721" y="190">implements</text>
+<rect class="ext" x="740" y="80" width="140" height="52" rx="6"/>
+<text x="810" y="102" font-weight="600">FakeReader</text>
+<text class="s" x="810" y="120">unit tests</text>
+<path class="ln dash" d="M760 132 L670 196" marker-end="url(#m2)"/>
+<rect class="ext" x="740" y="330" width="140" height="50" rx="6"/>
+<text x="810" y="360" font-weight="600">api.github.com</text>
+<path class="ln" d="M810 260 V328" marker-end="url(#m2)"/>
+<text class="lbl st" x="818" y="298">HTTPS</text>
+</svg>
+</div>
+<figcaption><b>Hexagonal module.</b> The service implements the inbound ports and only knows the outbound port traits (<code>Arc&lt;dyn PullRequestReader&gt;</code>). The ports are split by purpose (ISP): search vs. read. Any implementation can stand in (LSP): GitHub, a fake, or a caching decorator later.</figcaption>
+</figure>
+</section>
+
+<section id="loop">
+<h2>The UI decides in a pure function and acts in a runner</h2>
+<p>This is the Elm architecture. <code>update</code> never performs I/O: it changes state and returns <code>Effect</code>s. The runner executes them on tokio, and the results come back as ordinary messages. That makes every key binding unit-testable without a terminal or a network.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 920 310" role="img" aria-label="TUI event loop: terminal events become messages; update mutates app state and returns effects; the effect runner spawns service calls whose results return as messages; view draws the app state.">
+<defs><marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="amk" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="box" x="20" y="50" width="150" height="60" rx="6"/>
+<text class="t" x="95" y="76">Terminal</text><text class="s" x="95" y="96">crossterm events</text>
+<rect class="box" x="230" y="50" width="140" height="60" rx="6"/>
+<text class="t" x="300" y="76">Msg</text><text class="s" x="300" y="96">single queue</text>
+<rect class="feat" x="430" y="50" width="200" height="60" rx="6"/>
+<text class="t" x="530" y="76">update(app, msg)</text><text class="s at" x="530" y="96">pure · no I/O</text>
+<rect class="box" x="690" y="50" width="170" height="60" rx="6"/>
+<text class="t" x="775" y="76">EffectRunner</text><text class="s" x="775" y="96">performs effects</text>
+<rect class="box" x="20" y="220" width="150" height="60" rx="6"/>
+<text class="t" x="95" y="246">view::draw</text><text class="s" x="95" y="266">ratatui frame</text>
+<rect class="box" x="430" y="220" width="200" height="60" rx="6"/>
+<text class="t" x="530" y="246">App state</text><text class="s" x="530" y="266">inbox · PR · drafts · sessions</text>
+<rect class="box" x="690" y="220" width="170" height="60" rx="6"/>
+<text class="t" x="775" y="246">Service + adapter</text><text class="s" x="775" y="266">GitHub · claude</text>
+<path class="ln" d="M170 80 H228" marker-end="url(#m3)"/><text class="lbl" x="200" y="72">key</text>
+<path class="ln" d="M370 80 H428" marker-end="url(#m3)"/>
+<path class="ln" d="M630 80 H688" marker-end="url(#m3)"/><text class="lbl" x="660" y="44">Vec&lt;Effect&gt;</text>
+<path class="ln" d="M530 110 V218" marker-end="url(#m3)"/><text class="lbl st" x="538" y="168">mutates</text>
+<path class="ln" d="M430 250 H172" marker-end="url(#m3)"/><text class="lbl" x="300" y="242">renders each frame</text>
+<path class="ln" d="M775 110 V218" marker-end="url(#m3)"/><text class="lbl st" x="783" y="168">tokio::spawn</text>
+<path class="aln" d="M860 250 H895 V18 H300 V48" marker-end="url(#a3)"/>
+<text class="albl" x="600" y="22">result comes back as a Msg (mpsc channel)</text>
+</svg>
+</div>
+<figcaption><b>Event loop.</b> One <code>tokio::select!</code> waits on terminal input, the result channel and a spinner tick. Late results are matched by PR id and dropped if the user has moved on.</figcaption>
+</figure>
+</section>
+
+<section id="review">
+<h2>Domain rules decide whether a review can leave the app</h2>
+<p>Inline comments collect in a per-PR <code>ReviewDraft</code>. The only way to build a <code>ReviewSubmission</code> is <code>prepare()</code>, which enforces the rules, so the gateway can never receive an invalid review.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 900 520" role="img" aria-label="Sequence diagram of adding an inline comment and approving: the TUI adds the comment to the ReviewDraft, prepares a submission, the effect runner calls ReviewService, the GitHub adapter posts the review, and the result clears the draft.">
+<defs><marker id="m4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="amk" d="M0 0L10 5L0 10z"/></marker></defs>
+<g>
+<rect class="box" x="10" y="14" width="110" height="38" rx="6"/><text x="65" y="38" font-weight="600">You</text>
+<rect class="box" x="140" y="14" width="110" height="38" rx="6"/><text x="195" y="38" font-weight="600">TUI update</text>
+<rect class="feat" x="270" y="14" width="110" height="38" rx="6"/><text x="325" y="38" font-weight="600">ReviewDraft</text>
+<rect class="box" x="400" y="14" width="110" height="38" rx="6"/><text x="455" y="38" font-weight="600">EffectRunner</text>
+<rect class="box" x="530" y="14" width="110" height="38" rx="6"/><text x="585" y="38" font-weight="600">ReviewService</text>
+<rect class="box" x="660" y="14" width="110" height="38" rx="6"/><text x="715" y="38" font-weight="600">GithubReviews</text>
+<rect class="ext" x="790" y="14" width="100" height="38" rx="6"/><text x="840" y="38" font-weight="600">GitHub</text>
+</g>
+<path class="life" d="M65 52V505M195 52V505M325 52V505M455 52V505M585 52V505M715 52V505M840 52V505"/>
+<path class="ln" d="M65 90H193" marker-end="url(#m4)"/><text class="lbl st" x="73" y="84">c on a diff line</text>
+<path class="ln" d="M65 126H193" marker-end="url(#m4)"/><text class="lbl st" x="73" y="120">type, Ctrl+S</text>
+<path class="ln" d="M195 162H323" marker-end="url(#m4)"/><text class="lbl st" x="203" y="156">add_comment(anchor, body)</text>
+<path class="ln" d="M65 198H193" marker-end="url(#m4)"/><text class="lbl st" x="73" y="192">a (approve), Ctrl+S</text>
+<path class="aln" d="M195 234H323" marker-end="url(#a4)"/><text class="albl st" x="203" y="228">prepare(Approve, body)</text>
+<path class="aln dash" d="M325 270H197" marker-end="url(#a4)"/><text class="albl st" x="203" y="264">ReviewSubmission (rules passed)</text>
+<path class="ln" d="M195 306H453" marker-end="url(#m4)"/><text class="lbl st" x="203" y="300">Effect::SubmitReview</text>
+<path class="ln" d="M455 342H583" marker-end="url(#m4)"/><text class="lbl st" x="463" y="336">submit(submission)</text>
+<path class="ln" d="M585 378H713" marker-end="url(#m4)"/><text class="lbl st" x="593" y="372">publish_review(&amp;s)</text>
+<path class="ln" d="M715 414H838" marker-end="url(#m4)"/><text class="lbl st" x="723" y="408">POST …/reviews</text>
+<path class="ln dash" d="M840 450H197" marker-end="url(#m4)"/><text class="lbl st" x="203" y="444">201 Created → Msg::ReviewSubmitted</text>
+<path class="ln" d="M195 486H323" marker-end="url(#m4)"/><text class="lbl st" x="203" y="480">clear(), then reload PR</text>
+</svg>
+</div>
+<figcaption><b>Submitting a review.</b> The rules in <code>prepare</code>: request changes needs an explanation; comment-only needs a body or at least one inline comment; empty comments are rejected. On a failure the compose box stays open with the error, and nothing is sent.</figcaption>
+</figure>
+</section>
+
+<section id="ai">
+<h2>The AI reviewer runs as a separate, read-only process</h2>
+<p>The AI assistant reaches Claude through the <code>ReviewAgent</code> port. The first adapter runs Claude Code in headless mode, so the agent can read the local checkout and run <code>git</code>/<code>gh</code> read commands. It never edits files or posts to GitHub: you decide what gets published.</p>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 920 330" role="img" aria-label="AI assistant flow: the assistant tab maps the pull request into a review context, the service builds a prompt, the Claude Code adapter spawns claude -p; its stream-json output is parsed into agent events that update the session transcript.">
+<defs><marker id="m5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="amk" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="box" x="20" y="44" width="140" height="64" rx="6"/><text class="t" x="90" y="71">Assistant tab</text><text class="s" x="90" y="91">Enter · A on a line</text>
+<rect class="box" x="205" y="44" width="140" height="64" rx="6"/><text class="t" x="275" y="71">context.rs</text><text class="s" x="275" y="91">anti-corruption map</text>
+<rect class="feat" x="390" y="44" width="140" height="64" rx="6"/><text class="t" x="460" y="71">AssistantService</text><text class="s at" x="460" y="91">PromptPolicy</text>
+<rect class="box" x="575" y="44" width="140" height="64" rx="6"/><text class="t" x="645" y="71">ClaudeCodeAgent</text><text class="s" x="645" y="91">ReviewAgent adapter</text>
+<rect class="ext" x="760" y="44" width="140" height="64" rx="6"/><text class="t" x="830" y="71">claude -p</text><text class="s" x="830" y="91">read-only tools</text>
+<path class="ln" d="M160 76H203" marker-end="url(#m5)"/><text class="lbl" x="182" y="34">PullRequest</text>
+<path class="ln" d="M345 76H388" marker-end="url(#m5)"/><text class="lbl" x="367" y="34">ReviewContext</text>
+<path class="ln" d="M530 76H573" marker-end="url(#m5)"/><text class="lbl" x="552" y="34">AgentTurn</text>
+<path class="ln" d="M715 76H758" marker-end="url(#m5)"/><text class="lbl" x="737" y="34">prompt on stdin</text>
+<path class="ln" d="M830 108V198" marker-end="url(#m5)"/><text class="lbl st" x="838" y="158">JSON lines</text>
+<rect class="box" x="760" y="200" width="140" height="64" rx="6"/><text class="t" x="830" y="227">stdout</text><text class="s" x="830" y="247">stream-json</text>
+<rect class="box" x="575" y="200" width="140" height="64" rx="6"/><text class="t" x="645" y="227">parse_stream_line</text><text class="s" x="645" y="247">→ AgentEvent</text>
+<rect class="box" x="390" y="200" width="140" height="64" rx="6"/><text class="t" x="460" y="227">EffectRunner</text><text class="s" x="460" y="247">Msg::Agent</text>
+<rect class="feat" x="205" y="200" width="140" height="64" rx="6"/><text class="t" x="275" y="227">AgentSession</text><text class="s at" x="275" y="247">apply(event)</text>
+<rect class="box" x="20" y="200" width="140" height="64" rx="6"/><text class="t" x="90" y="227">Transcript</text><text class="s" x="90" y="247">streams in live</text>
+<path class="ln" d="M760 232H717" marker-end="url(#m5)"/>
+<path class="ln" d="M575 232H532" marker-end="url(#m5)"/>
+<path class="ln" d="M390 232H347" marker-end="url(#m5)"/>
+<path class="ln" d="M205 232H162" marker-end="url(#m5)"/>
+<path class="aln dash" d="M300 200 L430 110" marker-end="url(#a5)"/>
+<text class="albl" x="376" y="162">session id → --resume</text>
+<text class="albl" x="460" y="306">Esc → task aborted → stream dropped → child process killed</text>
+</svg>
+</div>
+<figcaption><b>AI assistant flow.</b> The first turn sends the PR metadata and diff, framed as <i>untrusted data</i> to guard against prompt injection from PR content. Very large diffs are replaced by a file list plus a <code>gh pr diff</code> hint, never truncated silently. Follow-up questions resume the same Claude session.</figcaption>
+</figure>
+</section>
+
+<section id="screens">
+<h2>Two screens, three tabs, two modals</h2>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 900 280" role="img" aria-label="Screen navigation: Inbox with four filters opens a pull request screen with Summary, Files and Assistant tabs, plus compose and help modals.">
+<defs><marker id="m6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
+<rect class="box" x="20" y="60" width="200" height="170" rx="8"/>
+<text class="t" x="120" y="88">Inbox</text>
+<text class="s" x="120" y="116">Review requested</text><text class="s" x="120" y="136">Involved</text><text class="s" x="120" y="156">Mine</text><text class="s" x="120" y="176">My repos</text>
+<text class="s at" x="120" y="208">Tab / 1–4 switch filter</text>
+<rect class="zone" x="320" y="24" width="560" height="236" rx="10"/>
+<text class="t at" x="600" y="50">Pull request · Tab / 1–3 switch tabs</text>
+<rect class="box" x="345" y="70" width="160" height="62" rx="6"/><text class="t" x="425" y="96">Summary</text><text class="s" x="425" y="116">description · reviews</text>
+<rect class="feat" x="525" y="70" width="160" height="62" rx="6"/><text class="t" x="605" y="96">Files</text><text class="s" x="605" y="116">diff · inline comments</text>
+<rect class="box" x="705" y="70" width="160" height="62" rx="6"/><text class="t" x="785" y="96">Assistant</text><text class="s" x="785" y="116">AI session</text>
+<rect class="box" x="345" y="186" width="255" height="56" rx="6"/><text class="t" x="472" y="210">Compose</text><text class="s" x="472" y="229">Ctrl+S submit · Esc cancel</text>
+<rect class="box" x="625" y="186" width="240" height="56" rx="6"/><text class="t" x="745" y="210">Help</text><text class="s" x="745" y="229">? from anywhere</text>
+<path class="ln" d="M220 120H318" marker-end="url(#m6)"/><text class="lbl" x="270" y="112">Enter</text>
+<path class="ln" d="M320 180H222" marker-end="url(#m6)"/><text class="lbl" x="270" y="198">q / Esc</text>
+<path class="ln" d="M585 132L500 184" marker-end="url(#m6)"/><text class="lbl st" x="560" y="166">c · a · x · s · C</text>
+<path class="ln" d="M685 92H703" marker-end="url(#m6)"/><text class="lbl" x="695" y="64">A</text>
+</svg>
+</div>
+<figcaption><b>Screen navigation.</b> Drafts and AI sessions belong to the PR, not the screen, so going back to the inbox and reopening a PR keeps your pending comments and the conversation.</figcaption>
+</figure>
+</section>
+
+<section id="states">
+<h2>Two small state machines hold the important rules</h2>
+<figure>
+<div class="wide">
+<svg viewBox="0 0 900 250" role="img" aria-label="State machines: AgentSession moves between Idle and Working; ReviewDraft moves from Empty to Has comments to Submission and back to Empty.">
+<defs><marker id="m7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker>
+<marker id="a7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="amk" d="M0 0L10 5L0 10z"/></marker></defs>
+<text class="t at st" x="40" y="26">AgentSession</text>
+<rect class="box" x="40" y="100" width="130" height="50" rx="25"/><text class="t" x="105" y="130">Idle</text>
+<rect class="feat" x="290" y="100" width="130" height="50" rx="25"/><text class="t" x="355" y="130">Working</text>
+<path class="ln" d="M170 115H288" marker-end="url(#m7)"/><text class="lbl" x="230" y="108">begin_turn</text>
+<path class="ln" d="M290 138H172" marker-end="url(#m7)"/><text class="lbl" x="230" y="166">Finished · Failed · Esc</text>
+<path class="ln" d="M335 100C335 58 375 58 375 98" marker-end="url(#m7)"/><text class="lbl" x="355" y="54">Message · ToolUse · SessionStarted</text>
+<path class="aln dash" d="M355 150V190" marker-end="url(#a7)"/><text class="albl" x="355" y="210">begin_turn → Err(Busy)</text>
+<path class="life" d="M465 20V235"/>
+<text class="t at st" x="490" y="26">ReviewDraft (per PR)</text>
+<rect class="box" x="490" y="100" width="110" height="50" rx="25"/><text class="t" x="545" y="130">Empty</text>
+<rect class="feat" x="700" y="100" width="130" height="50" rx="25"/><text class="t" x="765" y="130">Has comments</text>
+<rect class="box" x="700" y="186" width="130" height="44" rx="6"/><text class="t" x="765" y="213">Submission</text>
+<path class="ln" d="M600 125H698" marker-end="url(#m7)"/><text class="lbl" x="650" y="117">add_comment</text>
+<path class="ln" d="M745 100C745 60 785 60 785 98" marker-end="url(#m7)"/><text class="lbl" x="765" y="56">add / remove</text>
+<path class="aln" d="M765 150V184" marker-end="url(#a7)"/><text class="albl st" x="775" y="172">prepare(verdict)</text>
+<path class="ln dash" d="M700 208H545V152" marker-end="url(#m7)"/><text class="lbl" x="622" y="202">published → clear()</text>
+</svg>
+</div>
+<figcaption><b>Domain state.</b> Both are plain structs with no I/O, changed only through their methods, which makes them the easiest part of the app to test. An approval with no inline comments can go straight from <i>Empty</i> to <i>Submission</i>.</figcaption>
+</figure>
+</section>
+
+<section id="roadmap">
+<h2>Built in five runnable steps</h2>
+<p>Each phase ends with <code>cargo test</code> and clippy clean, plus something you can run.</p>
+<ol class="phases">
+<li class="done"><em>Done</em><b>0 · Foundation</b><span>Workspace, kernel, GitHub client, token chain</span></li>
+<li><em>Next</em><b>1 · Inbox</b><span>List my open PRs with filter tabs: the first runnable TUI</span></li>
+<li><b>2 · Inspect</b><span>Summary, files, coloured diff, existing comments</span></li>
+<li><b>3 · Review</b><span>Inline comments, approve, request changes, comment</span></li>
+<li><b>4 · AI assistant</b><span>Streaming Claude review with follow-up questions</span></li>
+<li><b>5 · Polish</b><span>Threads, syntax highlighting, $EDITOR, saved drafts</span></li>
+</ol>
+</section>
+</main>
+</body>
+</html>

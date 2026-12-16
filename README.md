@@ -1,0 +1,38 @@
+# revu
+
+> Review GitHub pull requests from your terminal, with an AI co-reviewer.
+
+`revu` is a terminal UI for the review side of GitHub:
+
+- see the open PRs that need you (review requested, involved, yours, your repos);
+- read the description, the changed files and a coloured diff, with existing comments in place;
+- leave inline comments, approve, request changes or comment;
+- start an AI review session (Claude Code) next to the diff and ask follow-up questions.
+  The assistant only reads; you decide what gets posted.
+
+> **Status:** early development. See [docs/ROADMAP.md](docs/ROADMAP.md) for what works today.
+
+## Requirements
+
+- Rust 1.85+ (edition 2024)
+- A GitHub token: `revu` uses `$GITHUB_TOKEN`, `$GH_TOKEN` or your [`gh`](https://cli.github.com/) login, in that order
+- Optional, for the AI assistant: [Claude Code](https://code.claude.com) (`claude`) on your `PATH`
+
+## Build and run
+
+```sh
+cargo run --release
+```
+
+## Design
+
+`revu` is a modular monolith. Each feature (`pull-requests`, `review`, `ai-assistant`) is its own crate,
+built as a hexagon: `domain`, `port` and `adapter`.
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): structure, rules and patterns
+- [docs/diagrams.html](docs/diagrams.html): diagrams of the architecture and the main flows
+- [docs/ROADMAP.md](docs/ROADMAP.md): implementation phases
+
+## License
+
+MIT

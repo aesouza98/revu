@@ -1,0 +1,56 @@
+# revu — implementation roadmap
+
+Every phase ends with: `cargo build`, `cargo test`, `cargo clippy --all-targets`
+clean, plus something runnable or demonstrable.
+
+## Phase 0 — Foundation ✅
+- [x] Cargo workspace, shared lints (`unsafe_code = forbid`, clippy `all`)
+- [x] `kernel`: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor` (+ tests)
+- [x] `github`: `GithubClient` (REST GET/POST, Link pagination, GraphQL, error mapping),
+      token chain `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token` (+ tests)
+- [x] `docs/ARCHITECTURE.md`, this roadmap
+
+## Phase 1 — Pull-request inbox (read-only, first runnable TUI)
+- [ ] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
+- [ ] ports: `BrowsePullRequests` (in), `PullRequestFinder` (out)
+- [ ] GitHub adapter: GraphQL search for *Review requested / Involved / Mine*
+- [ ] `app` crate: config loading, file logging, composition root
+- [ ] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal
+- **Demo:** `cargo run` lists your open PRs and lets you switch filters
+
+## Phase 2 — Inspect a pull request
+- [ ] domain: `PullRequest` aggregate, `ChangedFile`, `Patch`/`DiffLine` parser (heavily unit-tested),
+      existing review comments, conversation, reviews + "latest verdict per reviewer" rule
+- [ ] ports: `InspectPullRequest` (in), `PullRequestReader` (out); service loads in parallel
+- [ ] adapter: REST details / files / comments / reviews
+- [ ] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
+      existing inline comments shown under their lines, open in browser
+- [ ] *My repos* inbox filter (+ `watch` list in config)
+- **Demo:** browse any PR's description and full diff in the terminal
+
+## Phase 3 — Reviewing
+- [ ] `review` domain: `ReviewDraft` aggregate, `Verdict`, `ReviewSubmission` (parse-don't-validate rules)
+- [ ] ports: `ReviewCommands` (in), `ReviewGateway` (out); GitHub adapter
+- [ ] TUI: text-input widget, compose modal, inline comment on the cursor line, delete draft comment,
+      approve / request changes / comment, conversation comment, per-PR drafts, reload after submit
+- **Demo:** leave inline comments and submit a real review
+
+## Phase 4 — AI review assistant
+- [ ] `ai-assistant` domain: `ReviewContext`, `PromptPolicy` (untrusted-data framing, large-diff fallback),
+      `AgentSession` + `AgentEvent` state machine
+- [ ] ports: `AssistReview` (in), `ReviewAgent` (out)
+- [ ] Claude Code adapter: spawn headless `claude`, stdin prompt, stream-json parsing, resume, cancel
+- [ ] `app/context.rs` mapping (anti-corruption layer), local checkouts in config
+- [ ] TUI: *Assistant* tab with streaming transcript, spinner, cancel, "ask AI about this line"
+- **Demo:** press `3`, `Enter` and get a review that streams in while you read the diff
+
+## Phase 5 — Polish (pick and choose)
+- [ ] reply to / resolve existing review threads
+- [ ] turn an AI finding into a draft inline comment
+- [ ] syntax highlighting in diffs (`syntect`)
+- [ ] `$EDITOR` for long comments
+- [ ] persist drafts to disk (a new `DraftStore` port + file adapter)
+- [ ] direct Claude Messages API adapter (raw HTTP)
+- [ ] caching / ETags, background refresh of the inbox
+- [ ] CLI arg `revu owner/repo#123` to jump straight to a PR
+- [ ] CI (fmt, clippy, test), release builds
