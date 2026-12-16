@@ -9,18 +9,20 @@ use tracing_subscriber::EnvFilter;
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Log to `<cache dir>/revu/revu.log`: the terminal belongs to the TUI.
-/// Returns the log path, or `None` if logging couldn't be set up.
-pub fn init() -> Option<PathBuf> {
-    let dir = dirs::cache_dir()?.join("revu");
-    let (path, file) = open_log(&dir).ok()?;
+/// Returns the log path, or why logging couldn't be set up.
+pub fn init() -> Result<PathBuf, String> {
+    let dir = dirs::cache_dir()
+        .ok_or("no cache directory for this user")?
+        .join("revu");
+    let (path, file) = open_log(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let filter = EnvFilter::try_from_env("REVU_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(Mutex::new(file))
         .with_ansi(false)
         .try_init()
-        .ok()?;
-    Some(path)
+        .map_err(|error| error.to_string())?;
+    Ok(path)
 }
 
 /// The log names private repositories and quotes GitHub errors, so on Unix
@@ -64,17 +66,12 @@ fn restrict(_: &Path, _: u32) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("revu-log-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
-    }
-
     #[cfg(unix)]
     #[test]
     fn log_is_private_to_the_user() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = temp_dir("private");
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("revu");
         // Simulate files left by an older version with default permissions.
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
@@ -85,19 +82,17 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&path), 0o600);
-        fs::remove_dir_all(dir).ok();
     }
 
     #[test]
     fn a_large_log_is_moved_aside() {
-        let dir = temp_dir("rotate");
-        fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
         let big = File::create(dir.join("revu.log")).unwrap();
         big.set_len(MAX_LOG_BYTES + 1).unwrap();
 
-        let (path, _file) = open_log(&dir).unwrap();
+        let (path, _file) = open_log(dir).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
         assert!(dir.join("revu.log.old").exists());
-        fs::remove_dir_all(dir).ok();
     }
 }

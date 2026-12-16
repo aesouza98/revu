@@ -1972,6 +1972,7 @@ dependencies = [
  "revu-github",
  "revu-kernel",
  "revu-pull-requests",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
