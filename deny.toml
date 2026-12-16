@@ -42,6 +42,13 @@ exceptions = [
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# One TLS stack: rustls (reqwest's default). OpenSSL and native-tls would add a
+# second one, with its own advisories, and system library versions we don't control.
+deny = [
+    { crate = "openssl", reason = "use rustls" },
+    { crate = "openssl-sys", reason = "use rustls" },
+    { crate = "native-tls", reason = "use rustls" },
+]
 allow-wildcard-paths = true
 
 [sources]
