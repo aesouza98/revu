@@ -20,8 +20,8 @@ pub const WEB_HOST: &str = "github.com";
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// Error bodies only feed a one-line message.
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-/// Safety net for runaway pagination (GitHub caps PR files at 3000 = 30 pages).
-const MAX_PAGES: usize = 30;
+/// Most pages any list fetch follows (GitHub caps PR files at 3000 = 30 pages).
+pub const MAX_PAGES: usize = 30;
 
 /// Authenticated GitHub API client. Cheap to clone (shares the connection pool).
 #[derive(Debug, Clone)]
@@ -81,12 +81,19 @@ impl GithubClient {
         decode(response).await
     }
 
-    /// GET every page of a list endpoint, following `Link: rel="next"`.
-    pub async fn get_all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, GithubError> {
+    /// GET up to `max_pages` pages of 100 from a list endpoint, following
+    /// `Link: rel="next"`. Callers choose the limit, so a long list can't
+    /// keep the client fetching; [`List::complete`] says whether it stopped
+    /// early. At most [`MAX_PAGES`] pages either way.
+    pub async fn get_list<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        max_pages: usize,
+    ) -> Result<List<T>, GithubError> {
         let separator = if path.contains('?') { '&' } else { '?' };
         let mut next = Some(self.url(&format!("{path}{separator}per_page=100"))?);
         let mut items = Vec::new();
-        for _ in 0..MAX_PAGES {
+        for _ in 0..max_pages.min(MAX_PAGES) {
             let Some(url) = next.take() else { break };
             let response = self.send(self.http.get(url)).await?;
             next = next_page(response.headers())
@@ -94,15 +101,15 @@ impl GithubClient {
                 .transpose()?;
             items.extend(decode::<Vec<T>>(response).await?);
         }
-        if next.is_some() {
-            tracing::warn!(
+        let complete = next.is_none();
+        if !complete {
+            tracing::info!(
                 path,
-                pages = MAX_PAGES,
                 items = items.len(),
-                "stopped paginating: results are incomplete"
+                "stopped paginating at the page limit"
             );
         }
-        Ok(items)
+        Ok(List { items, complete })
     }
 
     pub async fn post<B, T>(&self, path: &str, body: &B) -> Result<T, GithubError>
@@ -166,6 +173,14 @@ impl GithubClient {
         tracing::warn!(%status, %url, %message, "GitHub request failed");
         Err(classify_failure(status, signals, url, message))
     }
+}
+
+/// Items from a list endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct List<T> {
+    pub items: Vec<T>,
+    /// `false` when the page limit was reached and GitHub has more.
+    pub complete: bool,
 }
 
 /// GraphQL data, plus the messages of any errors GitHub returned with it.
