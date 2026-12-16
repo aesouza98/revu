@@ -40,21 +40,44 @@ pub struct PullRequestDetails {
     pub updated_at: Timestamp,
 }
 
-/// Which lists stopped at their page limit: GitHub has more than revu
-/// loaded, and the screen says so.
+/// What revu doesn't have of one list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Gap {
+    /// The list stopped at its limit: GitHub has more.
+    pub cut: bool,
+    /// Items revu couldn't read, or with values it doesn't know.
+    pub skipped: usize,
+}
+
+impl Gap {
+    pub fn any(self) -> bool {
+        self.cut || self.skipped > 0
+    }
+}
+
+/// What is missing from each list, so the screen can say so ("more on
+/// GitHub") instead of showing a partial list as the whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Incomplete {
-    pub files: bool,
-    /// Reviews come oldest first, so a cut list misses the newest ones and
-    /// the verdicts may be out of date. `review_decision` is still right.
-    pub reviews: bool,
-    pub conversation: bool,
-    pub inline_comments: bool,
+    pub files: Gap,
+    pub reviews: Gap,
+    pub conversation: Gap,
+    pub inline_comments: Gap,
 }
 
 impl Incomplete {
     pub fn any(self) -> bool {
-        self.files || self.reviews || self.conversation || self.inline_comments
+        self.files.any()
+            || self.reviews.any()
+            || self.conversation.any()
+            || self.inline_comments.any()
+    }
+
+    /// Reviews come oldest first, so a cut list misses the newest ones, and
+    /// a skipped review may have been someone's verdict. GitHub's
+    /// `review_decision` is still right.
+    pub fn verdicts_may_be_wrong(self) -> bool {
+        self.reviews.any()
     }
 }
 
@@ -118,24 +141,65 @@ pub struct ChangedFile {
     pub diff: FileDiff,
 }
 
+/// Diff lines revu keeps for one pull request, across all its files. A PR
+/// can list 3,000 files of up to [`MAX_PATCH_LINES`](super::MAX_PATCH_LINES) lines each; past this
+/// budget a file's diff isn't loaded and the screen offers the browser.
+pub const MAX_PULL_REQUEST_PATCH_LINES: usize = 200_000;
+
+/// What is left of the line budget while a pull request's files are read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchBudget {
+    lines_left: usize,
+}
+
+impl PatchBudget {
+    pub fn new(lines: usize) -> Self {
+        Self { lines_left: lines }
+    }
+
+    pub fn lines_left(&self) -> usize {
+        self.lines_left
+    }
+}
+
+impl Default for PatchBudget {
+    fn default() -> Self {
+        Self::new(MAX_PULL_REQUEST_PATCH_LINES)
+    }
+}
+
 /// A file's diff, or why there is none to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileDiff {
     Parsed(Patch),
     /// GitHub sent no diff: a binary file, or one too large for the API.
     Unavailable,
+    /// Not loaded: the pull request's diffs together passed
+    /// [`MAX_PULL_REQUEST_PATCH_LINES`].
+    NotLoaded,
     /// GitHub sent a diff we can't show: malformed, or over the line limit.
     Unreadable(PatchError),
 }
 
 impl FileDiff {
-    /// Parse GitHub's `patch` field. A file's diff that can't be read is
-    /// kept as such, so one bad file doesn't hide the rest of the PR.
-    pub fn from_patch(patch: Option<&str>) -> Self {
-        match patch.map(Patch::parse) {
-            None => Self::Unavailable,
-            Some(Ok(patch)) => Self::Parsed(patch),
-            Some(Err(error)) => Self::Unreadable(error),
+    /// Parse GitHub's `patch` field, if it fits in what is left of the
+    /// budget; only a diff that is kept is charged. A file's diff that can't
+    /// be read is kept as such, so one bad file doesn't hide the rest of the PR.
+    pub fn from_patch(patch: Option<&str>, budget: &mut PatchBudget) -> Self {
+        let Some(text) = patch else {
+            return Self::Unavailable;
+        };
+        // Counted before parsing, so a diff past the budget costs no lines.
+        let lines = text.lines().count();
+        if lines > budget.lines_left {
+            return Self::NotLoaded;
+        }
+        match Patch::parse(text) {
+            Ok(patch) => {
+                budget.lines_left -= lines;
+                Self::Parsed(patch)
+            }
+            Err(error) => Self::Unreadable(error),
         }
     }
 }
@@ -244,14 +308,52 @@ mod tests {
 
     #[test]
     fn file_diffs_from_github_patches() {
-        assert_eq!(FileDiff::from_patch(None), FileDiff::Unavailable);
+        assert_eq!(
+            FileDiff::from_patch(None, &mut PatchBudget::default()),
+            FileDiff::Unavailable
+        );
         assert!(matches!(
-            FileDiff::from_patch(Some("@@ -1 +1 @@\n-a\n+b")),
+            FileDiff::from_patch(Some("@@ -1 +1 @@\n-a\n+b"), &mut PatchBudget::default()),
             FileDiff::Parsed(p) if p.hunks.len() == 1
         ));
         assert!(matches!(
-            FileDiff::from_patch(Some("garbage")),
+            FileDiff::from_patch(Some("garbage"), &mut PatchBudget::default()),
             FileDiff::Unreadable(e) if e.problem == Problem::MissingHunkHeader
         ));
+    }
+
+    #[test]
+    fn diffs_past_the_pull_request_budget_are_not_loaded() {
+        let three = "@@ -1 +1 @@\n-a\n+b"; // three lines
+        let mut budget = PatchBudget::new(5);
+        assert!(matches!(
+            FileDiff::from_patch(Some(three), &mut budget),
+            FileDiff::Parsed(_)
+        ));
+        assert_eq!(budget.lines_left(), 2);
+        assert_eq!(
+            FileDiff::from_patch(Some(three), &mut budget),
+            FileDiff::NotLoaded
+        );
+        assert_eq!(budget.lines_left(), 2, "a diff not loaded costs nothing");
+        assert!(matches!(
+            FileDiff::from_patch(Some("garbage"), &mut budget),
+            FileDiff::Unreadable(_)
+        ));
+        assert_eq!(
+            budget.lines_left(),
+            2,
+            "an unreadable diff isn't kept or charged"
+        );
+        let two = "@@ -0,0 +1 @@\n+b";
+        assert!(matches!(
+            FileDiff::from_patch(Some(two), &mut budget),
+            FileDiff::Parsed(_)
+        ));
+        assert_eq!(budget.lines_left(), 0, "exactly the budget fits");
+        assert_eq!(
+            PatchBudget::default().lines_left(),
+            MAX_PULL_REQUEST_PATCH_LINES
+        );
     }
 }

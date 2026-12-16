@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use super::{Incomplete, PullRequest, PullRequestError, ReviewThread};
+use super::{Gap, Incomplete, PullRequest, PullRequestError, ReviewThread};
 use crate::port::inbound::InspectPullRequest;
 use crate::port::outbound::PullRequestReader;
 
@@ -42,10 +42,22 @@ impl InspectPullRequest for PullRequestInspector {
         Ok(PullRequest {
             details,
             incomplete: Incomplete {
-                files: !files.complete,
-                reviews: !reviews.complete,
-                conversation: !conversation.complete,
-                inline_comments: !comments.complete,
+                files: Gap {
+                    cut: !files.complete,
+                    skipped: 0,
+                },
+                reviews: Gap {
+                    cut: !reviews.complete,
+                    skipped: 0,
+                },
+                conversation: Gap {
+                    cut: !conversation.complete,
+                    skipped: 0,
+                },
+                inline_comments: Gap {
+                    cut: !comments.complete,
+                    skipped: 0,
+                },
             },
             files: files.items,
             reviews: reviews.items,
@@ -206,7 +218,10 @@ mod tests {
         assert_eq!(
             pr.incomplete,
             Incomplete {
-                inline_comments: true,
+                inline_comments: Gap {
+                    cut: true,
+                    skipped: 0
+                },
                 ..Incomplete::default()
             }
         );

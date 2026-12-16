@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use super::github::{GithubPullRequests, review_decision, to_domain_error};
 use crate::domain::{
-    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, PullRequestDetails,
-    PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,
+    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, PatchBudget,
+    PullRequestDetails, PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,
 };
 use crate::port::outbound::{Loaded, PullRequestReader};
 
@@ -59,8 +59,12 @@ impl PullRequestReader for GithubPullRequests {
     }
 
     async fn files(&self, id: &PullRequestRef) -> Result<Loaded<ChangedFile>, PullRequestError> {
-        self.list(&path(id, "pulls", "files"), MAX_PAGES, file_from)
-            .await
+        // One budget for the whole PR, charged as each page arrives.
+        let mut budget = PatchBudget::default();
+        self.list(&path(id, "pulls", "files"), MAX_PAGES, |dto| {
+            file_from(dto, &mut budget)
+        })
+        .await
     }
 
     async fn reviews(&self, id: &PullRequestRef) -> Result<Loaded<Review>, PullRequestError> {
@@ -91,26 +95,28 @@ impl PullRequestReader for GithubPullRequests {
 }
 
 impl GithubPullRequests {
-    /// Load a REST list and map each item on its own: an item that can't be
-    /// read is logged and skipped rather than failing the whole pull request.
+    /// Load a REST list, mapping each page as it arrives and each item on
+    /// its own: an item that can't be read is logged and skipped rather than
+    /// failing the whole pull request.
     async fn list<D, T>(
         &self,
         path: &str,
         max_pages: usize,
-        map: fn(D) -> Option<T>,
+        mut map: impl FnMut(D) -> Option<T> + Send,
     ) -> Result<Loaded<T>, PullRequestError>
     where
         D: DeserializeOwned,
+        T: Send,
     {
-        let list = self
+        let mut items = Vec::new();
+        let complete = self
             .client
-            .get_list::<Value>(path, max_pages)
+            .get_pages::<Value, _>(path, max_pages, |page| {
+                items.extend(map_items(page, &mut map, path));
+            })
             .await
             .map_err(to_domain_error)?;
-        Ok(Loaded {
-            items: map_items(list.items, map, path),
-            complete: list.complete,
-        })
+        Ok(Loaded { items, complete })
     }
 }
 
@@ -129,7 +135,7 @@ fn path(id: &PullRequestRef, kind: &str, list: &str) -> String {
 
 fn map_items<D: DeserializeOwned, T>(
     items: Vec<Value>,
-    map: fn(D) -> Option<T>,
+    mut map: impl FnMut(D) -> Option<T>,
     path: &str,
 ) -> Vec<T> {
     items
@@ -138,7 +144,7 @@ fn map_items<D: DeserializeOwned, T>(
             serde_json::from_value(item)
                 .inspect_err(|error| tracing::warn!(path, %error, "skipping unreadable item"))
                 .ok()
-                .and_then(map)
+                .and_then(&mut map)
         })
         .collect()
 }
@@ -172,7 +178,7 @@ fn details_from(
     })
 }
 
-fn file_from(dto: FileDto) -> Option<ChangedFile> {
+fn file_from(dto: FileDto, budget: &mut PatchBudget) -> Option<ChangedFile> {
     let status = match dto.status.as_str() {
         "added" => FileStatus::Added,
         "removed" => FileStatus::Removed,
@@ -183,7 +189,7 @@ fn file_from(dto: FileDto) -> Option<ChangedFile> {
         _ => FileStatus::Changed,
     };
     Some(ChangedFile {
-        diff: FileDiff::from_patch(dto.patch.as_deref()),
+        diff: FileDiff::from_patch(dto.patch.as_deref(), budget),
         path: dto.filename,
         previous_path: dto.previous_filename,
         status,
@@ -437,7 +443,7 @@ mod tests {
                   "additions": 0, "deletions": 0, "patch": "garbage" },
                 { "filename": "x", "status": "unchanged", "additions": 0, "deletions": 0 }
             ]),
-            file_from,
+            |dto| file_from(dto, &mut PatchBudget::default()),
         );
         assert!(matches!(&files[0].diff, FileDiff::Parsed(p) if p.hunks.len() == 1));
         assert_eq!(

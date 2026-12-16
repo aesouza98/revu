@@ -18,7 +18,7 @@ pub use inspector::PullRequestInspector;
 pub use model::{InboxFilter, InboxPage, PullRequestSummary, ReviewDecision};
 pub use patch::{DiffLine, Hunk, LineKind, MAX_PATCH_LINES, Patch, PatchError, Problem};
 pub use pull_request::{
-    ChangedFile, FileDiff, FileStatus, Incomplete, PullRequest, PullRequestDetails,
-    PullRequestState,
+    ChangedFile, FileDiff, FileStatus, Gap, Incomplete, MAX_PULL_REQUEST_PATCH_LINES, PatchBudget,
+    PullRequest, PullRequestDetails, PullRequestState,
 };
 pub use service::PullRequestService;
