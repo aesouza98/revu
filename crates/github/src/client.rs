@@ -83,13 +83,14 @@ impl GithubClient {
         decode(response).await
     }
 
-    /// Run a GraphQL query. Partial results (data + errors) are accepted and
-    /// the errors logged; a response without data is an error.
+    /// Run a GraphQL query. Partial results are returned with the errors
+    /// that came with them (e.g. an organization that requires SSO
+    /// authorization); a response without data is an error.
     pub async fn graphql<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: serde_json::Value,
-    ) -> Result<T, GithubError> {
+    ) -> Result<GraphQlResponse<T>, GithubError> {
         let body = serde_json::json!({ "query": query, "variables": variables });
         let response = self
             .send(self.http.post(self.url("/graphql")).json(&body))
@@ -121,6 +122,13 @@ impl GithubClient {
         tracing::warn!(%status, %url, %message, "GitHub request failed");
         Err(classify_failure(status, signals, url, message))
     }
+}
+
+/// GraphQL data, plus the messages of any errors GitHub returned with it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphQlResponse<T> {
+    pub data: T,
+    pub errors: Vec<String>,
 }
 
 /// Response headers that GitHub uses to signal rate limiting.
@@ -195,7 +203,7 @@ struct GraphQlError {
 fn interpret_graphql<T>(
     envelope: Envelope<T>,
     signals: RateLimitSignals,
-) -> Result<T, GithubError> {
+) -> Result<GraphQlResponse<T>, GithubError> {
     let rate_limited = envelope
         .errors
         .iter()
@@ -204,16 +212,14 @@ fn interpret_graphql<T>(
     if rate_limited {
         return Err(GithubError::RateLimited);
     }
-    let messages = envelope
-        .errors
-        .iter()
-        .map(|e| e.message.as_str())
-        .collect::<Vec<_>>()
-        .join("; ");
-    if !messages.is_empty() {
-        tracing::warn!(errors = %messages, "GraphQL returned errors");
+    let errors: Vec<String> = envelope.errors.into_iter().map(|e| e.message).collect();
+    if !errors.is_empty() {
+        tracing::warn!(errors = %errors.join("; "), "GraphQL returned errors");
     }
-    envelope.data.ok_or(GithubError::GraphQl(messages))
+    match envelope.data {
+        Some(data) => Ok(GraphQlResponse { data, errors }),
+        None => Err(GithubError::GraphQl(errors.join("; "))),
+    }
 }
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, GithubError> {
@@ -311,7 +317,21 @@ mod tests {
     #[test]
     fn graphql_data_and_other_errors() {
         let ok = envelope(serde_json::json!({ "data": { "x": 1 } }));
-        assert_eq!(interpret_graphql(ok, EXHAUSTED).unwrap()["x"], 1);
+        let response = interpret_graphql(ok, EXHAUSTED).unwrap();
+        assert_eq!(
+            (response.data["x"].as_i64(), response.errors.len()),
+            (Some(1), 0)
+        );
+
+        let partial = envelope(serde_json::json!({
+            "data": { "x": 1 },
+            "errors": [{ "type": "FORBIDDEN", "message": "Resource protected by organization SAML enforcement." }]
+        }));
+        let response = interpret_graphql(partial, RateLimitSignals::default()).unwrap();
+        assert_eq!(
+            response.errors,
+            ["Resource protected by organization SAML enforcement."]
+        );
 
         let failed =
             envelope(serde_json::json!({ "data": null, "errors": [{ "message": "bad query" }] }));

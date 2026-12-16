@@ -40,12 +40,13 @@ impl GithubPullRequests {
 impl PullRequestFinder for GithubPullRequests {
     async fn find(&self, filter: InboxFilter) -> Result<Vec<PullRequestSummary>, PullRequestError> {
         let variables = json!({ "q": search_query(filter), "first": PAGE_SIZE });
-        let data: SearchData = self
+        let response = self
             .client
-            .graphql(SEARCH_QUERY, variables)
+            .graphql::<SearchData>(SEARCH_QUERY, variables)
             .await
             .map_err(to_domain_error)?;
-        Ok(data
+        Ok(response
+            .data
             .search
             .nodes
             .into_iter()
