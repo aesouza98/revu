@@ -197,4 +197,4 @@ Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing.
 
 **Untrusted text.** PR titles, bodies, comments, logins, GitHub messages and agent output are written by
 other people. Views pass them through `format::plain` before drawing. Each screen's tests render it with
-`view::hostile::TEXT` in every such field and call `hostile::assert_safe` on the result.
+`view::hostile::text(marker)` in every such field, each with its own marker, and call `hostile::assert_safe` with those markers: it fails if a hostile character is drawn or a marker is missing.
