@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week after a release: most compromised or broken versions are
+    # caught and yanked within days.
+    cooldown:
+      default-days: 7
     groups:
       crates:
         patterns: ["*"]
@@ -12,6 +16,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week after a release: most compromised or broken versions are
+    # caught and yanked within days.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
