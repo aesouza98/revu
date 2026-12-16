@@ -25,8 +25,10 @@ pub struct PullRequest {
     pub author: String,
     pub state: PullRequestState,
     pub is_draft: bool,
-    /// The branch it merges into, and the branch it comes from.
+    /// The branch it merges into.
     pub base_branch: String,
+    /// The branch it comes from. Named by the PR's author (it can be called
+    /// `--output=x`): never pass it to git; use [`Self::head_sha`].
     pub head_branch: String,
     /// The commit reviews and inline comments are written against.
     pub head_sha: CommitSha,
@@ -78,6 +80,9 @@ pub enum FileStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
+    /// Chosen by the PR's author, like `previous_path`: never use it as a
+    /// git argument or a filesystem path without checking it first
+    /// (ARCHITECTURE §7.1).
     pub path: String,
     /// The old path of a renamed or copied file.
     pub previous_path: Option<String>,
