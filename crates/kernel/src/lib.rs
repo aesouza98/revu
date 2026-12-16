@@ -129,6 +129,15 @@ impl WebUrl {
         }
     }
 
+    /// The pull request's page on `host`, built from its validated id, so
+    /// nothing in the link comes from the server.
+    pub fn pull_request(host: &str, id: &PullRequestRef) -> Result<Self, KernelError> {
+        Self::parse(
+            &format!("https://{host}/{}/pull/{}", id.repo(), id.number()),
+            host,
+        )
+    }
+
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
@@ -270,6 +279,14 @@ mod tests {
                 "{bad:?} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn pull_request_links_are_built_from_the_id() {
+        let id = PullRequestRef::new("o/r".parse().unwrap(), 42).unwrap();
+        let url = WebUrl::pull_request("github.com", &id).unwrap();
+        assert_eq!(url.as_str(), "https://github.com/o/r/pull/42");
+        assert!(WebUrl::pull_request("evil.example/x", &id).is_err());
     }
 
     #[test]
