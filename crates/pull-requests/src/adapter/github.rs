@@ -55,6 +55,13 @@ impl PullRequestFinder for GithubPullRequests {
 /// keeps the full count when results were cut at [`PAGE_SIZE`] or skipped.
 fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
     let fetched = results.nodes.len();
+    // GitHub returns `null` for a result it won't show and says why in
+    // `errors`; any other result we drop needs a warning of its own.
+    let hidden = if errors.is_empty() {
+        0
+    } else {
+        results.nodes.iter().filter(|node| node.is_null()).count()
+    };
     let pull_requests: Vec<_> = results
         .nodes
         .into_iter()
@@ -67,8 +74,8 @@ fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
             warnings.push(error);
         }
     }
-    let skipped = fetched - pull_requests.len();
-    if skipped > 0 && warnings.is_empty() {
+    let skipped = fetched - pull_requests.len() - hidden;
+    if skipped > 0 {
         warnings.push(format!(
             "{skipped} result(s) could not be read; see the log"
         ));
@@ -283,6 +290,19 @@ mod tests {
             ["1 result(s) could not be read; see the log"]
         );
         assert!(!page.is_complete());
+    }
+
+    #[test]
+    fn graphql_errors_do_not_hide_unreadable_results() {
+        let sso = "Resource protected by organization SAML enforcement.".to_owned();
+        let page = page_from_search(
+            results(3, vec![node(), Value::Null, json!({})]),
+            vec![sso.clone()],
+        );
+        assert_eq!(
+            page.warnings,
+            [sso, "1 result(s) could not be read; see the log".to_owned()]
+        );
     }
 
     #[test]
