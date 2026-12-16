@@ -9,14 +9,28 @@ use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KernelError {
-    #[error("invalid repository name `{0}` (expected `owner/name`)")]
+    /// Holds [`excerpt`] of the rejected input.
+    #[error("invalid repository name {0} (expected owner/name)")]
     InvalidRepoName(String),
     #[error("pull request numbers start at 1")]
     InvalidPullRequestNumber,
-    #[error("invalid commit hash `{0}`")]
+    /// Holds [`excerpt`] of the rejected input.
+    #[error("invalid commit hash {0}")]
     InvalidCommitSha(String),
     #[error("refusing link `{0}`: only https links to {1} are allowed")]
     UntrustedUrl(String, String),
+}
+
+/// Rejected input, made safe to show or log: quoted and escaped with
+/// `{:?}` (no raw control characters) and cut to 64 characters.
+fn excerpt(input: &str) -> String {
+    const MAX_CHARS: usize = 64;
+    let mut chars = input.chars();
+    let head: String = chars.by_ref().take(MAX_CHARS).collect();
+    match chars.next() {
+        Some(_) => format!("{head:?}…"),
+        None => format!("{head:?}"),
+    }
 }
 
 /// GitHub's limit for repository names; account names are shorter.
@@ -46,7 +60,9 @@ impl RepoName {
         if is_valid_segment(&owner) && is_valid_segment(&name) {
             Ok(Self { owner, name })
         } else {
-            Err(KernelError::InvalidRepoName(format!("{owner}/{name}")))
+            Err(KernelError::InvalidRepoName(excerpt(&format!(
+                "{owner}/{name}"
+            ))))
         }
     }
 
@@ -65,7 +81,7 @@ impl FromStr for RepoName {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (owner, name) = s
             .split_once('/')
-            .ok_or_else(|| KernelError::InvalidRepoName(s.to_owned()))?;
+            .ok_or_else(|| KernelError::InvalidRepoName(excerpt(s)))?;
         Self::new(owner, name)
     }
 }
@@ -159,7 +175,7 @@ impl CommitSha {
         if (7..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             Ok(Self(sha))
         } else {
-            Err(KernelError::InvalidCommitSha(sha))
+            Err(KernelError::InvalidCommitSha(excerpt(&sha)))
         }
     }
 
@@ -287,6 +303,20 @@ mod tests {
         let url = WebUrl::pull_request("github.com", &id).unwrap();
         assert_eq!(url.as_str(), "https://github.com/o/r/pull/42");
         assert!(WebUrl::pull_request("evil.example/x", &id).is_err());
+    }
+
+    #[test]
+    fn rejected_input_is_escaped_and_cut_in_errors() {
+        let error = "o\x1b[2J/r".parse::<RepoName>().unwrap_err().to_string();
+        assert_eq!(
+            error,
+            r#"invalid repository name "o\u{1b}[2J/r" (expected owner/name)"#
+        );
+
+        let long = "x".repeat(10_000);
+        let error = CommitSha::new(long).unwrap_err().to_string();
+        assert!(error.len() < 100, "{error}");
+        assert!(error.ends_with("\"…"), "{error}");
     }
 
     #[test]
