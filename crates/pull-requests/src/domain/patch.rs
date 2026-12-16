@@ -7,6 +7,11 @@
 
 use revu_kernel::{DiffSide, LineAnchor};
 
+/// Most lines one patch may have, headers included; GitHub's web diff stops
+/// at the same number. Each line costs a few dozen bytes beyond its text,
+/// so this bounds memory per file. Bigger diffs are opened in the browser.
+pub const MAX_PATCH_LINES: usize = 20_000;
+
 /// A parsed diff of one file.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Patch {
@@ -87,6 +92,8 @@ pub enum Problem {
     StrayNoNewlineMarker,
     #[error("line number out of range")]
     LineNumberOverflow,
+    #[error("more than {MAX_PATCH_LINES} lines")]
+    TooLarge,
 }
 
 impl Patch {
@@ -102,6 +109,9 @@ impl Patch {
         for (index, raw) in text.lines().enumerate() {
             let line = index + 1;
             let fail = |problem| PatchError { line, problem };
+            if line > MAX_PATCH_LINES {
+                return Err(fail(Problem::TooLarge));
+            }
 
             if raw.starts_with('\\') {
                 let previous = hunks.last_mut().and_then(|h| h.lines.last_mut());
@@ -423,6 +433,20 @@ mod tests {
         assert_eq!(
             problem("@@ -1,4000000000 +1,4000000000 @@\n a").1,
             Problem::HunkTooShort
+        );
+    }
+
+    #[test]
+    fn patches_over_the_line_limit_are_refused() {
+        let patch = |lines: usize| {
+            let mut text = format!("@@ -1,{lines} +1,{lines} @@\n");
+            text.push_str(&" x\n".repeat(lines));
+            text
+        };
+        assert!(Patch::parse(&patch(MAX_PATCH_LINES - 1)).is_ok());
+        assert_eq!(
+            problem(&patch(MAX_PATCH_LINES)),
+            (MAX_PATCH_LINES + 1, Problem::TooLarge)
         );
     }
 
