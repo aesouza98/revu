@@ -42,7 +42,7 @@ the wiring.
 
 | Crate | Kind | Responsibility |
 |---|---|---|
-| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`. No behaviour, no I/O. |
+| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. No I/O. |
 | `github` | technical infra | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
 | `pull-requests` | feature | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
 | `review` | feature | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
@@ -68,7 +68,8 @@ crates/<feature>/src/
 Rules:
 
 1. `domain` depends on nothing but `kernel` and the std/time/error crates.
-   It contains no `reqwest`, `serde` DTOs or terminal code.
+   It contains no `reqwest`, `serde` DTOs or terminal code. `kernel` itself
+   adds only `url`, a parser with no I/O, for `WebUrl`.
 2. `port` holds traits (`#[async_trait]`, `Send + Sync`) that use domain types only.
 3. `adapter` depends on `port` + `domain` + infra. DTOs never leak out of an adapter.
 4. Services receive their dependencies through the constructor as
