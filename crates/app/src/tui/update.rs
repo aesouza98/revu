@@ -185,7 +185,7 @@ mod tests {
             [Effect::LoadInbox(InboxFilter::ReviewRequested)]
         );
         assert_eq!(
-            app.inbox.active().items.len(),
+            app.inbox.active().items().len(),
             3,
             "items stay visible while reloading"
         );
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn o_refuses_non_https_links() {
         let mut app = loaded_app(&[7]);
-        app.inbox.active_mut().items[0].url = "file:///etc/passwd".into();
+        app.inbox.active_mut().page.pull_requests[0].url = "file:///etc/passwd".into();
         assert_eq!(press(&mut app, KeyCode::Char('o')), []);
         assert!(app.status.as_ref().is_some_and(|s| s.is_error));
     }

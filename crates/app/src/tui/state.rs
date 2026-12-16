@@ -122,10 +122,8 @@ impl Inbox {
         };
         match result {
             Ok(page) => {
-                tab.items = page.pull_requests;
-                tab.total_matches = page.total_matches;
-                tab.warnings = page.warnings;
-                tab.selected = tab.selected.min(tab.items.len().saturating_sub(1));
+                tab.page = page;
+                tab.selected = tab.selected.min(tab.items().len().saturating_sub(1));
                 tab.load = LoadState::Loaded;
             }
             Err(error) => tab.load = LoadState::Failed(error),
@@ -136,11 +134,8 @@ impl Inbox {
 #[derive(Debug)]
 pub struct InboxTab {
     pub filter: InboxFilter,
-    pub items: Vec<PullRequestSummary>,
-    /// Matches on the server; more than `items.len()` when the list is incomplete.
-    pub total_matches: usize,
-    /// Why some results may be missing.
-    pub warnings: Vec<String>,
+    /// The last page loaded; kept while a reload is in flight.
+    pub page: InboxPage,
     pub selected: usize,
     pub load: LoadState,
 }
@@ -149,25 +144,23 @@ impl InboxTab {
     fn new(filter: InboxFilter) -> Self {
         Self {
             filter,
-            items: Vec::new(),
-            total_matches: 0,
-            warnings: Vec::new(),
+            page: InboxPage::default(),
             selected: 0,
             load: LoadState::NotLoaded,
         }
     }
 
-    pub fn is_complete(&self) -> bool {
-        self.total_matches <= self.items.len()
+    pub fn items(&self) -> &[PullRequestSummary] {
+        &self.page.pull_requests
     }
 
     pub fn selected_item(&self) -> Option<&PullRequestSummary> {
-        self.items.get(self.selected)
+        self.items().get(self.selected)
     }
 
     /// Move the selection by `delta`, staying within the list.
     pub fn move_selection(&mut self, delta: isize) {
-        let last = self.items.len().saturating_sub(1);
+        let last = self.items().len().saturating_sub(1);
         self.selected = self.selected.saturating_add_signed(delta).min(last);
     }
 
@@ -176,6 +169,6 @@ impl InboxTab {
     }
 
     pub fn select_last(&mut self) {
-        self.selected = self.items.len().saturating_sub(1);
+        self.selected = self.items().len().saturating_sub(1);
     }
 }
