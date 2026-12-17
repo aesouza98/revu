@@ -1,22 +1,152 @@
 //! How the inbox is ordered.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use super::PullRequestSummary;
+use super::{PullRequestSummary, ReviewDecision};
+
+/// A column the inbox can be sorted by, in the order the inbox shows them.
+///
+/// CI isn't one: [`CiStatus`](super::CiStatus) is for display only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SortColumn {
+    /// Repository, then number.
+    PullRequest,
+    Title,
+    Author,
+    /// Lines added plus lines deleted.
+    Changes,
+    /// Changes requested, then pending, approved, and no review required.
+    Review,
+    /// Time since the last update: youngest first when ascending.
+    Age,
+}
+
+impl SortColumn {
+    /// Every column, in the order the inbox shows them.
+    pub const ALL: [Self; 6] = [
+        Self::PullRequest,
+        Self::Title,
+        Self::Author,
+        Self::Changes,
+        Self::Review,
+        Self::Age,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PullRequest => "Pull request",
+            Self::Title => "Title",
+            Self::Author => "Author",
+            Self::Changes => "Changes",
+            Self::Review => "Review",
+            Self::Age => "Age",
+        }
+    }
+
+    fn compare(self, a: &PullRequestSummary, b: &PullRequestSummary) -> Ordering {
+        match self {
+            Self::PullRequest => a.id.cmp(&b.id),
+            Self::Title => caseless(&a.title, &b.title),
+            Self::Author => caseless(&a.author, &b.author),
+            Self::Changes => changes(a).cmp(&changes(b)),
+            Self::Review => review_rank(a.review_decision).cmp(&review_rank(b.review_decision)),
+            Self::Age => b.updated_at.cmp(&a.updated_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SortDirection {
+    Ascending,
+    Descending,
+}
+
+impl SortDirection {
+    pub fn reversed(self) -> Self {
+        match self {
+            Self::Ascending => Self::Descending,
+            Self::Descending => Self::Ascending,
+        }
+    }
+}
+
+/// How the inbox is sorted. The default, youngest first, puts the most
+/// recently updated pull requests at the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct InboxSort {
+    pub column: SortColumn,
+    pub direction: SortDirection,
+}
+
+impl Default for InboxSort {
+    fn default() -> Self {
+        Self {
+            column: SortColumn::Age,
+            direction: SortDirection::Ascending,
+        }
+    }
+}
+
+impl InboxSort {
+    /// Sort by `column`: ascending when it's a new column, reversed when it
+    /// is already the one sorted by.
+    pub fn pick(self, column: SortColumn) -> Self {
+        let direction = if column == self.column {
+            self.direction.reversed()
+        } else {
+            SortDirection::Ascending
+        };
+        Self { column, direction }
+    }
+}
 
 /// Inbox policy:
 /// - one entry per pull request (search providers can return duplicates);
-/// - pull requests ready for review come before drafts;
-/// - within each group, the most recently updated come first.
+/// - ordered as [`sort`] does with the default [`InboxSort`].
 pub fn organize(mut prs: Vec<PullRequestSummary>) -> Vec<PullRequestSummary> {
     let mut seen = HashSet::new();
     prs.retain(|pr| seen.insert(pr.id.clone()));
+    sort(&mut prs, InboxSort::default());
+    prs
+}
+
+/// Order pull requests by `order`:
+/// - pull requests ready for review come before drafts, whatever the order;
+/// - ties are broken youngest first, then by pull request, so the result
+///   doesn't depend on the order they came in.
+pub fn sort(prs: &mut [PullRequestSummary], order: InboxSort) {
     prs.sort_by(|a, b| {
+        let by_column = order.column.compare(a, b);
+        let by_column = match order.direction {
+            SortDirection::Ascending => by_column,
+            SortDirection::Descending => by_column.reverse(),
+        };
         a.is_draft
             .cmp(&b.is_draft)
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then(by_column)
+            .then_with(|| SortColumn::Age.compare(a, b))
+            .then_with(|| a.id.cmp(&b.id))
     });
-    prs
+}
+
+fn caseless(a: &str, b: &str) -> Ordering {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+}
+
+fn changes(pr: &PullRequestSummary) -> u64 {
+    u64::from(pr.additions) + u64::from(pr.deletions)
+}
+
+fn review_rank(decision: Option<ReviewDecision>) -> u8 {
+    match decision {
+        Some(ReviewDecision::ChangesRequested) => 0,
+        Some(ReviewDecision::ReviewRequired) => 1,
+        Some(ReviewDecision::Approved) => 2,
+        None => 3,
+    }
 }
 
 #[cfg(test)]
@@ -26,6 +156,14 @@ mod tests {
 
     fn numbers(prs: &[PullRequestSummary]) -> Vec<u64> {
         prs.iter().map(|pr| pr.id.number()).collect()
+    }
+
+    /// The order by `column`, ascending then descending.
+    fn sorted(mut prs: Vec<PullRequestSummary>, column: SortColumn) -> [Vec<u64>; 2] {
+        [SortDirection::Ascending, SortDirection::Descending].map(|direction| {
+            sort(&mut prs, InboxSort { column, direction });
+            numbers(&prs)
+        })
     }
 
     #[test]
@@ -44,5 +182,110 @@ mod tests {
     fn duplicates_are_removed() {
         let ordered = organize(vec![pr(1, 8, false), pr(1, 8, false), pr(2, 9, false)]);
         assert_eq!(numbers(&ordered), [2, 1]);
+    }
+
+    #[test]
+    fn picking_a_column_starts_ascending_and_picking_it_again_reverses() {
+        let by_title = InboxSort::default().pick(SortColumn::Title);
+        assert_eq!(by_title.column, SortColumn::Title);
+        assert_eq!(by_title.direction, SortDirection::Ascending);
+        assert_eq!(
+            by_title.pick(SortColumn::Title).direction,
+            SortDirection::Descending
+        );
+        assert_eq!(
+            InboxSort::default().pick(SortColumn::Age).direction,
+            SortDirection::Descending
+        );
+    }
+
+    #[test]
+    fn by_pull_request_compares_repository_then_number() {
+        let mut other_repo = pr(1, 0, false);
+        other_repo.id = revu_kernel::PullRequestRef::new("a/z".parse().unwrap(), 1).unwrap();
+        let mut prs = vec![pr(10, 0, false), other_repo, pr(9, 0, false)];
+        sort(&mut prs, InboxSort::default().pick(SortColumn::PullRequest));
+        let ids: Vec<String> = prs.iter().map(|pr| pr.id.to_string()).collect();
+        assert_eq!(ids, ["a/z#1", "o/r#9", "o/r#10"]);
+    }
+
+    #[test]
+    fn by_title_ignores_case() {
+        let titled = |number, title: &str| {
+            let mut pr = pr(number, 0, false);
+            pr.title = title.into();
+            pr
+        };
+        let prs = vec![titled(1, "beta"), titled(2, "Gamma"), titled(3, "Alpha")];
+        assert_eq!(sorted(prs, SortColumn::Title), [[3, 1, 2], [2, 1, 3]]);
+    }
+
+    #[test]
+    fn by_author_ignores_case() {
+        let by = |number, author: &str| {
+            let mut pr = pr(number, 0, false);
+            pr.author = author.into();
+            pr
+        };
+        let prs = vec![by(1, "zoe"), by(2, "Ana"), by(3, "bob")];
+        assert_eq!(sorted(prs, SortColumn::Author), [[2, 3, 1], [1, 3, 2]]);
+    }
+
+    #[test]
+    fn by_changes_adds_additions_and_deletions() {
+        let sized = |number, additions, deletions| {
+            let mut pr = pr(number, 0, false);
+            pr.additions = additions;
+            pr.deletions = deletions;
+            pr
+        };
+        let prs = vec![sized(1, 5, 5), sized(2, 0, 30), sized(3, 2, 0)];
+        assert_eq!(sorted(prs, SortColumn::Changes), [[3, 1, 2], [2, 1, 3]]);
+    }
+
+    #[test]
+    fn by_review_puts_changes_requested_first() {
+        let reviewed = |number, decision| {
+            let mut pr = pr(number, 0, false);
+            pr.review_decision = decision;
+            pr
+        };
+        let prs = vec![
+            reviewed(1, None),
+            reviewed(2, Some(ReviewDecision::Approved)),
+            reviewed(3, Some(ReviewDecision::ChangesRequested)),
+            reviewed(4, Some(ReviewDecision::ReviewRequired)),
+        ];
+        assert_eq!(
+            sorted(prs, SortColumn::Review),
+            [[3, 4, 2, 1], [1, 2, 4, 3]]
+        );
+    }
+
+    #[test]
+    fn by_age_is_youngest_first_when_ascending() {
+        let prs = vec![pr(1, 8, false), pr(2, 12, false), pr(3, 10, false)];
+        assert_eq!(sorted(prs, SortColumn::Age), [[2, 3, 1], [1, 3, 2]]);
+    }
+
+    #[test]
+    fn drafts_stay_last_in_either_direction() {
+        let prs = vec![pr(1, 8, true), pr(2, 12, false), pr(3, 10, false)];
+        assert_eq!(sorted(prs, SortColumn::Age), [[2, 3, 1], [3, 2, 1]]);
+    }
+
+    #[test]
+    fn ties_are_youngest_first_then_by_pull_request() {
+        // Same title; 2 and 3 were also updated at the same time.
+        let prs = vec![pr(3, 9, false), pr(1, 8, false), pr(2, 9, false)];
+        let mut prs = prs
+            .into_iter()
+            .map(|mut pr| {
+                pr.title = "same".into();
+                pr
+            })
+            .collect::<Vec<_>>();
+        sort(&mut prs, InboxSort::default().pick(SortColumn::Title));
+        assert_eq!(numbers(&prs), [2, 3, 1]);
     }
 }

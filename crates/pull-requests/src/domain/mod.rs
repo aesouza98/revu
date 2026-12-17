@@ -14,6 +14,7 @@ pub use discussion::{
     ReviewerVerdict, Verdict,
 };
 pub use error::PullRequestError;
+pub use inbox::{InboxSort, SortColumn, SortDirection};
 pub use inspector::PullRequestInspector;
 pub use model::{CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision};
 pub use patch::{DiffLine, Hunk, LineKind, MAX_PATCH_LINES, Patch, PatchError, Problem};
