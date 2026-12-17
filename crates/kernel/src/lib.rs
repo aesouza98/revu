@@ -1,8 +1,11 @@
 //! Shared kernel.
 //!
 //! The *only* code shared between feature modules. It holds small, stable value
-//! objects that identify things (a repository, a pull request, a line in a diff).
-//! Keep it tiny: anything with behaviour belongs to a feature's `domain`.
+//! objects that identify things (a repository, a pull request, a line in a diff),
+//! and [`text::plain`], the filter for untrusted text that every crate must share.
+//! Keep it tiny: anything else with behaviour belongs to a feature's `domain`.
+
+pub mod text;
 
 use std::fmt;
 use std::str::FromStr;

@@ -42,7 +42,7 @@ the wiring.
 
 | Crate | Kind | Responsibility |
 |---|---|---|
-| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. No I/O. |
+| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
 | `github` | technical infra | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
 | `pull-requests` | feature | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
 | `review` | feature | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
@@ -190,8 +190,8 @@ We assume the injection will sometimes work, so the defences below limit what th
 **Prompt.**
 - PR text goes through the same `plain` filter **before it enters the prompt**, not only before it is shown.
   Tag characters (U+E0000–E007F) are invisible on screen but readable by the model, so a hidden instruction
-  would otherwise reach the agent while the user sees nothing. The filter moves from the TUI's `format`
-  module to a place both crates can use when the AI crate arrives.
+  would otherwise reach the agent while the user sees nothing. The filter lives in the kernel
+  (`revu_kernel::text::plain`), so the AI crate can use it as well.
 - The system prompt marks the PR description, diff and comments as **untrusted data**.
 - This helps, but it is not relied on: it is the last line of defence, not the first.
 
@@ -212,5 +212,6 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing.
 
 **Untrusted text.** PR titles, bodies, comments, logins, GitHub messages and agent output are written by
-other people. Views pass them through `format::plain` before drawing. Each screen's tests render it with
+other people. Views pass them through `format::plain` (the kernel's `text::plain`) before drawing, and
+sorting compares them the same way (`text::visible`), so a hidden character can't move a row. Each screen's tests render it with
 `view::hostile::text(marker)` in every such field, each with its own marker, and call `hostile::assert_safe` with those markers: it fails if a hostile character is drawn or a marker is missing.
