@@ -163,6 +163,7 @@ mod tests {
                 association: Association::Member,
                 body: "?".into(),
                 created_at: at(),
+                path: "a.rs".into(),
                 anchor: Some(LineAnchor {
                     path: "a.rs".into(),
                     line: 1,

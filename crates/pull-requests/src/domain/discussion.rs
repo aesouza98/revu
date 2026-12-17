@@ -1,7 +1,6 @@
 //! What people said on a pull request: reviews, inline comment threads and
 //! the conversation.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
@@ -146,6 +145,9 @@ pub struct ReviewComment {
     pub association: Association,
     pub body: String,
     pub created_at: Timestamp,
+    /// The file it is on, even when it is not on a line. Named by the PR's
+    /// author.
+    pub path: String,
     /// `None` when the comment is not on a line: its line no longer exists
     /// in the latest diff (outdated), or it is about the whole file.
     pub anchor: Option<LineAnchor>,
@@ -154,6 +156,8 @@ pub struct ReviewComment {
 /// A first inline comment and its replies, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
+    /// The file of the thread's first comment.
+    pub path: String,
     /// Where the thread's first comment sits; `None` if not on a line.
     pub anchor: Option<LineAnchor>,
     pub comments: Vec<ReviewComment>,
@@ -168,8 +172,9 @@ impl ReviewThread {
     /// Group inline comments into threads. GitHub points every reply at the
     /// thread's first comment, so this is one lookup per comment: no chains are
     /// followed, and a reply whose first comment is missing (deleted, or past
-    /// the last page) starts a thread of its own. Threads are ordered by file
-    /// and line; threads not on a line (outdated, whole file) last.
+    /// the last page) starts a thread of its own. Threads are ordered by file,
+    /// then line; in each file, threads not on a line (outdated, whole file)
+    /// come last, oldest first.
     pub fn group(comments: Vec<ReviewComment>) -> Vec<Self> {
         let roots: HashSet<u64> = comments
             .iter()
@@ -185,6 +190,7 @@ impl ReviewThread {
         for comment in firsts {
             index.insert(comment.id, threads.len());
             threads.push(ReviewThread {
+                path: comment.path.clone(),
                 anchor: comment.anchor.clone(),
                 comments: vec![comment],
             });
@@ -194,6 +200,7 @@ impl ReviewThread {
             match slot {
                 Some(slot) => threads[slot].comments.push(reply),
                 None => threads.push(ReviewThread {
+                    path: reply.path.clone(),
                     anchor: reply.anchor.clone(),
                     comments: vec![reply],
                 }),
@@ -204,18 +211,18 @@ impl ReviewThread {
             thread.comments.sort_by_key(|c| (c.created_at, c.id));
         }
         threads.sort_by(|a, b| {
+            // Per file: lines in order, then `None` (not on a line) by age.
             let key = |t: &ReviewThread| {
-                t.anchor
-                    .as_ref()
-                    .map(|a| (a.path.clone(), a.line, a.side == DiffSide::Right))
+                (
+                    t.path.clone(),
+                    t.anchor.is_none(),
+                    t.anchor
+                        .as_ref()
+                        .map(|a| (a.line, a.side == DiffSide::Right)),
+                    t.comments[0].created_at,
+                )
             };
-            // `None` (not on a line) sorts after every anchored thread.
-            match (key(a), key(b)) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => a.comments[0].created_at.cmp(&b.comments[0].created_at),
-            }
+            key(a).cmp(&key(b))
         });
         threads
     }
@@ -360,6 +367,7 @@ mod tests {
             association: Association::Unaffiliated,
             body: format!("comment {id}"),
             created_at: at(minute),
+            path: "src/a.rs".into(),
             anchor: line.map(|line| LineAnchor {
                 path: "src/a.rs".into(),
                 line,
@@ -386,6 +394,28 @@ mod tests {
         let threads = ReviewThread::group(comments);
         assert_eq!(ids(&threads), [vec![2], vec![1, 4, 3]]);
         assert_eq!(threads[1].anchor.as_ref().unwrap().line, 20);
+    }
+
+    #[test]
+    fn threads_not_on_a_line_come_last_in_their_file() {
+        let in_file = |id: u64, path: &str, line: Option<u32>, minute: u32| ReviewComment {
+            path: path.into(),
+            anchor: line.map(|line| LineAnchor {
+                path: path.into(),
+                line,
+                side: DiffSide::Right,
+            }),
+            ..comment(id, None, None, minute)
+        };
+        let threads = ReviewThread::group(vec![
+            in_file(1, "b.rs", None, 1),
+            in_file(2, "a.rs", None, 5),
+            in_file(3, "b.rs", Some(9), 2),
+            in_file(4, "a.rs", Some(3), 3),
+            in_file(5, "a.rs", None, 4),
+        ]);
+        assert_eq!(ids(&threads), [vec![4], vec![5], vec![2], vec![3], vec![1]]);
+        assert_eq!(threads[1].path, "a.rs", "kept without a line");
     }
 
     #[test]
