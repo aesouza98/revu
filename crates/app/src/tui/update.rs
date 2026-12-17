@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::msg::{Effect, Msg};
-use super::state::{App, Status};
+use super::state::{App, PullRequestScreen, Screen, Status};
 
 const PAGE: isize = 10;
 
@@ -17,6 +17,16 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         Msg::Key(key) => on_key(app, key),
         Msg::InboxLoaded { filter, result } => {
             app.inbox.receive(filter, result);
+            Vec::new()
+        }
+        Msg::PullRequestLoaded { id, result } => {
+            // A late answer for a pull request no longer on screen is dropped.
+            if let Screen::PullRequest(screen) = &mut app.screen
+                && screen.id == id
+                && let Some(error) = screen.receive(result)
+            {
+                app.status = Some(Status::error(format!("Could not refresh: {error}")));
+            }
             Vec::new()
         }
         Msg::EffectFailed(error) => {
@@ -36,11 +46,26 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
+    if key.code == KeyCode::Char('?') {
+        app.show_help = true;
+        return Vec::new();
+    }
+    match &mut app.screen {
+        Screen::Inbox => on_inbox_key(app, key),
+        Screen::PullRequest(screen) => match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => {
+                app.screen = Screen::Inbox;
+                Vec::new()
+            }
+            code => on_pull_request_key(screen, code),
+        },
+    }
+}
 
+fn on_inbox_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
     match key.code {
         KeyCode::Char('q') | KeyCode::Esc => app.should_quit = true,
-        KeyCode::Char('?') => app.show_help = true,
         KeyCode::Char('j') | KeyCode::Down => inbox.active_mut().move_selection(1),
         KeyCode::Char('k') | KeyCode::Up => inbox.active_mut().move_selection(-1),
         KeyCode::PageDown => inbox.active_mut().move_selection(PAGE),
@@ -58,11 +83,29 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 None => Vec::new(),
             };
         }
-        KeyCode::Enter if inbox.active().selected_item().is_some() => {
-            app.status = Some(Status::info(
-                "The pull request view arrives in the next phase; press o to open it in the browser",
-            ));
+        KeyCode::Enter => {
+            if let Some(summary) = inbox.active().selected_item() {
+                let (screen, effect) = PullRequestScreen::open(summary);
+                app.screen = Screen::PullRequest(Box::new(screen));
+                return vec![effect];
+            }
         }
+        _ => {}
+    }
+    Vec::new()
+}
+
+fn on_pull_request_key(screen: &mut PullRequestScreen, code: KeyCode) -> Vec<Effect> {
+    let page = i32::try_from(PAGE).unwrap_or(10);
+    match code {
+        KeyCode::Char('j') | KeyCode::Down => screen.scroll_by(1),
+        KeyCode::Char('k') | KeyCode::Up => screen.scroll_by(-1),
+        KeyCode::PageDown | KeyCode::Char(' ') => screen.scroll_by(page),
+        KeyCode::PageUp => screen.scroll_by(-page),
+        KeyCode::Char('g') | KeyCode::Home => screen.scroll = 0,
+        KeyCode::Char('G') | KeyCode::End => screen.scroll_to_end(),
+        KeyCode::Char('r') => return screen.reload(),
+        KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
         _ => {}
     }
     Vec::new()
@@ -75,6 +118,7 @@ mod tests {
     use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary};
 
     use super::*;
+    use crate::tui::fixtures;
     use crate::tui::state::LoadState;
 
     fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
@@ -249,5 +293,144 @@ mod tests {
             Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         );
         assert!(app.should_quit);
+    }
+
+    fn open_pr(numbers: &[u64]) -> App {
+        let mut app = loaded_app(numbers);
+        press(&mut app, KeyCode::Enter);
+        app
+    }
+
+    fn pr_screen(app: &mut App) -> &mut PullRequestScreen {
+        match &mut app.screen {
+            Screen::PullRequest(screen) => screen,
+            Screen::Inbox => panic!("no pull request open"),
+        }
+    }
+
+    fn loaded(app: &mut App, number: u64, result: Result<u64, &str>) {
+        update(
+            app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(number),
+                result: result
+                    .map(|n| Box::new(fixtures::pull_request(n)))
+                    .map_err(str::to_owned),
+            },
+        );
+    }
+
+    #[test]
+    fn enter_opens_the_selected_pull_request() {
+        let mut app = loaded_app(&[7, 8]);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            [Effect::LoadPullRequest(
+                PullRequestRef::new("o/r".parse().unwrap(), 8).unwrap()
+            )]
+        );
+        let screen = pr_screen(&mut app);
+        assert_eq!(screen.title, "PR 8", "the inbox title shows while loading");
+        assert_eq!(screen.load, LoadState::Loading);
+    }
+
+    #[test]
+    fn enter_on_an_empty_list_does_nothing() {
+        let mut app = loaded_app(&[]);
+        assert_eq!(press(&mut app, KeyCode::Enter), []);
+        assert!(matches!(app.screen, Screen::Inbox));
+    }
+
+    #[test]
+    fn q_and_esc_go_back_to_the_inbox_as_it_was() {
+        for key in [KeyCode::Char('q'), KeyCode::Esc] {
+            let mut app = open_pr(&[1, 2]);
+            press(&mut app, key);
+            assert!(matches!(app.screen, Screen::Inbox));
+            assert!(!app.should_quit);
+            assert_eq!(app.inbox.active().items().len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_late_result_for_another_pull_request_is_dropped() {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 99, Ok(99));
+        assert!(pr_screen(&mut app).pull_request.is_none());
+
+        loaded(&mut app, 42, Ok(42));
+        assert_eq!(pr_screen(&mut app).load, LoadState::Loaded);
+
+        press(&mut app, KeyCode::Esc);
+        loaded(&mut app, 42, Err("late"));
+        assert!(matches!(app.screen, Screen::Inbox));
+        assert_eq!(app.status, None);
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_pull_request_and_says_why() {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 42, Ok(42));
+        assert_eq!(
+            press(&mut app, KeyCode::Char('r')),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert_eq!(
+            press(&mut app, KeyCode::Char('r')),
+            [],
+            "one load at a time"
+        );
+
+        loaded(&mut app, 42, Err("rate limited"));
+        assert!(pr_screen(&mut app).pull_request.is_some());
+        assert_eq!(
+            app.status,
+            Some(Status::error("Could not refresh: rate limited"))
+        );
+    }
+
+    #[test]
+    fn scrolling_stays_within_the_content() {
+        let mut app = open_pr(&[1]);
+        pr_screen(&mut app).max_scroll.set(15);
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(pr_screen(&mut app).scroll, 0);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(pr_screen(&mut app).scroll, 11);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(pr_screen(&mut app).scroll, 15);
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(pr_screen(&mut app).scroll, 0);
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(pr_screen(&mut app).scroll, 15);
+    }
+
+    #[test]
+    fn o_opens_the_open_pull_request() {
+        let mut app = open_pr(&[7]);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('o')),
+            [Effect::OpenUrl(
+                WebUrl::parse("https://github.com/o/r/pull/7", "github.com").unwrap()
+            )]
+        );
+    }
+
+    /// The inbox with one row whose id matches `fixtures::id(number)`.
+    fn loaded_inbox_with(number: u64) -> App {
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![fixtures::summary(number)])),
+            },
+        );
+        app
     }
 }

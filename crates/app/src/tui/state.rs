@@ -1,10 +1,15 @@
-use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary};
+use std::cell::Cell;
+
+use revu_kernel::{PullRequestRef, WebUrl};
+use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequest, PullRequestSummary};
 
 use super::msg::Effect;
 
 /// The whole UI state.
 #[derive(Debug)]
 pub struct App {
+    pub screen: Screen,
+    /// Kept while a pull request is open, so going back is instant.
     pub inbox: Inbox,
     pub show_help: bool,
     pub status: Option<Status>,
@@ -15,6 +20,7 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         Self {
+            screen: Screen::Inbox,
             inbox: Inbox::new(),
             show_help: false,
             status: None,
@@ -29,6 +35,82 @@ impl App {
     }
 }
 
+/// What fills the screen.
+#[derive(Debug)]
+pub enum Screen {
+    Inbox,
+    PullRequest(Box<PullRequestScreen>),
+}
+
+/// One pull request, opened from the inbox.
+#[derive(Debug)]
+pub struct PullRequestScreen {
+    pub id: PullRequestRef,
+    pub url: WebUrl,
+    /// The title from the inbox, shown until the pull request loads.
+    pub title: String,
+    /// The last load; kept while a reload is in flight.
+    pub pull_request: Option<Box<PullRequest>>,
+    pub load: LoadState,
+    /// First line shown.
+    pub scroll: u16,
+    /// How far the content can scroll, set by the view each time it draws:
+    /// only the view knows how lines wrap at the current width.
+    pub max_scroll: Cell<u16>,
+}
+
+impl PullRequestScreen {
+    /// Open the pull request behind an inbox row and start loading it.
+    pub fn open(summary: &PullRequestSummary) -> (Self, Effect) {
+        let screen = Self {
+            id: summary.id.clone(),
+            url: summary.url.clone(),
+            title: summary.title.clone(),
+            pull_request: None,
+            load: LoadState::Loading,
+            scroll: 0,
+            max_scroll: Cell::new(0),
+        };
+        let effect = Effect::LoadPullRequest(screen.id.clone());
+        (screen, effect)
+    }
+
+    pub fn reload(&mut self) -> Vec<Effect> {
+        if self.load == LoadState::Loading {
+            return Vec::new();
+        }
+        self.load = LoadState::Loading;
+        vec![Effect::LoadPullRequest(self.id.clone())]
+    }
+
+    /// Take a load's result. A failed reload keeps what is shown and
+    /// returns the error, for the status bar.
+    pub fn receive(&mut self, result: Result<Box<PullRequest>, String>) -> Option<String> {
+        match result {
+            Ok(pull_request) => {
+                self.pull_request = Some(pull_request);
+                self.load = LoadState::Loaded;
+                None
+            }
+            Err(error) => {
+                self.load = LoadState::Failed(error.clone());
+                self.pull_request.is_some().then_some(error)
+            }
+        }
+    }
+
+    pub fn scroll_by(&mut self, delta: i32) {
+        let target = i32::from(self.scroll).saturating_add(delta);
+        let max = i32::from(self.max_scroll.get());
+        // Both bounds fit in a u16, so the conversion can't fail.
+        self.scroll = u16::try_from(target.clamp(0, max)).unwrap_or(0);
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.scroll = self.max_scroll.get();
+    }
+}
+
 /// A one-line message in the status bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
@@ -37,13 +119,6 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn info(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            is_error: false,
-        }
-    }
-
     pub fn error(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),

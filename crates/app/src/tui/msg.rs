@@ -1,6 +1,6 @@
 use crossterm::event::KeyEvent;
-use revu_kernel::WebUrl;
-use revu_pull_requests::domain::{InboxFilter, InboxPage};
+use revu_kernel::{PullRequestRef, WebUrl};
+use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequest};
 
 /// Something that happened: input, time passing, or the result of an effect.
 #[derive(Debug)]
@@ -11,6 +11,10 @@ pub enum Msg {
         filter: InboxFilter,
         result: Result<InboxPage, String>,
     },
+    PullRequestLoaded {
+        id: PullRequestRef,
+        result: Result<Box<PullRequest>, String>,
+    },
     EffectFailed(String),
 }
 
@@ -18,5 +22,6 @@ pub enum Msg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     LoadInbox(InboxFilter),
+    LoadPullRequest(PullRequestRef),
     OpenUrl(WebUrl),
 }

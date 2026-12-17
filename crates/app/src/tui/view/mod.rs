@@ -2,6 +2,7 @@ mod format;
 #[cfg(test)]
 pub mod hostile;
 mod inbox;
+mod pull_request;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -9,7 +10,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::state::App;
+use super::state::{App, Screen};
 
 pub const ACCENT: Color = Color::Cyan;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -21,10 +22,13 @@ pub fn spinner(app: &App) -> &'static str {
 pub fn draw(frame: &mut Frame, app: &App) {
     let [body, status] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
-    inbox::draw(frame, body, app);
+    match &app.screen {
+        Screen::Inbox => inbox::draw(frame, body, app),
+        Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
+    }
     draw_status(frame, status, app);
     if app.show_help {
-        draw_help(frame);
+        draw_help(frame, help(app));
     }
 }
 
@@ -39,14 +43,24 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(format!(" {}", format::plain(&status.text))).red()
         }
         Some(status) => Line::from(format!(" {}", format::plain(&status.text))),
-        None => hints(&[
-            ("j/k", "move"),
-            ("Tab", "filter"),
-            ("o", "open in browser"),
-            ("r", "refresh"),
-            ("?", "help"),
-            ("q", "quit"),
-        ]),
+        None => match app.screen {
+            Screen::Inbox => hints(&[
+                ("j/k", "move"),
+                ("Enter", "open"),
+                ("Tab", "filter"),
+                ("o", "open in browser"),
+                ("r", "refresh"),
+                ("?", "help"),
+                ("q", "quit"),
+            ]),
+            Screen::PullRequest(_) => hints(&[
+                ("j/k", "scroll"),
+                ("o", "open in browser"),
+                ("r", "refresh"),
+                ("?", "help"),
+                ("q", "back"),
+            ]),
+        },
     };
     frame.render_widget(Paragraph::new(line), left);
     frame.render_widget(Paragraph::new(version).dark_gray().right_aligned(), right);
@@ -67,10 +81,11 @@ fn hints(pairs: &[(&str, &str)]) -> Line<'static> {
     Line::from(spans)
 }
 
-const HELP: &[(&str, &str)] = &[
+const INBOX_HELP: &[(&str, &str)] = &[
     ("j / k, ↓ / ↑", "move the selection"),
     ("PgDn / PgUp", "move a page"),
     ("g / G", "first / last"),
+    ("Enter", "open the pull request"),
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3", "jump to a filter"),
     ("o", "open the pull request in the browser"),
@@ -79,15 +94,33 @@ const HELP: &[(&str, &str)] = &[
     ("q, Esc, Ctrl+C", "quit"),
 ];
 
-fn draw_help(frame: &mut Frame) {
-    let width = 56;
-    let height = HELP.len() as u16 + 4;
+const PULL_REQUEST_HELP: &[(&str, &str)] = &[
+    ("j / k, ↓ / ↑", "scroll"),
+    ("PgDn / PgUp, Space", "scroll a page"),
+    ("g / G", "top / bottom"),
+    ("o", "open the pull request in the browser"),
+    ("r", "refresh"),
+    ("?", "this help"),
+    ("q, Esc", "back to the inbox"),
+    ("Ctrl+C", "quit"),
+];
+
+fn help(app: &App) -> &'static [(&'static str, &'static str)] {
+    match app.screen {
+        Screen::Inbox => INBOX_HELP,
+        Screen::PullRequest(_) => PULL_REQUEST_HELP,
+    }
+}
+
+fn draw_help(frame: &mut Frame, help: &[(&str, &str)]) {
+    let width = 58;
+    let height = help.len() as u16 + 4;
     let area = centered(frame.area(), width, height);
-    let lines: Vec<Line> = HELP
+    let lines: Vec<Line> = help
         .iter()
         .map(|(keys, action)| {
             Line::from(vec![
-                Span::styled(format!(" {keys:<18}"), Style::new().fg(ACCENT).bold()),
+                Span::styled(format!(" {keys:<20}"), Style::new().fg(ACCENT).bold()),
                 Span::raw(*action),
             ])
         })

@@ -42,6 +42,17 @@ impl EffectRunner {
                     let _ = tx.send(Msg::InboxLoaded { filter, result });
                 });
             }
+            Effect::LoadPullRequest(id) => {
+                let inspector = self.services.pull_request.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = inspector.open(&id).await.map(Box::new).map_err(|error| {
+                        tracing::warn!(%id, %error, "loading pull request failed");
+                        error.to_string()
+                    });
+                    let _ = tx.send(Msg::PullRequestLoaded { id, result });
+                });
+            }
             Effect::OpenUrl(url) => {
                 if let Err(error) = open::that_detached(url.as_str()) {
                     let _ = self

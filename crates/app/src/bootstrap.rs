@@ -6,13 +6,14 @@ use std::sync::Arc;
 use anyhow::Context;
 use revu_github::{ChainTokenSource, GithubClient};
 use revu_pull_requests::adapter::GithubPullRequests;
-use revu_pull_requests::domain::PullRequestService;
-use revu_pull_requests::port::inbound::BrowsePullRequests;
+use revu_pull_requests::domain::{PullRequestInspector, PullRequestService};
+use revu_pull_requests::port::inbound::{BrowsePullRequests, InspectPullRequest};
 
 /// The use cases the UI depends on, as inbound-port trait objects.
 #[derive(Clone)]
 pub struct Services {
     pub inbox: Arc<dyn BrowsePullRequests>,
+    pub pull_request: Arc<dyn InspectPullRequest>,
 }
 
 impl fmt::Debug for Services {
@@ -28,9 +29,11 @@ pub async fn wire() -> anyhow::Result<Services> {
         .context("could not connect to GitHub")?;
 
     let pull_requests = Arc::new(GithubPullRequests::new(github));
-    let pull_request_service = Arc::new(PullRequestService::new(pull_requests));
+    let inbox = Arc::new(PullRequestService::new(pull_requests.clone()));
+    let pull_request = Arc::new(PullRequestInspector::new(pull_requests));
 
     Ok(Services {
-        inbox: pull_request_service,
+        inbox,
+        pull_request,
     })
 }
