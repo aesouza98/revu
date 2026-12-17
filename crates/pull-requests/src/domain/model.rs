@@ -12,17 +12,27 @@ pub enum InboxFilter {
     Involved,
     /// I opened it.
     Authored,
+    /// It's in a repository I own or collaborate on: anyone's pull request,
+    /// asked for or not. Of the repositories I collaborate on, only the
+    /// most recently pushed count.
+    MyRepos,
 }
 
 impl InboxFilter {
     /// Every filter, in the order the inbox shows them.
-    pub const ALL: [Self; 3] = [Self::ReviewRequested, Self::Involved, Self::Authored];
+    pub const ALL: [Self; 4] = [
+        Self::ReviewRequested,
+        Self::Involved,
+        Self::Authored,
+        Self::MyRepos,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::ReviewRequested => "Review requested",
             Self::Involved => "Involved",
             Self::Authored => "Mine",
+            Self::MyRepos => "My repos",
         }
     }
 }
