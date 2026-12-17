@@ -17,6 +17,7 @@ clean, plus something runnable or demonstrable.
 - [x] GitHub adapter: GraphQL search for *Review requested / Involved / Mine*
 - [x] `app` crate: composition root, file logging, `--help` / `--version`
 - [x] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal, open in browser
+- [x] inbox CI column: the head commit's check rollup (passed / failed / running)
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request
