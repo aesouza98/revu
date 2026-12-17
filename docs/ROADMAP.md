@@ -45,6 +45,7 @@ clean, plus something runnable or demonstrable.
 - [ ] ports: `AssistReview` (in), `ReviewAgent` (out)
 - [ ] Claude Code adapter: spawn headless `claude`, stdin prompt, stream-json parsing, resume, cancel
 - [ ] `app/context.rs` mapping (anti-corruption layer), local checkouts in config
+      (the config's second section: split `config.rs` into a `config/` folder, one file per section)
 - [ ] TUI: *Assistant* tab with streaming transcript, spinner, cancel, "ask AI about this line"
 - **Demo:** press `3`, `Enter` and get a review that streams in while you read the diff
 
