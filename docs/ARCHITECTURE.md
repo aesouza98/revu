@@ -42,12 +42,27 @@ the wiring.
 
 | Crate | Kind | Responsibility |
 |---|---|---|
-| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
+| `kernel` | shared kernel | Identity value objects: `RepoName`, `OrgName` (an organization's login, safe in a search query), `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
 | `github` | technical infra | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
 | `pull-requests` | feature | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
 | `review` | feature | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
 | `ai-assistant` | feature | AI review sessions: prompt policy, transcript, streaming agent events. |
 | `app` | composition root + UI | Config, DI wiring, mapping between features, ratatui TUI. |
+
+### Configuration lives in `app`
+
+The config file (`~/.config/revu/config.toml`) is read by the composition root, `app/src/config.rs`, not by a
+crate of its own:
+
+- **It translates at the edge.** It turns settings from outside into each feature's own types
+  (`[favourites]` becomes `pull_requests::Favourites`). Features never see TOML, file paths or what happens
+  when the file is missing, as with every other outside concern.
+- **One file serves several features.** A config crate would either depend on all of them (a second
+  composition root) or keep string-only copies of their types for `app` to map again.
+- **It splits by section as it grows.** Today it has one section and is one file. When the second one
+  arrives (Phase 4: local checkouts), it becomes a folder: `config/mod.rs` for the path, loading, size
+  limit and error wording, plus one file per section that parses its part and maps it to its feature's
+  type (`config/favourites.rs`, `config/checkouts.rs`).
 
 ## 3. Inside a feature module (hexagonal)
 
