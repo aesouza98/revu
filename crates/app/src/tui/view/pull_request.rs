@@ -13,7 +13,6 @@ use revu_pull_requests::domain::{
 };
 
 use super::format::{self, plain};
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::files;
 use super::{ACCENT, spinner};
@@ -111,8 +110,6 @@ pub enum Piece {
     Quoted { indent: &'static str, text: String },
 }
 
-const GUTTER: &str = "│ ";
-
 /// The Summary of a loaded pull request, kept between draws.
 #[derive(Debug)]
 pub struct SummaryCache {
@@ -147,62 +144,8 @@ impl SummaryCache {
 fn piece_rows(piece: &Piece, width: usize) -> Vec<Line<'static>> {
     match piece {
         Piece::Own(line) => vec![line.clone()],
-        Piece::Quoted { indent, text } => {
-            let room = width.saturating_sub(indent.width() + GUTTER.width()).max(1);
-            wrap(text, room)
-                .into_iter()
-                .map(|row| {
-                    Line::from(vec![
-                        Span::raw(*indent),
-                        Span::raw(GUTTER).dark_gray(),
-                        Span::raw(row),
-                    ])
-                })
-                .collect()
-        }
+        Piece::Quoted { indent, text } => format::quote(indent, text, width),
     }
-}
-
-/// Split `text` into rows of at most `width` columns, at spaces where it
-/// can, inside words where it must. Leading spaces stay, for indented code.
-fn wrap(text: &str, width: usize) -> Vec<String> {
-    let mut rows = Vec::new();
-    let mut row = String::new();
-    let mut row_width = 0;
-    // Byte index of the last space in `row`, and the width up to and including it.
-    let mut last_space: Option<(usize, usize)> = None;
-    for c in text.chars() {
-        let w = c.width().unwrap_or(0);
-        if c == ' ' && row_width + w > width {
-            // The row ends here; the space between the rows goes.
-            rows.push(std::mem::take(&mut row).trim_end().to_owned());
-            row_width = 0;
-            last_space = None;
-            continue;
-        }
-        while row_width + w > width && !row.is_empty() {
-            match last_space.take() {
-                // Break at the space only if text comes before it.
-                Some((at, through)) if !row[..at].trim().is_empty() => {
-                    let rest = row.split_off(at + 1);
-                    rows.push(row.trim_end().to_owned());
-                    row = rest;
-                    row_width -= through;
-                }
-                _ => {
-                    rows.push(std::mem::take(&mut row));
-                    row_width = 0;
-                }
-            }
-        }
-        if c == ' ' {
-            last_space = Some((row.len(), row_width + w));
-        }
-        row.push(c);
-        row_width += w;
-    }
-    rows.push(row);
-    rows
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
@@ -393,7 +336,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn association(association: Association) -> &'static str {
+pub(super) fn association(association: Association) -> &'static str {
     match association {
         Association::Owner => "owner",
         Association::Member => "member",
@@ -664,16 +607,6 @@ mod tests {
         assert_eq!(reviewers.len(), 2, "{shown}");
         assert!(reviewers[0].starts_with("│ Reviewers "));
         assert!(reviewers[1].starts_with("│   │  Reviewers "));
-    }
-
-    #[test]
-    fn wrap_breaks_at_spaces_and_inside_long_words() {
-        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
-        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-        assert_eq!(wrap("    indented code", 10), ["    indent", "ed code"]);
-        assert_eq!(wrap("", 5), [""]);
-        // Wide characters count two columns.
-        assert_eq!(wrap("日本語です", 4), ["日本", "語で", "す"]);
     }
 
     /// Every piece of other people's text on the Summary.

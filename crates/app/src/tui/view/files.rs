@@ -10,15 +10,21 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph};
 use revu_pull_requests::domain::{
     ChangedFile, DiffLine, FileDiff, FileStatus, Gap, Hunk, LineKind, MAX_PULL_REQUEST_PATCH_LINES,
-    Patch, PullRequest,
+    Patch, PullRequest, ReviewThread,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use std::collections::{HashMap, HashSet};
+
+use jiff::Timestamp;
+use revu_kernel::DiffSide;
+
 use super::ACCENT;
-use super::format::plain;
+use super::format::{self, plain, quote, wrap};
+use super::pull_request::association;
 use crate::tui::state::{FilesTab, PullRequestScreen};
 
 const CURSOR: Style = Style::new().bg(Color::DarkGray);
@@ -60,9 +66,9 @@ pub fn draw(
         let [list, diff] =
             Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(area);
         draw_list(frame, list, files, pr, &notes);
-        draw_diff(frame, diff, files, file, pr.files.len(), &Notes::default());
+        draw_diff(frame, diff, files, file, pr, &Notes::default());
     } else {
-        draw_diff(frame, area, files, file, pr.files.len(), &notes);
+        draw_diff(frame, area, files, file, pr, &notes);
     }
 }
 
@@ -187,17 +193,18 @@ fn draw_diff(
     area: Rect,
     files: &FilesTab,
     file: &ChangedFile,
-    count: usize,
+    pr: &PullRequest,
     notes: &Notes,
 ) {
+    let files_count = pr.files.len();
     let mut title = vec![Span::raw(" "), Span::raw(plain(&file.path)).bold()];
     if let Some(previous) = &file.previous_path {
         title.push(Span::raw(format!(" (was {})", plain(previous))).dark_gray());
     }
     title.push(Span::raw(" "));
     let mut position = match &notes.refreshing {
-        Some(refreshing) => format!(" {refreshing} · file {}/{count}", files.selected + 1),
-        None => format!(" file {}/{count}", files.selected + 1),
+        Some(refreshing) => format!(" {refreshing} · file {}/{files_count}", files.selected + 1),
+        None => format!(" file {}/{files_count}", files.selected + 1),
     };
     let block = with_notes(
         Block::bordered().border_style(Style::new().dark_gray()),
@@ -207,61 +214,265 @@ fn draw_diff(
     let height = usize::from(inner.height);
     files.height.set(height);
 
-    let FileDiff::Parsed(patch) = &file.diff else {
-        let message = no_diff(&file.diff);
-        let block = block
-            .title(Line::from(title))
-            .title(Line::from(format!("{position} ").dark_gray()).right_aligned());
-        frame.render_widget(
-            Paragraph::new(message)
-                .wrap(Wrap { trim: true })
-                .block(block),
-            area,
-        );
+    let mut cache = files.layout.borrow_mut();
+    let key = (files.selected, inner.width, files.show_comments);
+    if cache.as_ref().is_none_or(|layout| layout.key != key) {
+        let threads: Vec<&ReviewThread> = pr.threads_in(&file.path).collect();
+        *cache = Some(DiffLayout::new(key, file, &threads, Timestamp::now()));
+    }
+    let Some(layout) = cache.as_ref() else {
         return;
     };
 
-    let top = follow(files.top.get(), files.cursor, height);
+    let total = layout.rows.len();
+    let cursor_row = layout.selectable.get(files.cursor).copied();
+    let top = match cursor_row {
+        // Scrolled through a tall comment: stay where the keys put it.
+        Some(_) if files.free => files.top.get().min(total.saturating_sub(height)),
+        // The first line shows what comes before it too, if it fits.
+        Some(row) if files.cursor == 0 && row < height => 0,
+        Some(row) => {
+            let top = follow(files.top.get(), row, height);
+            if files.cursor + 1 == layout.selectable.len() {
+                // On the last line, show the comments under it as well.
+                top.max(row.min(total.saturating_sub(height)))
+            } else {
+                top
+            }
+        }
+        None => 0,
+    };
     files.top.set(top);
-    if let Some(Row::Line(line)) = row_at(patch, files.cursor) {
+    if let FileDiff::Parsed(patch) = &file.diff
+        && let Some(line) = line_at(patch, files.cursor)
+    {
         match (line.new_line(), line.old_line()) {
             (Some(new), _) => position.push_str(&format!(" · line {new}")),
             (None, Some(old)) => position.push_str(&format!(" · old line {old}")),
             (None, None) => {}
         }
     }
+    if !files.show_comments && layout.threads > 0 {
+        position.push_str(&format!(
+            " · {} hidden (c)",
+            count(layout.threads, "thread", "threads")
+        ));
+    }
     let block = block
         .title(Line::from(title))
         .title(Line::from(format!("{position} ").dark_gray()).right_aligned());
 
-    let digits = number_width(patch);
-    let rows: Vec<Line> = rows(patch)
+    let rows: Vec<Line> = layout.rows[top..total.min(top + height)]
+        .iter()
         .enumerate()
-        .skip(top)
-        .take(height)
-        .map(|(index, row)| {
-            let line = match row {
-                Row::Header(hunk) => header_row(hunk, digits),
-                Row::Line(line) => line_row(line, digits),
-            };
-            if index == files.cursor {
+        .map(|(offset, row)| {
+            let line = layout.line(row, file);
+            if Some(top + offset) == cursor_row {
                 line.patch_style(CURSOR)
             } else {
                 line
             }
         })
         .collect();
-    if rows.is_empty() {
-        let empty = Line::from(" No changes to show in this diff.").dark_gray();
-        frame.render_widget(Paragraph::new(empty).block(block), area);
-        return;
-    }
     frame.render_widget(Paragraph::new(rows).block(block), area);
 }
 
-/// Why there is no diff, and where to see it.
-fn no_diff(diff: &FileDiff) -> Line<'static> {
-    let why = match diff {
+/// One row of the diff panel.
+#[derive(Debug)]
+enum DiffRow {
+    /// A hunk's header, by index.
+    Header(usize),
+    /// A line, by hunk and line index.
+    Line(usize, usize),
+    /// Anything else: a message, or a comment's header or text.
+    Text(Line<'static>),
+}
+
+/// The selected file's diff with its comments, laid out for one width.
+/// Kept between draws, built again when the file, the width or the comment
+/// toggle change, or a refresh arrives.
+#[derive(Debug)]
+pub struct DiffLayout {
+    key: (usize, u16, bool),
+    rows: Vec<DiffRow>,
+    /// The row of each hunk header and line, in order: where the cursor can be.
+    selectable: Vec<usize>,
+    /// Threads on this file, shown or not.
+    threads: usize,
+    digits: usize,
+}
+
+impl DiffLayout {
+    fn new(
+        key: (usize, u16, bool),
+        file: &ChangedFile,
+        threads: &[&ReviewThread],
+        now: Timestamp,
+    ) -> Self {
+        let (_, width, show_comments) = key;
+        let width = usize::from(width);
+        let patch = match &file.diff {
+            FileDiff::Parsed(patch) => Some(patch),
+            _ => None,
+        };
+        let digits = patch.map_or(3, number_width);
+        let mut layout = Self {
+            key,
+            rows: Vec::new(),
+            selectable: Vec::new(),
+            threads: threads.len(),
+            digits,
+        };
+
+        // Threads under the line they are on; the rest at the top.
+        let mut placed: HashMap<(DiffSide, u32), Vec<&ReviewThread>> = HashMap::new();
+        let lines: HashSet<(DiffSide, u32)> = patch
+            .into_iter()
+            .flat_map(|p| p.hunks.iter().flat_map(|h| &h.lines))
+            .flat_map(sides)
+            .collect();
+        let mut elsewhere = Vec::new();
+        for &thread in threads {
+            match &thread.anchor {
+                Some(a) if lines.contains(&(a.side, a.line)) => {
+                    placed.entry((a.side, a.line)).or_default().push(thread);
+                }
+                _ => elsewhere.push(thread),
+            }
+        }
+
+        let Some(patch) = patch else {
+            for row in wrap(&no_diff(&file.diff), width.saturating_sub(1).max(1)) {
+                layout
+                    .rows
+                    .push(DiffRow::Text(Line::from(format!(" {row}")).yellow()));
+            }
+            layout.rows.push(DiffRow::Text(
+                Line::from(" Press o to see it on GitHub.").dark_gray(),
+            ));
+            if show_comments && !elsewhere.is_empty() {
+                layout.rows.push(DiffRow::Text(Line::default()));
+                layout.comments(&elsewhere, "  ", width, now);
+            }
+            return layout;
+        };
+
+        if show_comments && !elsewhere.is_empty() {
+            layout.rows.push(DiffRow::Text(
+                Line::from(format!(
+                    " {} not on a line of this diff (outdated, or about the whole file):",
+                    count(elsewhere.len(), "thread", "threads")
+                ))
+                .fg(ACCENT),
+            ));
+            layout.comments(&elsewhere, "  ", width, now);
+            layout.rows.push(DiffRow::Text(Line::default()));
+        }
+        let indent = " ".repeat(2 * digits + 4);
+        for (h, hunk) in patch.hunks.iter().enumerate() {
+            layout.selectable.push(layout.rows.len());
+            layout.rows.push(DiffRow::Header(h));
+            for (l, line) in hunk.lines.iter().enumerate() {
+                layout.selectable.push(layout.rows.len());
+                layout.rows.push(DiffRow::Line(h, l));
+                if !show_comments {
+                    continue;
+                }
+                for key in sides(line) {
+                    if let Some(threads) = placed.remove(&key) {
+                        layout.comments(&threads, &indent, width, now);
+                    }
+                }
+            }
+        }
+        if layout.rows.is_empty() {
+            layout.rows.push(DiffRow::Text(
+                Line::from(" No changes to show in this diff.").dark_gray(),
+            ));
+        }
+        layout
+    }
+
+    /// Each comment: a header of revu's (author, relation, age), cut at the
+    /// edge, then its text with the gutter on every row.
+    fn comments(&mut self, threads: &[&ReviewThread], indent: &str, width: usize, now: Timestamp) {
+        for thread in threads {
+            for (i, comment) in thread.comments.iter().enumerate() {
+                let reply = if i == 0 { "" } else { "↳ " };
+                self.rows.push(DiffRow::Text(Line::from(vec![
+                    Span::raw(format!("{indent}{reply}")).dark_gray(),
+                    Span::raw(plain(&comment.author)).bold(),
+                    Span::raw(format!(" ({})", association(comment.association))).dark_gray(),
+                    Span::raw(format!(" · {} ago", format::age(comment.created_at, now)))
+                        .dark_gray(),
+                ])));
+                for text in comment.body.lines() {
+                    let text = plain(&text.replace('\t', "    "));
+                    self.rows
+                        .extend(quote(indent, &text, width).into_iter().map(DiffRow::Text));
+                }
+            }
+        }
+    }
+
+    /// The file this layout is for, by index.
+    pub fn file(&self) -> usize {
+        self.key.0
+    }
+
+    /// Rows in the layout, comments included.
+    pub fn rows(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The row cursor position `line` was drawn on.
+    pub fn row_of(&self, line: usize) -> Option<usize> {
+        self.selectable.get(line).copied()
+    }
+
+    /// The first cursor position on `row` or below.
+    pub fn first_line_from(&self, row: usize) -> Option<usize> {
+        let index = self.selectable.partition_point(|&r| r < row);
+        (index < self.selectable.len()).then_some(index)
+    }
+
+    /// The last cursor position above `row`.
+    pub fn last_line_before(&self, row: usize) -> Option<usize> {
+        self.selectable.partition_point(|&r| r < row).checked_sub(1)
+    }
+
+    fn line(&self, row: &DiffRow, file: &ChangedFile) -> Line<'static> {
+        let FileDiff::Parsed(patch) = &file.diff else {
+            return match row {
+                DiffRow::Text(line) => line.clone(),
+                _ => Line::default(),
+            };
+        };
+        match row {
+            DiffRow::Header(h) => header_row(&patch.hunks[*h], self.digits),
+            DiffRow::Line(h, l) => line_row(&patch.hunks[*h].lines[*l], self.digits),
+            DiffRow::Text(line) => line.clone(),
+        }
+    }
+}
+
+/// Where comments on a line can sit: removed lines on the old side, added
+/// on the new, unchanged lines on either.
+fn sides(line: &DiffLine) -> Vec<(DiffSide, u32)> {
+    match line.kind {
+        LineKind::Context { old, new } => vec![(DiffSide::Right, new), (DiffSide::Left, old)],
+        LineKind::Added { new } => vec![(DiffSide::Right, new)],
+        LineKind::Removed { old } => vec![(DiffSide::Left, old)],
+    }
+}
+
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Why there is no diff.
+fn no_diff(diff: &FileDiff) -> String {
+    match diff {
         FileDiff::Unavailable => {
             "GitHub sent no diff for this file: it is binary, or too large for the API.".to_owned()
         }
@@ -272,11 +483,7 @@ fn no_diff(diff: &FileDiff) -> Line<'static> {
         // Our own message: the line number and the problem, no patch text.
         FileDiff::Unreadable(error) => format!("revu could not read this diff ({error})."),
         FileDiff::Parsed(_) => String::new(),
-    };
-    Line::from(vec![
-        Span::raw(format!(" {why} ")).yellow(),
-        Span::raw("Press o to see it on GitHub.").dark_gray(),
-    ])
+    }
 }
 
 /// `200000` as `200,000`.
@@ -304,23 +511,21 @@ fn follow(top: usize, cursor: usize, height: usize) -> usize {
     }
 }
 
-/// One row of a diff on screen.
-enum Row<'a> {
-    Header(&'a Hunk),
-    Line(&'a DiffLine),
-}
-
-/// Each hunk's header, then its lines; the same order as
-/// [`PullRequestScreen::diff_rows`] counts them.
-fn rows(patch: &Patch) -> impl Iterator<Item = Row<'_>> {
-    patch
-        .hunks
-        .iter()
-        .flat_map(|hunk| std::iter::once(Row::Header(hunk)).chain(hunk.lines.iter().map(Row::Line)))
-}
-
-fn row_at(patch: &Patch, index: usize) -> Option<Row<'_>> {
-    rows(patch).nth(index)
+/// The line at cursor `index`, which counts each hunk's header and lines
+/// as [`PullRequestScreen::diff_rows`] does; `None` on a header.
+fn line_at(patch: &Patch, index: usize) -> Option<&DiffLine> {
+    let mut index = index;
+    for hunk in &patch.hunks {
+        if index == 0 {
+            return None;
+        }
+        index -= 1;
+        if let Some(line) = hunk.lines.get(index) {
+            return Some(line);
+        }
+        index -= hunk.lines.len();
+    }
+    None
 }
 
 /// Columns for line numbers: enough for the largest one in the patch.
@@ -471,7 +676,8 @@ mod tests {
             &[
                 "src/new.rs (was src/old.rs)",
                 "file 3/3",
-                "revu's limit of 200,000",
+                "revu's limit of",
+                "200,000 lines.",
                 "Press o to see it on GitHub.",
             ],
         );
@@ -592,5 +798,263 @@ mod tests {
             &buffer(&app, 160, 20),
             &["«pa»", "«pp»", "«se»", "«cx»", "«rm»", "«ad»", "«p2»"],
         );
+    }
+
+    /// The screen's rows, trimmed of the borders' right side.
+    fn rows(app: &App) -> Vec<String> {
+        text(app).lines().map(str::to_owned).collect()
+    }
+
+    fn row_after(rows: &[String], containing: &str) -> String {
+        let index = rows
+            .iter()
+            .position(|r| r.contains(containing))
+            .unwrap_or_else(|| panic!("no row with {containing:?}:\n{}", rows.join("\n")));
+        rows[index + 1].clone()
+    }
+
+    #[test]
+    fn comments_sit_under_their_line() {
+        let app = app_with(fixtures::with_comments(42));
+        let rows = rows(&app);
+        assert!(row_after(&rows, "-         old();").contains("bo (member) · 2h ago"));
+        assert!(row_after(&rows, "bo (member)").contains("│ Was this used anywhere?"));
+        assert!(row_after(&rows, "+         new();").contains("mona (member)"));
+        assert!(row_after(&rows, "│ Why a new call?").contains("↳ octocat (member)"));
+        assert!(row_after(&rows, "↳ octocat").contains("│ The old one leaked."));
+        assert!(row_after(&rows, "│ The old one leaked.").contains("+         more();"));
+    }
+
+    #[test]
+    fn threads_not_on_a_line_come_first() {
+        let app = app_with(fixtures::with_comments(42));
+        let rows = rows(&app);
+        assert!(
+            rows[3].contains("1 thread not on a line of this diff"),
+            "{rows:#?}"
+        );
+        assert!(row_after(&rows, "not on a line").contains("cy (member)"));
+        assert!(row_after(&rows, "cy (member)").contains("│ Stale remark"));
+    }
+
+    #[test]
+    fn c_hides_comments_and_says_how_many() {
+        let mut app = app_with(fixtures::with_comments(42));
+        screen_mut(&mut app).files.show_comments = false;
+        let shown = text(&app);
+        assert!(shown.contains("file 1/3 · 3 threads hidden (c)"), "{shown}");
+        assert!(!shown.contains("mona"), "{shown}");
+        assert!(!shown.contains("not on a line"), "{shown}");
+    }
+
+    #[test]
+    fn the_cursor_moves_over_code_not_comments() {
+        let mut app = app_with(fixtures::with_comments(42));
+        screen_mut(&mut app).files.cursor = 2;
+        assert_shows(&app, &["file 1/3 · old line 13"]);
+        update(
+            &mut app,
+            Msg::Key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Char('j'),
+            )),
+        );
+        // From the removed line to the added one, past bo's comment.
+        assert_shows(&app, &["file 1/3 · line 13"]);
+    }
+
+    #[test]
+    fn the_last_line_shows_the_comments_under_it() {
+        let mut pr = fixtures::with_comments(42);
+        let body: String = (1..=30).map(|n| format!("point {n}\n")).collect();
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(vec![fixtures::inline(
+            9,
+            None,
+            "mona",
+            &body,
+            "src/limits.rs",
+            Some((revu_kernel::DiffSide::Right, 42)),
+        )]);
+        let mut app = app_with(pr);
+        screen_mut(&mut app).cursor_to_end();
+        // 13 rows fit; the line and the start of the comment show.
+        assert_shows(&app, &["41  42   c", "mona (member)", "│ point 1"]);
+    }
+
+    #[test]
+    fn a_comment_cannot_pass_for_a_diff_line() {
+        let mut pr = fixtures::with_comments(42);
+        pr.threads[0].comments[0].body = " 99  99 +         fake();".into();
+        let app = app_with(pr);
+        let rows = rows(&app);
+        let fake: Vec<&String> = rows.iter().filter(|r| r.contains("fake();")).collect();
+        assert_eq!(fake.len(), 1);
+        assert!(
+            fake[0].contains("││          │  99  99 +         fake();"),
+            "no gutter: {:?}",
+            fake[0]
+        );
+    }
+
+    #[test]
+    fn a_refresh_brings_new_comments() {
+        let mut app = app_with(fixtures::with_files(42));
+        assert!(!text(&app).contains("mona"));
+        update(
+            &mut app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(42),
+                result: Ok(Box::new(fixtures::with_comments(42))),
+            },
+        );
+        assert!(text(&app).contains("mona"));
+    }
+
+    #[test]
+    fn comment_text_cannot_inject_terminal_sequences() {
+        use crate::tui::view::hostile;
+
+        let mut pr = fixtures::with_comments(42);
+        let path = "src/limits.rs";
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(vec![
+            fixtures::inline(
+                1,
+                None,
+                &hostile::text("«ia»"),
+                &hostile::text("«ib»"),
+                path,
+                Some((revu_kernel::DiffSide::Right, 13)),
+            ),
+            fixtures::inline(
+                2,
+                None,
+                &hostile::text("«oa»"),
+                &hostile::text("«ob»"),
+                path,
+                None,
+            ),
+        ]);
+        let app = app_with(pr);
+        hostile::assert_safe(&buffer(&app, 160, 30), &["«ia»", "«ib»", "«oa»", "«ob»"]);
+    }
+
+    fn key(app: &mut App, code: crossterm::event::KeyCode, control: bool) {
+        let modifiers = if control {
+            crossterm::event::KeyModifiers::CONTROL
+        } else {
+            crossterm::event::KeyModifiers::NONE
+        };
+        update(
+            app,
+            Msg::Key(crossterm::event::KeyEvent::new(code, modifiers)),
+        );
+    }
+
+    /// A 60-row comment under added line 13, more than two screens at 110x20.
+    fn tall_comment() -> App {
+        let mut pr = fixtures::with_files(42);
+        let body: String = (1..=60).map(|n| format!("point {n}\n")).collect();
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(vec![fixtures::inline(
+            1,
+            None,
+            "mona",
+            &body,
+            "src/limits.rs",
+            Some((revu_kernel::DiffSide::Right, 13)),
+        )]);
+        app_with(pr)
+    }
+
+    fn missing_points(drawn: &str) -> Vec<usize> {
+        (1..=60)
+            .filter(|n| !drawn.contains(&format!("│ point {n} ")))
+            .collect()
+    }
+
+    #[test]
+    fn every_row_of_a_tall_comment_can_be_read() {
+        use crossterm::event::KeyCode::{Char, PageDown, PageUp};
+
+        for (down, up, control) in [
+            (Char('j'), Char('k'), false),
+            (PageDown, PageUp, false),
+            (Char('d'), Char('u'), true),
+        ] {
+            let mut app = tall_comment();
+            let mut going_down = text(&app);
+            for _ in 0..40 {
+                key(&mut app, down, control);
+                going_down.push_str(&text(&app));
+            }
+            assert_eq!(
+                missing_points(&going_down),
+                [] as [usize; 0],
+                "{down:?} down"
+            );
+            assert!(
+                going_down.contains("41  42   c"),
+                "{down:?} reached the end"
+            );
+
+            // From the screen at the end, back up.
+            let mut going_up = text(&app);
+            for _ in 0..40 {
+                key(&mut app, up, control);
+                going_up.push_str(&text(&app));
+            }
+            assert_eq!(missing_points(&going_up), [] as [usize; 0], "{up:?} up");
+            assert!(
+                text(&app).contains("pub fn check"),
+                "{up:?} back at the top"
+            );
+        }
+    }
+
+    #[test]
+    fn j_still_moves_the_cursor_every_press_in_a_plain_diff() {
+        let mut pr = fixtures::with_files(42);
+        let added: String = (1..=100).map(|n| format!("+line {n}\n")).collect();
+        pr.files[0].diff = fixtures::parsed(&format!("@@ -0,0 +1,100 @@\n{added}"));
+        let mut app = app_with(pr);
+        for _ in 0..30 {
+            key(&mut app, crossterm::event::KeyCode::Char('j'), false);
+            text(&app);
+        }
+        assert_eq!(screen_mut(&mut app).files.cursor, 30);
+        assert_shows(&app, &["file 1/3 · line 30"]);
+    }
+
+    #[test]
+    fn paging_draws_short_comments_between_lines_too() {
+        use crossterm::event::KeyCode::{Char, PageDown};
+
+        let mut pr = fixtures::with_files(42);
+        let added: String = (1..=40).map(|n| format!("+line {n}\n")).collect();
+        pr.files[0].diff = fixtures::parsed(&format!("@@ -0,0 +1,40 @@\n{added}"));
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(
+            (1..=40)
+                .map(|n| {
+                    fixtures::inline(
+                        u64::from(n),
+                        None,
+                        "mona",
+                        &format!("note {n}\nmore"),
+                        "src/limits.rs",
+                        Some((revu_kernel::DiffSide::Right, n)),
+                    )
+                })
+                .collect(),
+        );
+        for (code, control) in [(PageDown, false), (Char('d'), true)] {
+            let mut app = app_with(pr.clone());
+            let mut drawn = text(&app);
+            for _ in 0..40 {
+                key(&mut app, code, control);
+                drawn.push_str(&text(&app));
+            }
+            let missing: Vec<u32> = (1..=40)
+                .filter(|n| !drawn.contains(&format!("│ note {n} ")))
+                .collect();
+            assert_eq!(missing, [] as [u32; 0], "{code:?}");
+        }
     }
 }

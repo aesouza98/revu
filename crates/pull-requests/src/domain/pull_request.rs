@@ -149,11 +149,10 @@ impl PullRequest {
         timeline.into_iter().map(|(_, remark)| remark).collect()
     }
 
-    /// Threads on one file's lines, in line order.
-    pub fn threads_on<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a ReviewThread> {
-        self.threads
-            .iter()
-            .filter(move |t| t.anchor.as_ref().is_some_and(|a| a.path == path))
+    /// One file's threads: those on its lines in line order, then those not
+    /// on a line (outdated, or about the whole file).
+    pub fn threads_in<'a>(&'a self, path: &'a str) -> impl Iterator<Item = &'a ReviewThread> {
+        self.threads.iter().filter(move |t| t.path == path)
     }
 }
 
@@ -274,6 +273,7 @@ mod tests {
             association: Association::Member,
             body: "hm".into(),
             created_at: at,
+            path: path.into(),
             anchor: Some(LineAnchor {
                 path: path.into(),
                 line: 3,
@@ -375,11 +375,11 @@ mod tests {
     }
 
     #[test]
-    fn threads_on_a_file() {
+    fn threads_in_a_file() {
         let pr = pull_request();
-        let on_b: Vec<_> = pr.threads_on("b.rs").map(|t| t.comments[0].id).collect();
+        let on_b: Vec<_> = pr.threads_in("b.rs").map(|t| t.comments[0].id).collect();
         assert_eq!(on_b, [2]);
-        assert_eq!(pr.threads_on("c.rs").count(), 0);
+        assert_eq!(pr.threads_in("c.rs").count(), 0);
     }
 
     #[test]

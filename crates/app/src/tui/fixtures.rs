@@ -1,10 +1,11 @@
 //! Test data shared by the reducer and view tests.
 
 use jiff::{SignedDuration, Timestamp};
-use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
+use revu_kernel::{CommitSha, DiffSide, LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{
     Association, ChangedFile, Comment, FileDiff, FileStatus, Incomplete, PatchBudget, PullRequest,
-    PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewDecision, ReviewState,
+    PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewComment,
+    ReviewDecision, ReviewState, ReviewThread,
 };
 
 pub fn id(number: u64) -> PullRequestRef {
@@ -132,5 +133,65 @@ pub fn with_files(number: u64) -> PullRequest {
         file("logo.png", FileStatus::Added, FileDiff::Unavailable),
         renamed,
     ];
+    pr
+}
+
+/// An inline comment on `path`, on `line` of `side` (or on no line).
+pub fn inline(
+    id: u64,
+    reply_to: Option<u64>,
+    author: &str,
+    body: &str,
+    path: &str,
+    line: Option<(DiffSide, u32)>,
+) -> ReviewComment {
+    ReviewComment {
+        id,
+        in_reply_to: reply_to,
+        author: author.into(),
+        association: Association::Member,
+        body: body.into(),
+        created_at: hours_ago(2),
+        path: path.into(),
+        anchor: line.map(|(side, line)| LineAnchor {
+            path: path.into(),
+            line,
+            side,
+        }),
+    }
+}
+
+/// `with_files`, with threads on src/limits.rs: a question and its answer
+/// on added line 13, one on removed line 13, and one no longer on a line.
+pub fn with_comments(number: u64) -> PullRequest {
+    let mut pr = with_files(number);
+    let path = "src/limits.rs";
+    pr.threads = ReviewThread::group(vec![
+        inline(
+            1,
+            None,
+            "mona",
+            "Why a new call?",
+            path,
+            Some((DiffSide::Right, 13)),
+        ),
+        inline(
+            2,
+            Some(1),
+            "octocat",
+            "The old one leaked.",
+            path,
+            Some((DiffSide::Right, 13)),
+        ),
+        inline(
+            3,
+            None,
+            "bo",
+            "Was this used anywhere?",
+            path,
+            Some((DiffSide::Left, 13)),
+        ),
+        inline(4, None, "cy", "Stale remark", path, None),
+    ]);
     pr
 }

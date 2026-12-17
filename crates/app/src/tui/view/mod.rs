@@ -12,6 +12,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
+pub use files::DiffLayout;
 pub use pull_request::SummaryCache;
 
 use super::state::{App, PullRequestTab, Screen};
@@ -74,6 +75,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                     ("j/k", "line"),
                     ("n/p", "file"),
                     ("f", "file list"),
+                    ("c", "comments"),
                     ("Tab", "summary"),
                     ("o", "open in browser"),
                     ("?", "help"),
@@ -134,6 +136,7 @@ const FILES_HELP: &[(&str, &str)] = &[
     ("g / G", "first / last line"),
     ("n / p, ] / [", "next / previous file"),
     ("f", "show or hide the file list"),
+    ("c", "show or hide comments"),
     ("Tab, 1 2", "switch tabs"),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),

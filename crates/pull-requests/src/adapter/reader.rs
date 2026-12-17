@@ -245,7 +245,7 @@ fn comment_from(dto: CommentDto) -> Option<Comment> {
 fn review_comment_from(dto: ReviewCommentDto) -> Option<ReviewComment> {
     // `line` is null when the comment is outdated or on the whole file.
     let anchor = dto.line.filter(|line| *line > 0).map(|line| LineAnchor {
-        path: dto.path,
+        path: dto.path.clone(),
         line,
         side: match dto.side.as_deref() {
             Some("LEFT") => DiffSide::Left,
@@ -259,6 +259,7 @@ fn review_comment_from(dto: ReviewCommentDto) -> Option<ReviewComment> {
         association: association(&dto.author_association),
         body: dto.body.unwrap_or_default(),
         created_at: dto.created_at,
+        path: dto.path,
         anchor,
     })
 }
@@ -548,6 +549,10 @@ mod tests {
         assert_eq!(anchor(0), Some((12, DiffSide::Right)));
         assert_eq!(anchor(1), Some((3, DiffSide::Left)));
         assert_eq!(anchor(2), None, "outdated or whole-file");
+        assert_eq!(
+            comments[2].path, "src/a.rs",
+            "the file is kept without a line"
+        );
         assert_eq!(anchor(3), None, "line 0 doesn't exist");
         assert_eq!((comments[0].id, comments[0].in_reply_to), (2, Some(1)));
     }

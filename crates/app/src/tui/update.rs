@@ -158,18 +158,31 @@ fn on_summary_key(screen: &mut PullRequestScreen, code: KeyCode) {
 
 fn on_files_key(screen: &mut PullRequestScreen, key: KeyEvent) {
     let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let half = screen.half_page();
+    let page = isize::try_from(screen.page_rows()).unwrap_or(1);
     match key.code {
-        KeyCode::Char('d') if control => screen.move_cursor(screen.half_page()),
-        KeyCode::Char('u') if control => screen.move_cursor(-screen.half_page()),
-        KeyCode::Char('j') | KeyCode::Down => screen.move_cursor(1),
-        KeyCode::Char('k') | KeyCode::Up => screen.move_cursor(-1),
-        KeyCode::PageDown | KeyCode::Char(' ') => screen.move_cursor(2 * screen.half_page()),
-        KeyCode::PageUp => screen.move_cursor(-2 * screen.half_page()),
+        KeyCode::Char('d') if control => screen.scroll(half),
+        KeyCode::Char('u') if control => screen.scroll(-half),
+        KeyCode::Char('j') | KeyCode::Down => screen.line_down(),
+        KeyCode::Char('k') | KeyCode::Up => screen.line_up(),
+        KeyCode::PageDown | KeyCode::Char(' ') => screen.scroll(page),
+        KeyCode::PageUp => screen.scroll(-page),
+        _ => {
+            // Every other key brings the view back to the cursor.
+            screen.files.free = false;
+            on_other_files_key(screen, key.code);
+        }
+    }
+}
+
+fn on_other_files_key(screen: &mut PullRequestScreen, code: KeyCode) {
+    match code {
         KeyCode::Char('g') | KeyCode::Home => screen.files.cursor = 0,
         KeyCode::Char('G') | KeyCode::End => screen.cursor_to_end(),
         KeyCode::Char('n') | KeyCode::Char(']') => screen.next_file(),
         KeyCode::Char('p') | KeyCode::Char('[') => screen.previous_file(),
         KeyCode::Char('f') => screen.files.show_list = !screen.files.show_list,
+        KeyCode::Char('c') => screen.files.show_comments = !screen.files.show_comments,
         _ => {}
     }
 }
@@ -691,6 +704,16 @@ mod tests {
         press(&mut app, KeyCode::Char('['));
         press(&mut app, KeyCode::Char('p'));
         assert_eq!(pr_screen(&mut app).files.selected, 0);
+    }
+
+    #[test]
+    fn c_hides_and_shows_comments() {
+        let mut app = files_app();
+        assert!(pr_screen(&mut app).files.show_comments);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(!pr_screen(&mut app).files.show_comments);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(pr_screen(&mut app).files.show_comments);
     }
 
     #[test]
