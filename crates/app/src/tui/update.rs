@@ -170,6 +170,7 @@ fn on_files_key(screen: &mut PullRequestScreen, key: KeyEvent) {
         KeyCode::Char('n') | KeyCode::Char(']') => screen.next_file(),
         KeyCode::Char('p') | KeyCode::Char('[') => screen.previous_file(),
         KeyCode::Char('f') => screen.files.show_list = !screen.files.show_list,
+        KeyCode::Char('c') => screen.files.show_comments = !screen.files.show_comments,
         _ => {}
     }
 }
@@ -691,6 +692,16 @@ mod tests {
         press(&mut app, KeyCode::Char('['));
         press(&mut app, KeyCode::Char('p'));
         assert_eq!(pr_screen(&mut app).files.selected, 0);
+    }
+
+    #[test]
+    fn c_hides_and_shows_comments() {
+        let mut app = files_app();
+        assert!(pr_screen(&mut app).files.show_comments);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(!pr_screen(&mut app).files.show_comments);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(pr_screen(&mut app).files.show_comments);
     }
 
     #[test]

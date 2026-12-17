@@ -8,7 +8,7 @@ use revu_pull_requests::domain::{
 };
 
 use super::msg::Effect;
-use super::view::SummaryCache;
+use super::view::{DiffLayout, SummaryCache};
 
 /// The whole UI state.
 #[derive(Debug)]
@@ -104,6 +104,7 @@ impl PullRequestScreen {
                 let shown = self.selected_file().map(|f| f.path.clone());
                 self.pull_request = Some(pull_request);
                 *self.summary.get_mut() = None;
+                *self.files.layout.get_mut() = None;
                 // A refresh can change the files: stay on the same file if
                 // it is still there, otherwise within the list, at its top.
                 let files = self.changed_files();
@@ -202,6 +203,9 @@ pub struct FilesTab {
     /// The diff row under the cursor.
     pub cursor: usize,
     pub show_list: bool,
+    pub show_comments: bool,
+    /// The view's laid-out diff, kept between draws.
+    pub layout: RefCell<Option<DiffLayout>>,
     /// First diff row shown, moved by the view to keep the cursor in sight.
     pub top: Cell<usize>,
     /// Rows the diff has on screen, set by the view each time it draws.
@@ -217,6 +221,8 @@ impl Default for FilesTab {
             selected: 0,
             cursor: 0,
             show_list: true,
+            show_comments: true,
+            layout: RefCell::new(None),
             top: Cell::new(0),
             height: Cell::new(0),
             list_top: Cell::new(0),
