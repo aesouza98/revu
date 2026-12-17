@@ -280,10 +280,11 @@ fn draw_diff(
 /// One row of the diff panel.
 #[derive(Debug)]
 enum DiffRow {
-    /// A hunk's header, by index.
-    Header(usize),
-    /// A line, by hunk and line index.
-    Line(usize, usize),
+    /// A hunk's header, by index, with the start of its section cleaned.
+    Header(usize, Box<str>),
+    /// A line, by hunk and line index, with the start of its text cleaned:
+    /// once here, as far as the screen reaches, not on every draw.
+    Line(usize, usize, Box<str>),
     /// Anything else: a message, or a comment's header or text.
     Text(Line<'static>),
 }
@@ -369,12 +370,19 @@ impl DiffLayout {
             layout.rows.push(DiffRow::Text(Line::default()));
         }
         let indent = " ".repeat(2 * digits + 4);
+        // No text can show past the panel's width.
+        let columns = usize::from(key.1);
         for (h, hunk) in patch.hunks.iter().enumerate() {
             layout.selectable.push(layout.rows.len());
-            layout.rows.push(DiffRow::Header(h));
+            layout.rows.push(DiffRow::Header(
+                h,
+                plain_start(&hunk.section, columns).into(),
+            ));
             for (l, line) in hunk.lines.iter().enumerate() {
                 layout.selectable.push(layout.rows.len());
-                layout.rows.push(DiffRow::Line(h, l));
+                layout
+                    .rows
+                    .push(DiffRow::Line(h, l, plain_start(&line.text, columns).into()));
                 if !show_comments {
                     continue;
                 }
@@ -441,11 +449,6 @@ impl DiffLayout {
         self.selectable.partition_point(|&r| r < row).checked_sub(1)
     }
 
-    /// Columns the diff has on screen: no line's text can show past them.
-    fn columns(&self) -> usize {
-        usize::from(self.key.1)
-    }
-
     fn line(&self, row: &DiffRow, file: &ChangedFile) -> Line<'static> {
         let FileDiff::Parsed(patch) = &file.diff else {
             return match row {
@@ -454,10 +457,8 @@ impl DiffLayout {
             };
         };
         match row {
-            DiffRow::Header(h) => header_row(&patch.hunks[*h], self.digits, self.columns()),
-            DiffRow::Line(h, l) => {
-                line_row(&patch.hunks[*h].lines[*l], self.digits, self.columns())
-            }
+            DiffRow::Header(h, section) => header_row(&patch.hunks[*h], section, self.digits),
+            DiffRow::Line(h, l, text) => line_row(&patch.hunks[*h].lines[*l], text, self.digits),
             DiffRow::Text(line) => line.clone(),
         }
     }
@@ -551,10 +552,9 @@ fn number_width(patch: &Patch) -> usize {
     largest.to_string().len().max(3)
 }
 
-// The rows below are drawn on every frame; a line's text is cleaned only as
-// far as the screen reaches (`columns`), however long the line is.
+// The rows below are drawn on every frame, from text the layout cleaned once.
 
-fn header_row(hunk: &Hunk, digits: usize, columns: usize) -> Line<'static> {
+fn header_row(hunk: &Hunk, section: &str, digits: usize) -> Line<'static> {
     let range = format!(
         "@@ -{},{} +{},{} @@",
         hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
@@ -562,11 +562,11 @@ fn header_row(hunk: &Hunk, digits: usize, columns: usize) -> Line<'static> {
     Line::from(vec![
         Span::raw(" ".repeat(2 * digits + 4)),
         Span::raw(range).fg(ACCENT),
-        Span::raw(format!(" {}", plain_start(&hunk.section, columns))).dark_gray(),
+        Span::raw(format!(" {section}")).dark_gray(),
     ])
 }
 
-fn line_row(line: &DiffLine, digits: usize, columns: usize) -> Line<'static> {
+fn line_row(line: &DiffLine, text: &str, digits: usize) -> Line<'static> {
     let number = |n: Option<u32>| n.map_or(" ".repeat(digits), |n| format!("{n:>digits$}"));
     let (sign, color) = match line.kind {
         LineKind::Context { .. } => (" ", Color::Reset),
@@ -581,7 +581,7 @@ fn line_row(line: &DiffLine, digits: usize, columns: usize) -> Line<'static> {
         ))
         .dark_gray(),
         Span::raw(format!("{sign} ")).fg(color),
-        Span::raw(plain_start(&line.text, columns)).fg(color),
+        Span::raw(text.to_owned()).fg(color),
     ];
     if line.no_newline_at_end {
         spans.push(Span::raw(" ⊘ no newline at end of file").dark_gray());
@@ -1083,5 +1083,20 @@ mod tests {
         assert!(row.contains("  1 +     let[31m = \"xxxx"), "{row:?}");
         // Cut at the diff's right border, which still shows.
         assert!(row.trim_end().ends_with("x│"), "{row:?}");
+    }
+
+    #[test]
+    fn invisible_padding_cannot_hide_code() {
+        let padding = "\u{200b}".repeat(500);
+        let marks = "\u{301}".repeat(500);
+        let mut pr = fixtures::with_files(42);
+        pr.files[0].diff = fixtures::parsed(&format!(
+            "@@ -0,0 +1,2 @@ fn a(){padding}hidden_section\n+safe();{padding}evil();\n+ok();{marks}worse();\n"
+        ));
+        // The reviewer's case: 110 columns, padding of over 4x the width.
+        let shown = text(&app_with(pr));
+        assert!(shown.contains("safe();evil();"), "{shown}");
+        assert!(shown.contains("worse();"), "{shown}");
+        assert!(shown.contains("fn a()hidden_section"), "{shown}");
     }
 }
