@@ -8,28 +8,33 @@ assistant. Rust, modular monolith, package-by-feature, hexagonal modules.
 ## 1. Big picture
 
 ```
-                         ┌──────────────────────────────────────────┐
-                         │  app  (binary `revu`)                    │
-                         │  ├─ bootstrap.rs   composition root (DI) │
-                         │  ├─ config.rs                            │
-                         │  ├─ context.rs     feature-to-feature    │
-                         │  │                 mapping (ACL)         │
-                         │  └─ tui/           driving adapter       │
-                         └───────┬──────────────┬─────────────┬─────┘
-                  inbound ports  │              │             │
-              ┌──────────────────▼──┐ ┌─────────▼───────┐ ┌───▼────────────────┐
-              │ pull-requests       │ │ review          │ │ ai-assistant       │
-              │  domain/  port/     │ │  domain/ port/  │ │  domain/  port/    │
-              │  adapter/github     │ │  adapter/github │ │  adapter/claude_code│
-              └─────────┬───────────┘ └───────┬─────────┘ └──────┬─────────────┘
-                        │ outbound ports      │                  │
-                  ┌─────▼─────────────────────▼──┐        ┌──────▼──────┐
-                  │ github  (HTTP/GraphQL infra) │        │ `claude` CLI│
-                  └──────────────────────────────┘        └─────────────┘
-                  ┌──────────────────────────────┐
-                  │ kernel  (shared value objects)│  ← used by every crate
-                  └──────────────────────────────┘
+                     ┌──────────────────────────────────────────┐
+                     │  app  (binary `revu`)                    │
+                     │  ├─ bootstrap.rs   composition root (DI) │
+                     │  ├─ config.rs                            │
+                     │  ├─ context.rs     feature-to-feature    │
+                     │  │                 mapping (ACL)         │
+                     │  └─ tui/           driving adapter       │
+                     └───────┬──────────────┬─────────────┬─────┘
+                             │ inbound ports│             │
+          ┌──────────────────▼──┐ ┌─────────▼───────┐ ┌───▼─────────────────┐
+          │ pull-requests       │ │ review          │ │ ai-assistant        │
+          │  domain/  port/     │ │  domain/ port/  │ │  domain/  port/     │
+          │  adapter/github     │ │  adapter/github │ │  adapter/claude_code│
+          └─────────┬───────────┘ └───────┬─────────┘ └──────┬──────────────┘
+                    │ adapters only       │                  │
+       shared/      │                     │                  │
+          ┌─────────▼─────────────────────▼──┐        ┌──────▼──────┐
+          │ github  (client: auth, HTTP,     │        │ `claude` CLI│
+          │          GraphQL, pagination)    │        └─────────────┘
+          └──────────────────────────────────┘
+          ┌──────────────────────────────────┐
+          │ kernel  (shared value objects)   │  ← used by every crate, domain included
+          └──────────────────────────────────┘
 ```
+
+Features are hexagons and never depend on each other. `github` and `kernel` are libraries: they
+have no domain and no ports, and belong to no feature.
 
 ### Why a Cargo workspace?
 
@@ -40,14 +45,39 @@ the wiring.
 
 ## 2. Crates
 
-| Crate | Kind | Responsibility |
-|---|---|---|
-| `kernel` | shared kernel | Identity value objects: `RepoName`, `OrgName` (an organization's login, safe in a search query), `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
-| `github` | technical infra | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
-| `pull-requests` | feature | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
-| `review` | feature | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
-| `ai-assistant` | feature | AI review sessions: prompt policy, transcript, streaming agent events. |
-| `app` | composition root + UI | Config, DI wiring, mapping between features, ratatui TUI. |
+Crates come in two kinds. Features sit directly under `crates/`; shared libraries are grouped in `crates/shared/`:
+
+```
+crates/
+├── app/             composition root + UI: the only crate that sees every feature
+├── pull-requests/   a feature module (hexagon): owns its domain, ports and adapters
+├── …                one folder per feature (review/, ai-assistant/)
+└── shared/          shared libraries: no domain, no ports; used by features, owned by none
+    ├── github/
+    └── kernel/
+```
+
+| Crate | Folder | Kind | Who may use it | Responsibility |
+|---|---|---|---|---|
+| `kernel` | `crates/shared/` | shared library | every crate, `domain/` included | Identity value objects: `RepoName`, `OrgName` (an organization's login, safe in a search query), `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
+| `github` | `crates/shared/` | shared library | `adapter/` modules and `app` only, never `domain/` or `port/` | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
+| `pull-requests` | `crates/` | feature | `app` | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
+| `review` | `crates/` | feature | `app` | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
+| `ai-assistant` | `crates/` | feature | `app` | AI review sessions: prompt policy, transcript, streaming agent events. |
+| `app` | `crates/` | composition root + UI | nobody | Config, DI wiring, mapping between features, ratatui TUI. |
+
+### Feature or shared library?
+
+- **A feature** has business rules, so it is a hexagon (section 3). Each feature has its own
+  adapters, holding only the queries and mappings it needs: `pull-requests` searches and reads,
+  `review` will post. A feature never depends on another feature.
+- **A shared library** has no business rules. It is the plumbing several features need, so that
+  none of them has to own it (if `github` lived inside `pull-requests`, `review` would have to
+  depend on that feature or copy the client). Calling it is an ordinary function call, not a port.
+- `kernel` is shared vocabulary with no I/O, so the domain may use it. `github` does I/O, so only
+  adapters may: putting it in `kernel` would let the domain reach HTTP.
+- `github` would become a hexagon of its own only if GitHub gained rules of its own that features
+  shouldn't each solve, such as a cache, a rate-limit budget shared across features, or background sync.
 
 ### Configuration lives in `app`
 
@@ -74,8 +104,12 @@ crates/<feature>/src/
 │   └── service.rs   application service: implements inbound ports by
 │                    orchestrating domain objects + outbound ports
 ├── port/
-│   ├── inbound.rs   use cases the feature offers (driving side), e.g. `BrowsePullRequests`
-│   └── outbound.rs  what it needs from the world (driven side), e.g. `PullRequestFinder`
+│   ├── inbound/     use cases the feature offers (driving side)
+│   │   ├── mod.rs                    re-exports each port
+│   │   └── browse_pull_requests.rs   one contract per file, e.g. `BrowsePullRequests`
+│   └── outbound/    what it needs from the world (driven side)
+│       ├── mod.rs
+│       └── pull_request_finder.rs    e.g. `PullRequestFinder`
 └── adapter/
     └── github.rs    implements outbound ports; private DTOs; maps errors
 ```
@@ -87,7 +121,9 @@ Rules:
    adds only `url`, a parser with no I/O, for `WebUrl`. Services may use
    `futures` combinators (`try_join!`) to run port calls at the same time.
 2. `port` holds traits (`#[async_trait]`, `Send + Sync`) that use domain types only.
-3. `adapter` depends on `port` + `domain` + infra. DTOs never leak out of an adapter.
+   One contract per file, named after it, under `inbound/` or `outbound/`; each folder's
+   `mod.rs` re-exports them, so callers write `port::inbound::BrowsePullRequests`.
+3. `adapter` depends on `port` + `domain` + shared libraries (`github`). DTOs never leak out of an adapter.
 4. Services receive their dependencies through the constructor as
    `Arc<dyn OutboundPort>`. The UI receives `Arc<dyn InboundPort>`.
    **No service locator, no global state.**
