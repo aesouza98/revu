@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::github::{GithubPullRequests, review_decision, to_domain_error};
+use super::{GithubPullRequests, review_decision, to_domain_error};
 use crate::domain::{
     Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, Gap, PatchBudget,
     PullRequestDetails, PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,

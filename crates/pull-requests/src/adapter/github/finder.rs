@@ -1,18 +1,20 @@
-//! GitHub implementation of the outbound ports, using the GraphQL search API
-//! (and, for *My repos*, the repositories I collaborate on).
+//! Searching GitHub for open pull requests ([`PullRequestFinder`]), using
+//! the GraphQL search API (and, for *My repos*, the repositories I
+//! collaborate on).
 
 use std::collections::HashMap;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use revu_github::{GithubClient, GithubError, WEB_HOST};
+use revu_github::WEB_HOST;
 use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::{GithubPullRequests, review_decision, to_domain_error};
 use crate::domain::{
     CiStatus, DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError,
-    PullRequestSummary, ReviewDecision,
+    PullRequestSummary,
 };
 use crate::port::outbound::PullRequestFinder;
 
@@ -68,17 +70,6 @@ fragment PrFields on PullRequest {
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }";
-
-#[derive(Debug, Clone)]
-pub struct GithubPullRequests {
-    pub(super) client: GithubClient,
-}
-
-impl GithubPullRequests {
-    pub fn new(client: GithubClient) -> Self {
-        Self { client }
-    }
-}
 
 #[async_trait]
 impl PullRequestFinder for GithubPullRequests {
@@ -361,17 +352,6 @@ fn missing_favourites(
     repos.chain(orgs).collect()
 }
 
-pub(super) fn to_domain_error(error: GithubError) -> PullRequestError {
-    match error {
-        GithubError::NoCredentials(_) | GithubError::InvalidToken | GithubError::Unauthorized => {
-            PullRequestError::Unauthorized(error.to_string())
-        }
-        GithubError::RateLimited => PullRequestError::RateLimited,
-        GithubError::NotFound(what) => PullRequestError::NotFound(what),
-        other => PullRequestError::Provider(other.to_string()),
-    }
-}
-
 /// A node that can't be read is logged and skipped rather than failing the
 /// whole inbox.
 fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
@@ -420,15 +400,6 @@ fn ci_status(state: &str) -> Option<CiStatus> {
         "SUCCESS" => Some(CiStatus::Passed),
         "FAILURE" | "ERROR" => Some(CiStatus::Failed),
         "PENDING" | "EXPECTED" => Some(CiStatus::Running),
-        _ => None,
-    }
-}
-
-pub(super) fn review_decision(value: &str) -> Option<ReviewDecision> {
-    match value {
-        "APPROVED" => Some(ReviewDecision::Approved),
-        "CHANGES_REQUESTED" => Some(ReviewDecision::ChangesRequested),
-        "REVIEW_REQUIRED" => Some(ReviewDecision::ReviewRequired),
         _ => None,
     }
 }
@@ -536,6 +507,7 @@ struct Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::ReviewDecision;
 
     fn node() -> Value {
         json!({

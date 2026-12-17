@@ -114,7 +114,9 @@ crates/<feature>/src/
 │       ├── mod.rs
 │       └── pull_request_finder.rs    e.g. `PullRequestFinder`
 └── adapter/
-    └── github.rs    implements outbound ports; private DTOs; maps errors
+    └── github/      one folder per external system
+        ├── mod.rs                the adapter type + helpers its ports share (error mapping)
+        └── finder.rs             one file per outbound port it implements; private DTOs
 ```
 
 Rules:
@@ -131,6 +133,7 @@ Rules:
    One contract per file, named after it, under `inbound/` or `outbound/`; each folder's
    `mod.rs` re-exports them, so callers write `port::inbound::BrowsePullRequests`.
 4. `adapter` depends on `port` + `domain` + shared libraries (`github`). DTOs never leak out of an adapter.
+   Like ports, one file per outbound port, in a folder per external system (`adapter/github/`).
 5. Services receive their dependencies through the constructor as
    `Arc<dyn OutboundPort>`. The UI receives `Arc<dyn InboundPort>`.
    **No service locator, no global state.**
