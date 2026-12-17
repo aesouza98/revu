@@ -1,8 +1,10 @@
 use std::cell::{Cell, RefCell};
 
 use revu_kernel::{PullRequestRef, WebUrl};
+use revu_pull_requests::domain::inbox;
 use revu_pull_requests::domain::{
-    ChangedFile, FileDiff, InboxFilter, InboxPage, PullRequest, PullRequestSummary,
+    ChangedFile, FileDiff, InboxFilter, InboxPage, InboxSort, PullRequest, PullRequestSummary,
+    SortColumn,
 };
 
 use super::msg::Effect;
@@ -251,6 +253,31 @@ pub enum LoadState {
 pub struct Inbox {
     pub tabs: Vec<InboxTab>,
     pub active: usize,
+    /// How every tab is sorted.
+    pub sort: InboxSort,
+    /// Open while the user picks a column to sort by.
+    pub sort_menu: Option<SortMenu>,
+}
+
+/// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortMenu {
+    /// The entry Enter would pick.
+    pub cursor: usize,
+}
+
+impl SortMenu {
+    pub fn column(self) -> SortColumn {
+        SortColumn::ALL[self.cursor]
+    }
+
+    /// Move the cursor by `delta`, staying within the menu.
+    pub fn move_cursor(&mut self, delta: isize) {
+        self.cursor = self
+            .cursor
+            .saturating_add_signed(delta)
+            .min(SortColumn::ALL.len() - 1);
+    }
 }
 
 impl Inbox {
@@ -258,6 +285,27 @@ impl Inbox {
         Self {
             tabs: InboxFilter::ALL.into_iter().map(InboxTab::new).collect(),
             active: 0,
+            sort: InboxSort::default(),
+            sort_menu: None,
+        }
+    }
+
+    /// Open the sort menu on the column the inbox is sorted by.
+    pub fn open_sort_menu(&mut self) {
+        let cursor = SortColumn::ALL
+            .iter()
+            .position(|&column| column == self.sort.column)
+            .unwrap_or(0);
+        self.sort_menu = Some(SortMenu { cursor });
+    }
+
+    /// Sort every tab by `column`, or reverse the order if it already is,
+    /// and close the sort menu. Nothing is fetched again.
+    pub fn sort_by(&mut self, column: SortColumn) {
+        self.sort = self.sort.pick(column);
+        self.sort_menu = None;
+        for tab in &mut self.tabs {
+            tab.sort(self.sort);
         }
     }
 
@@ -308,8 +356,10 @@ impl Inbox {
         };
         match result {
             Ok(page) => {
+                let selected = tab.selected_item().map(|pr| pr.id.clone());
                 tab.page = page;
-                tab.selected = tab.selected.min(tab.items().len().saturating_sub(1));
+                inbox::sort(&mut tab.page.pull_requests, self.sort);
+                tab.reselect(selected.as_ref());
                 tab.load = LoadState::Loaded;
             }
             Err(error) => tab.load = LoadState::Failed(error),
@@ -356,5 +406,19 @@ impl InboxTab {
 
     pub fn select_last(&mut self) {
         self.selected = self.items().len().saturating_sub(1);
+    }
+
+    /// Reorder the list, keeping the same pull request selected.
+    fn sort(&mut self, order: InboxSort) {
+        let selected = self.selected_item().map(|pr| pr.id.clone());
+        inbox::sort(&mut self.page.pull_requests, order);
+        self.reselect(selected.as_ref());
+    }
+
+    /// Select `id` if it's in the list; otherwise keep the row index,
+    /// within the list.
+    fn reselect(&mut self, id: Option<&PullRequestRef>) {
+        let found = id.and_then(|id| self.items().iter().position(|pr| &pr.id == id));
+        self.selected = found.unwrap_or(self.selected.min(self.items().len().saturating_sub(1)));
     }
 }

@@ -4,6 +4,7 @@ mod format;
 pub mod hostile;
 mod inbox;
 mod pull_request;
+mod sort_menu;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -30,6 +31,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
     }
     draw_status(frame, status, app);
+    if let (Screen::Inbox, Some(menu)) = (&app.screen, app.inbox.sort_menu) {
+        sort_menu::draw(frame, menu, app.inbox.sort);
+    }
     if app.show_help {
         draw_help(frame, help(app));
     }
@@ -51,6 +55,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                 ("j/k", "move"),
                 ("Enter", "open"),
                 ("Tab", "filter"),
+                ("s", "sort"),
                 ("o", "open in browser"),
                 ("r", "refresh"),
                 ("?", "help"),
@@ -103,6 +108,7 @@ const INBOX_HELP: &[(&str, &str)] = &[
     ("Enter", "open the pull request"),
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3", "jump to a filter"),
+    ("s", "sort by a column, or reverse it"),
     ("o", "open the pull request in the browser"),
     ("r", "refresh this filter"),
     ("?", "this help"),
@@ -184,7 +190,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{
-        CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision,
+        CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision, SortColumn,
     };
 
     use super::*;
@@ -193,7 +199,7 @@ mod tests {
     use crate::tui::update::update;
 
     fn render(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
         terminal.draw(|frame| draw(frame, app)).unwrap();
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
@@ -283,6 +289,57 @@ mod tests {
                 filter: InboxFilter::ReviewRequested,
                 result: Ok(page),
             },
+        );
+    }
+
+    #[test]
+    fn the_sort_menu_and_header_show_the_sort() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![pr(1, "One", None, false)],
+                total_matches: 1,
+                warnings: vec![],
+            },
+        );
+        assert!(render(&app).contains("Age ▲"));
+
+        app.inbox.open_sort_menu();
+        let screen = render(&app);
+        for expected in [
+            "Sort by",
+            " 1   Pull request",
+            " 6 ▲ Age",
+            "Age          oldest first",
+            "Review       changes requested first",
+            "Enter or 1–6 · again reverses · Esc",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected:?} in:\n{screen}"
+            );
+        }
+        // CI can't be sorted by: see `CiStatus`.
+        assert!(!screen.contains(" 7 "), "{screen}");
+
+        app.inbox.sort_by(SortColumn::Changes);
+        app.inbox.sort_by(SortColumn::Changes);
+        let screen = render(&app);
+        assert!(!screen.contains("Sort by"), "{screen}");
+        assert!(screen.contains("Changes ▼"), "{screen}");
+        assert!(!screen.contains("Age ▲"), "{screen}");
+
+        app.inbox.open_sort_menu();
+        let screen = render(&app);
+        assert!(
+            screen.contains(" 4 ▼ Changes      smallest first"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(" 6   Age          youngest first"),
+            "{screen}"
         );
     }
 

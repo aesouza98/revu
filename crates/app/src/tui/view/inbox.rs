@@ -4,9 +4,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
-use revu_pull_requests::domain::{CiStatus, PullRequestSummary, ReviewDecision};
+use revu_pull_requests::domain::{CiStatus, PullRequestSummary, ReviewDecision, SortColumn};
 
 use super::format::{self, plain};
+use super::sort_menu::arrow;
 use super::{ACCENT, spinner};
 use crate::tui::state::{App, InboxTab, LoadState};
 
@@ -74,16 +75,25 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         Constraint::Length(13),
         Constraint::Length(9),
         Constraint::Length(12),
-        Constraint::Length(4),
+        Constraint::Length(5),
     ];
+    let sort = app.inbox.sort;
+    let title = |column: SortColumn| {
+        if column == sort.column {
+            format!("{} {}", column.label(), arrow(sort.direction))
+        } else {
+            column.label().to_string()
+        }
+    };
+    // CI can't be sorted by: see `CiStatus`.
     let header = Row::new([
-        "Pull request",
-        "Title",
-        "Author",
-        "Changes",
-        "CI",
-        "Review",
-        "Age",
+        title(SortColumn::PullRequest),
+        title(SortColumn::Title),
+        title(SortColumn::Author),
+        title(SortColumn::Changes),
+        "CI".to_string(),
+        title(SortColumn::Review),
+        title(SortColumn::Age),
     ])
     .style(Style::new().dark_gray().add_modifier(Modifier::BOLD));
     let table = Table::new(rows, widths)
