@@ -42,7 +42,7 @@ the wiring.
 
 | Crate | Kind | Responsibility |
 |---|---|---|
-| `kernel` | shared kernel | Identity value objects: `RepoName`, `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
+| `kernel` | shared kernel | Identity value objects: `RepoName`, `OrgName` (an organization's login, safe in a search query), `PullRequestRef`, `CommitSha`, `DiffSide`, `LineAnchor`, and `WebUrl` (an https link on the GitHub web host, the only kind revu hands to the browser). Each is validated when built. Plus `text::plain`, the filter for untrusted text that every crate must share. No I/O. |
 | `github` | technical infra | Authenticated REST + GraphQL client, pagination, error mapping, token discovery (chain of responsibility: `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token`). No business rules. |
 | `pull-requests` | feature | Inbox (PRs that involve me), PR details, changed files, diff parsing, existing comments and reviews. |
 | `review` | feature | Draft reviews (inline comments), verdict rules (approve / request changes / comment), publishing, conversation comments. |
