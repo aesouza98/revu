@@ -28,7 +28,8 @@ clean, plus something runnable or demonstrable.
 - [ ] adapter: REST details / files / comments / reviews
 - [ ] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
       existing inline comments shown under their lines, open in browser
-- [ ] config file (`~/.config/revu/config.toml`) and the *My repos* inbox filter (+ `watch` list)
+- [x] *My repos* inbox filter: open PRs in repos I own or collaborate on
+- [ ] config file (`~/.config/revu/config.toml`) with a `watch` list of repos and organizations for *My repos*
 - **Demo:** browse any PR's description and full diff in the terminal
 
 ## Phase 3 — Reviewing

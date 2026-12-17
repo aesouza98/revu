@@ -1,4 +1,5 @@
-//! GitHub implementation of the outbound ports, using the GraphQL search API.
+//! GitHub implementation of the outbound ports, using the GraphQL search API
+//! (and, for *My repos*, the repositories I collaborate on).
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -16,13 +17,46 @@ use crate::port::outbound::PullRequestFinder;
 /// How many pull requests one inbox tab shows.
 const PAGE_SIZE: u32 = 50;
 
+/// How many repositories I collaborate on *My repos* looks in: the most
+/// recently pushed. Repositories I own are searched, without a limit.
+const COLLABORATOR_REPOS: u32 = 50;
+
 const SEARCH_QUERY: &str = "
 query($q: String!, $first: Int!) {
   search(query: $q, type: ISSUE, first: $first) {
     issueCount
     nodes { ...PrFields }
   }
-}
+}";
+
+/// Open pull requests in the repositories I collaborate on (search can't
+/// name them). Each repository returns its newest [`PAGE_SIZE`], so the
+/// newest [`PAGE_SIZE`] of all of them are always among the results.
+///
+/// Listing repositories is slow: for those I own, a search is several times
+/// faster (live, 1.7 s against 4-10 s with 50 repositories), and has no
+/// limit.
+const COLLABORATOR_QUERY: &str = "
+query($repos: Int!, $first: Int!) {
+  viewer {
+    repositories(
+      first: $repos
+      affiliations: [COLLABORATOR]
+      orderBy: { field: PUSHED_AT, direction: DESC }
+    ) {
+      totalCount
+      nodes {
+        isArchived
+        pullRequests(states: OPEN, first: $first, orderBy: { field: UPDATED_AT, direction: DESC }) {
+          totalCount
+          nodes { ...PrFields }
+        }
+      }
+    }
+  }
+}";
+
+const PR_FIELDS: &str = "
 fragment PrFields on PullRequest {
   number title isDraft updatedAt additions deletions reviewDecision
   author { login }
@@ -44,13 +78,57 @@ impl GithubPullRequests {
 #[async_trait]
 impl PullRequestFinder for GithubPullRequests {
     async fn find(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {
-        let variables = json!({ "q": search_query(filter), "first": PAGE_SIZE });
+        if filter == InboxFilter::MyRepos {
+            let (owned, collaborating) =
+                futures::try_join!(self.search(OWNED_REPOS_QUERY), self.collaborator_repos())?;
+            return Ok(merge(owned, collaborating));
+        }
+        self.search(&search_query(filter)).await
+    }
+}
+
+impl GithubPullRequests {
+    async fn search(&self, query: &str) -> Result<InboxPage, PullRequestError> {
+        let variables = json!({ "q": query, "first": PAGE_SIZE });
         let response = self
             .client
-            .graphql::<SearchData>(SEARCH_QUERY, variables)
+            .graphql::<SearchData>(&format!("{SEARCH_QUERY}{PR_FIELDS}"), variables)
             .await
             .map_err(to_domain_error)?;
         Ok(page_from_search(response.data.search, response.errors))
+    }
+
+    async fn collaborator_repos(&self) -> Result<InboxPage, PullRequestError> {
+        let variables = json!({ "repos": COLLABORATOR_REPOS, "first": PAGE_SIZE });
+        let response = self
+            .client
+            .graphql::<ViewerData>(&format!("{COLLABORATOR_QUERY}{PR_FIELDS}"), variables)
+            .await
+            .map_err(to_domain_error)?;
+        Ok(page_from_repositories(
+            response.data.viewer.repositories,
+            response.errors,
+        ))
+    }
+}
+
+/// One page from two: the newest [`PAGE_SIZE`] of both, every match
+/// counted, every warning kept once.
+fn merge(a: InboxPage, b: InboxPage) -> InboxPage {
+    let mut pull_requests = a.pull_requests;
+    pull_requests.extend(b.pull_requests);
+    pull_requests.sort_by_key(|pr| std::cmp::Reverse(pr.updated_at));
+    pull_requests.truncate(PAGE_SIZE as usize);
+    let mut warnings = a.warnings;
+    for warning in b.warnings {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
+    InboxPage {
+        pull_requests,
+        total_matches: a.total_matches + b.total_matches,
+        warnings,
     }
 }
 
@@ -92,12 +170,85 @@ fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
     }
 }
 
+/// The newest [`PAGE_SIZE`] open pull requests across the repositories I
+/// collaborate on. Archived ones are left out, as the search filters do.
+/// What couldn't be shown gets a warning, as on a search page: GitHub's
+/// errors, results that couldn't be read, and repositories past
+/// [`COLLABORATOR_REPOS`].
+fn page_from_repositories(repos: Repositories, errors: Vec<String>) -> InboxPage {
+    let looked_in = repos.nodes.len();
+    let mut nodes = Vec::new();
+    let mut total = 0;
+    let mut unexplained_repos = 0;
+    for repo in repos.nodes {
+        // GitHub sends `null` for what it won't show (e.g. a repository an
+        // SSO organization protects) and says why in `errors`.
+        let Some(repo) = repo else {
+            unexplained_repos += usize::from(errors.is_empty());
+            continue;
+        };
+        if repo.is_archived {
+            continue;
+        }
+        let Some(prs) = repo.pull_requests else {
+            unexplained_repos += usize::from(errors.is_empty());
+            continue;
+        };
+        total += prs.total_count;
+        nodes.extend(prs.nodes);
+    }
+    let fetched = nodes.len();
+    let explained = if errors.is_empty() {
+        0
+    } else {
+        nodes.iter().filter(|node| node.is_null()).count()
+    };
+    let mut pull_requests: Vec<_> = nodes.into_iter().filter_map(summary_from_node).collect();
+    let skipped = fetched - pull_requests.len() - explained;
+    pull_requests.sort_by_key(|pr| std::cmp::Reverse(pr.updated_at));
+    pull_requests.truncate(PAGE_SIZE as usize);
+
+    let mut warnings: Vec<String> = Vec::new();
+    for error in errors {
+        if !warnings.contains(&error) {
+            warnings.push(error);
+        }
+    }
+    if unexplained_repos > 0 {
+        warnings.push(format!(
+            "{unexplained_repos} repository(ies) could not be read"
+        ));
+    }
+    if skipped > 0 {
+        warnings.push(format!(
+            "{skipped} result(s) could not be read; see the log"
+        ));
+    }
+    if repos.total_count > looked_in {
+        warnings.push(format!(
+            "only the {looked_in} most recently pushed repositories you collaborate on are included, of {}",
+            repos.total_count
+        ));
+    }
+
+    InboxPage {
+        total_matches: total.max(fetched),
+        pull_requests,
+        warnings,
+    }
+}
+
+/// *My repos*, in the repositories I own; those I collaborate on are listed
+/// with [`COLLABORATOR_QUERY`].
+const OWNED_REPOS_QUERY: &str = "is:pr is:open archived:false user:@me sort:updated-desc";
+
 /// GitHub search syntax for each inbox filter.
 fn search_query(filter: InboxFilter) -> String {
     let qualifiers = match filter {
         InboxFilter::ReviewRequested => "review-requested:@me",
         InboxFilter::Involved => "involves:@me -author:@me",
         InboxFilter::Authored => "author:@me",
+        InboxFilter::MyRepos => return OWNED_REPOS_QUERY.to_owned(),
     };
     format!("is:pr is:open archived:false {qualifiers} sort:updated-desc")
 }
@@ -185,6 +336,41 @@ struct SearchData {
 #[serde(rename_all = "camelCase")]
 struct SearchResults {
     issue_count: usize,
+    /// Kept raw so one unexpected node can be skipped on its own.
+    nodes: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct ViewerData {
+    viewer: Viewer,
+}
+
+#[derive(Deserialize)]
+struct Viewer {
+    repositories: Repositories,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Repositories {
+    total_count: usize,
+    nodes: Vec<Option<RepositoryNode>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RepositoryNode {
+    is_archived: bool,
+    /// Optional so that one repository whose pull requests can't be read
+    /// gets a warning instead of failing the whole page.
+    #[serde(default)]
+    pull_requests: Option<PullRequests>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PullRequests {
+    total_count: usize,
     /// Kept raw so one unexpected node can be skipped on its own.
     nodes: Vec<Value>,
 }
@@ -402,5 +588,175 @@ mod tests {
             search_query(InboxFilter::Authored),
             "is:pr is:open archived:false author:@me sort:updated-desc"
         );
+        assert_eq!(
+            search_query(InboxFilter::MyRepos),
+            "is:pr is:open archived:false user:@me sort:updated-desc"
+        );
+    }
+
+    // --- My repos ---
+
+    /// A pull request in `repo`, updated `hour` hours into the day.
+    fn pr(repo: &str, number: u64, hour: u32) -> Value {
+        let mut node = node();
+        node["repository"]["nameWithOwner"] = json!(repo);
+        node["number"] = json!(number);
+        node["updatedAt"] = json!(format!("2026-12-01T{hour:02}:00:00Z"));
+        node
+    }
+
+    fn repo(total: usize, prs: Vec<Value>) -> Option<RepositoryNode> {
+        Some(RepositoryNode {
+            is_archived: false,
+            pull_requests: Some(PullRequests {
+                total_count: total,
+                nodes: prs,
+            }),
+        })
+    }
+
+    fn repos(total: usize, nodes: Vec<Option<RepositoryNode>>) -> Repositories {
+        Repositories {
+            total_count: total,
+            nodes,
+        }
+    }
+
+    fn ids(page: &InboxPage) -> Vec<String> {
+        page.pull_requests
+            .iter()
+            .map(|p| p.id.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn my_repos_merges_every_repository_newest_first() {
+        let page = page_from_repositories(
+            repos(
+                2,
+                vec![
+                    repo(2, vec![pr("me/a", 1, 9), pr("me/a", 2, 7)]),
+                    repo(1, vec![pr("team/b", 3, 8)]),
+                ],
+            ),
+            vec![],
+        );
+        assert_eq!(ids(&page), ["me/a#1", "team/b#3", "me/a#2"]);
+        assert_eq!(page.total_matches, 3);
+        assert!(page.is_complete());
+        assert!(page.warnings.is_empty());
+    }
+
+    #[test]
+    fn my_repos_keeps_the_newest_page_of_all() {
+        // One an hour from 00:00 in a, 30 at 23:00 in b: of the 54, the 50
+        // newest leave out a's four oldest.
+        let a = (0..24).map(|h| pr("me/a", u64::from(h) + 1, h)).collect();
+        let b = (0..30).map(|n| pr("me/b", n + 1, 23)).collect();
+        let page = page_from_repositories(repos(2, vec![repo(24, a), repo(30, b)]), vec![]);
+        assert_eq!(page.pull_requests.len(), 50);
+        assert_eq!(page.total_matches, 54);
+        assert!(!page.is_complete());
+        let oldest_kept = page.pull_requests.last().unwrap().updated_at;
+        assert_eq!(oldest_kept.to_string(), "2026-12-01T04:00:00Z");
+    }
+
+    #[test]
+    fn my_repos_counts_pull_requests_past_a_repository_page() {
+        let page = page_from_repositories(repos(1, vec![repo(80, vec![pr("me/a", 1, 9)])]), vec![]);
+        assert_eq!(page.total_matches, 80);
+        assert!(!page.is_complete());
+    }
+
+    #[test]
+    fn my_repos_leaves_archived_repositories_out() {
+        let mut archived = repo(1, vec![pr("me/old", 1, 9)]);
+        archived.as_mut().unwrap().is_archived = true;
+        let page = page_from_repositories(
+            repos(2, vec![archived, repo(1, vec![pr("me/a", 2, 8)])]),
+            vec![],
+        );
+        assert_eq!(ids(&page), ["me/a#2"]);
+        assert_eq!(page.total_matches, 1);
+    }
+
+    #[test]
+    fn my_repos_says_when_repositories_were_left_out() {
+        let page = page_from_repositories(repos(73, vec![repo(0, vec![])]), vec![]);
+        assert_eq!(
+            page.warnings,
+            ["only the 1 most recently pushed repositories you collaborate on are included, of 73"]
+        );
+    }
+
+    #[test]
+    fn my_repos_warns_about_what_it_could_not_show() {
+        let sso = "Resource protected by organization SAML enforcement.".to_owned();
+        // A repository withheld, explained by GitHub's error, and a
+        // pull request that can't be read.
+        let page = page_from_repositories(
+            repos(2, vec![None, repo(2, vec![pr("me/a", 1, 9), json!({})])]),
+            vec![sso.clone(), sso.clone()],
+        );
+        assert_eq!(
+            page.warnings,
+            [sso, "1 result(s) could not be read; see the log".to_owned()]
+        );
+        assert_eq!(ids(&page), ["me/a#1"]);
+        // Withheld without an explanation: the repository, or its pull
+        // requests.
+        let no_prs = Some(RepositoryNode {
+            is_archived: false,
+            pull_requests: None,
+        });
+        let page = page_from_repositories(
+            repos(3, vec![None, no_prs, repo(1, vec![pr("me/a", 1, 9)])]),
+            vec![],
+        );
+        assert_eq!(page.warnings, ["2 repository(ies) could not be read"]);
+        assert_eq!(ids(&page), ["me/a#1"]);
+    }
+
+    #[test]
+    fn a_repository_without_pull_requests_field_still_reads() {
+        let repos: Repositories = serde_json::from_value(json!({
+            "totalCount": 1,
+            "nodes": [{ "isArchived": false, "pullRequests": null }]
+        }))
+        .unwrap();
+        assert!(repos.nodes[0].as_ref().unwrap().pull_requests.is_none());
+    }
+
+    #[test]
+    fn my_repos_lists_only_the_repositories_search_cannot_name() {
+        // Owned repositories are searched; listing them too would show
+        // their pull requests twice and count them twice.
+        assert!(COLLABORATOR_QUERY.contains("affiliations: [COLLABORATOR]"));
+        assert!(COLLABORATOR_QUERY.contains("PUSHED_AT, direction: DESC"));
+        assert!(COLLABORATOR_QUERY.contains("states: OPEN"));
+    }
+
+    #[test]
+    fn merge_keeps_the_newest_of_both_and_counts_all() {
+        let owned = page_from_search(
+            results(
+                60,
+                (0..24).map(|h| pr("me/a", u64::from(h) + 1, h)).collect(),
+            ),
+            vec!["sso".into()],
+        );
+        let collaborating = page_from_repositories(
+            repos(
+                1,
+                vec![repo(30, (0..30).map(|n| pr("team/b", n + 1, 23)).collect())],
+            ),
+            vec!["sso".into(), "other".into()],
+        );
+        let page = merge(owned, collaborating);
+        assert_eq!(page.pull_requests.len(), 50);
+        assert_eq!(page.total_matches, 90);
+        assert_eq!(page.warnings, ["sso", "other"]);
+        let oldest_kept = page.pull_requests.last().unwrap().updated_at;
+        assert_eq!(oldest_kept.to_string(), "2026-12-01T04:00:00Z");
     }
 }

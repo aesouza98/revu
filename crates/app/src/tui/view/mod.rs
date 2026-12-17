@@ -109,7 +109,7 @@ const INBOX_HELP: &[(&str, &str)] = &[
     ("g / G", "first / last"),
     ("Enter", "open the pull request"),
     ("Tab / Shift+Tab", "next / previous filter"),
-    ("1 2 3", "jump to a filter"),
+    ("1-4", "jump to a filter"),
     ("s", "sort by a column, or reverse it"),
     ("o", "open the pull request in the browser"),
     ("r", "refresh this filter"),
@@ -267,6 +267,7 @@ mod tests {
             " revu ",
             "1 Review requested (2)",
             "2 Involved",
+            "4 My repos",
             "acme/api#42",
             "Add rate limiting",
             "octocat",
@@ -437,5 +438,37 @@ mod tests {
             "{screen}"
         );
         assert!(screen.contains("Press r to retry"), "{screen}");
+    }
+
+    #[test]
+    fn every_filter_tab_fits_in_80_columns() {
+        // The widest a tab gets: a full page of a longer list, "(50+)".
+        let mut app = App::new();
+        app.start();
+        for filter in InboxFilter::ALL {
+            update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter,
+                    result: Ok(InboxPage {
+                        total_matches: 1_000,
+                        pull_requests: (1..=50).map(|n| pr(n, "A", None, false)).collect(),
+                        warnings: vec![],
+                    }),
+                },
+            );
+        }
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let rows: Vec<String> = (0..buffer.area.height)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect();
+        let tabs = rows
+            .iter()
+            .find(|row| row.contains(" revu "))
+            .unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(tabs.contains("1 Requested (50+)"), "{tabs:?}");
+        assert!(tabs.contains("4 My repos (50+)"), "{tabs:?}");
     }
 }
