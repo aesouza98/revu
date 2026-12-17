@@ -23,7 +23,7 @@ use jiff::Timestamp;
 use revu_kernel::DiffSide;
 
 use super::ACCENT;
-use super::format::{self, plain, quote, wrap};
+use super::format::{self, plain, plain_start, quote, wrap};
 use super::pull_request::association;
 use crate::tui::state::{FilesTab, PullRequestScreen};
 
@@ -441,6 +441,11 @@ impl DiffLayout {
         self.selectable.partition_point(|&r| r < row).checked_sub(1)
     }
 
+    /// Columns the diff has on screen: no line's text can show past them.
+    fn columns(&self) -> usize {
+        usize::from(self.key.1)
+    }
+
     fn line(&self, row: &DiffRow, file: &ChangedFile) -> Line<'static> {
         let FileDiff::Parsed(patch) = &file.diff else {
             return match row {
@@ -449,8 +454,10 @@ impl DiffLayout {
             };
         };
         match row {
-            DiffRow::Header(h) => header_row(&patch.hunks[*h], self.digits),
-            DiffRow::Line(h, l) => line_row(&patch.hunks[*h].lines[*l], self.digits),
+            DiffRow::Header(h) => header_row(&patch.hunks[*h], self.digits, self.columns()),
+            DiffRow::Line(h, l) => {
+                line_row(&patch.hunks[*h].lines[*l], self.digits, self.columns())
+            }
             DiffRow::Text(line) => line.clone(),
         }
     }
@@ -544,7 +551,10 @@ fn number_width(patch: &Patch) -> usize {
     largest.to_string().len().max(3)
 }
 
-fn header_row(hunk: &Hunk, digits: usize) -> Line<'static> {
+// The rows below are drawn on every frame; a line's text is cleaned only as
+// far as the screen reaches (`columns`), however long the line is.
+
+fn header_row(hunk: &Hunk, digits: usize, columns: usize) -> Line<'static> {
     let range = format!(
         "@@ -{},{} +{},{} @@",
         hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
@@ -552,11 +562,11 @@ fn header_row(hunk: &Hunk, digits: usize) -> Line<'static> {
     Line::from(vec![
         Span::raw(" ".repeat(2 * digits + 4)),
         Span::raw(range).fg(ACCENT),
-        Span::raw(format!(" {}", plain(&hunk.section))).dark_gray(),
+        Span::raw(format!(" {}", plain_start(&hunk.section, columns))).dark_gray(),
     ])
 }
 
-fn line_row(line: &DiffLine, digits: usize) -> Line<'static> {
+fn line_row(line: &DiffLine, digits: usize, columns: usize) -> Line<'static> {
     let number = |n: Option<u32>| n.map_or(" ".repeat(digits), |n| format!("{n:>digits$}"));
     let (sign, color) = match line.kind {
         LineKind::Context { .. } => (" ", Color::Reset),
@@ -571,7 +581,7 @@ fn line_row(line: &DiffLine, digits: usize) -> Line<'static> {
         ))
         .dark_gray(),
         Span::raw(format!("{sign} ")).fg(color),
-        Span::raw(plain(&line.text.replace('\t', "    "))).fg(color),
+        Span::raw(plain_start(&line.text, columns)).fg(color),
     ];
     if line.no_newline_at_end {
         spans.push(Span::raw(" ⊘ no newline at end of file").dark_gray());
@@ -1057,5 +1067,21 @@ mod tests {
                 .collect();
             assert_eq!(missing, [] as [u32; 0], "{code:?}");
         }
+    }
+
+    #[test]
+    fn a_very_long_line_is_cut_at_the_edge() {
+        let mut pr = fixtures::with_files(42);
+        let long = format!("+\tlet\x1b[31m = \"{}\";\n", "x".repeat(1 << 20));
+        pr.files[0].diff = fixtures::parsed(&format!("@@ -0,0 +1 @@\n{long}"));
+        let app = app_with(pr);
+        let rows = rows(&app);
+        let row = rows
+            .iter()
+            .find(|r| r.contains("let[31m"))
+            .unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(row.contains("  1 +     let[31m = \"xxxx"), "{row:?}");
+        // Cut at the diff's right border, which still shows.
+        assert!(row.trim_end().ends_with("x│"), "{row:?}");
     }
 }

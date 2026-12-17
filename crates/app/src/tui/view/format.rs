@@ -6,6 +6,30 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// The filter for other people's text: see [`revu_kernel::text::plain`].
 pub use revu_kernel::text::plain;
 
+/// The start of `text` that fills `columns`: cleaned as [`plain`] does,
+/// tabs as four spaces. For a line revu cuts at the edge rather than wraps:
+/// the work stops where the screen does, however long the text is. It runs
+/// one character past the edge, so the line is still cut there, and reads
+/// at most `4 * columns + 1` characters, so zero-width or hidden ones can't
+/// make it read on.
+pub fn plain_start(text: &str, columns: usize) -> String {
+    let mut out = String::new();
+    let mut width = 0;
+    for c in text.chars().take(4 * columns + 1) {
+        if width > columns {
+            break;
+        }
+        if c == '\t' {
+            out.push_str("    ");
+            width += 4;
+        } else if !revu_kernel::text::is_hidden(c) {
+            out.push(c);
+            width += c.width().unwrap_or(0);
+        }
+    }
+    out
+}
+
 /// Compact age, as in "5m", "3h", "2d", "3w", "4mo", "1y".
 pub fn age(since: Timestamp, now: Timestamp) -> String {
     let elapsed = now.duration_since(since).max(SignedDuration::ZERO);
@@ -116,5 +140,25 @@ mod tests {
         assert_eq!(wrap("", 5), [""]);
         // Wide characters count two columns.
         assert_eq!(wrap("日本語です", 4), ["日本", "語で", "す"]);
+    }
+
+    #[test]
+    fn plain_start_cleans_and_stops_past_the_edge() {
+        assert_eq!(plain_start("a\x1b[31m\tb\u{202e}c", 80), "a[31m    bc");
+        let long = "x".repeat(1 << 20);
+        assert_eq!(plain_start(&long, 10), "x".repeat(11));
+        // Wide characters count their columns.
+        assert_eq!(plain_start(&"日".repeat(100), 10), "日".repeat(6));
+        // A letter and its accent take one column: all 10 columns keep
+        // their accent, then one letter past the edge.
+        let accented = "e\u{301}".repeat(1 << 18);
+        assert_eq!(plain_start(&accented, 10), "e\u{301}".repeat(10) + "e");
+        // Zero-width characters alone can't keep it reading.
+        let marks = "\u{301}".repeat(1 << 20);
+        assert_eq!(plain_start(&marks, 10).chars().count(), 41);
+        let hidden = "\u{200b}".repeat(1 << 20) + "late";
+        assert_eq!(plain_start(&hidden, 10), "");
+        assert_eq!(plain_start("", 10), "");
+        assert_eq!(plain_start("short", 0), "s");
     }
 }
