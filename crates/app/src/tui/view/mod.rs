@@ -116,7 +116,9 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
-    use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequestSummary, ReviewDecision};
+    use revu_pull_requests::domain::{
+        CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision,
+    };
 
     use super::*;
     use crate::tui::msg::Msg;
@@ -155,6 +157,7 @@ mod tests {
             additions: 120,
             deletions: 7,
             review_decision: decision,
+            ci: (!is_draft).then_some(CiStatus::Failed),
         }
     }
 
@@ -192,6 +195,7 @@ mod tests {
             "Add rate limiting",
             "octocat",
             "+120 −7",
+            "✗ failed",
             "✗ changes",
             "3h",
             "[draft] Spike: new cache",

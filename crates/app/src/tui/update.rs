@@ -94,6 +94,7 @@ mod tests {
             additions: 1,
             deletions: 1,
             review_decision: None,
+            ci: None,
         }
     }
 

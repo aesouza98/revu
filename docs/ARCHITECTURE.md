@@ -114,7 +114,7 @@ Rules:
 
 | Need | Endpoint |
 |---|---|
-| Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`; *My repos* = `viewer.repositories` + aliased `repository{pullRequests}` query |
+| Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`, plus the head commit's `statusCheckRollup` for the CI column; *My repos* = `viewer.repositories` + aliased `repository{pullRequests}` query |
 | Details | GraphQL `repository{pullRequest(number)}`: the only API with `reviewDecision` |
 | Files + patches | `GET /repos/{o}/{r}/pulls/{n}/files` (up to GitHub's cap of 3,000) |
 | Inline comments | `GET /repos/{o}/{r}/pulls/{n}/comments` (up to 1,000) |

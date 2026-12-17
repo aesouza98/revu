@@ -4,7 +4,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
-use revu_pull_requests::domain::{PullRequestSummary, ReviewDecision};
+use revu_pull_requests::domain::{CiStatus, PullRequestSummary, ReviewDecision};
 
 use super::format::{self, plain};
 use super::{ACCENT, spinner};
@@ -69,9 +69,10 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let rows = tab.items().iter().map(|pr| row(pr, now));
     let widths = [
         Constraint::Max(28),
-        Constraint::Fill(1),
+        Constraint::Min(24),
         Constraint::Max(16),
         Constraint::Length(13),
+        Constraint::Length(9),
         Constraint::Length(12),
         Constraint::Length(4),
     ];
@@ -80,6 +81,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         "Title",
         "Author",
         "Changes",
+        "CI",
         "Review",
         "Age",
     ])
@@ -152,9 +154,19 @@ fn row(pr: &PullRequestSummary, now: Timestamp) -> Row<'static> {
         title,
         Cell::from(plain(&pr.author)),
         changes,
+        ci_cell(pr.ci),
         review_cell(pr.review_decision),
         Cell::from(format::age(pr.updated_at, now)).style(Style::new().dark_gray()),
     ])
+}
+
+fn ci_cell(ci: Option<CiStatus>) -> Cell<'static> {
+    match ci {
+        Some(CiStatus::Passed) => Cell::from("✓ passed").green(),
+        Some(CiStatus::Failed) => Cell::from("✗ failed").red(),
+        Some(CiStatus::Running) => Cell::from("● running").yellow(),
+        None => Cell::from("–").dark_gray(),
+    }
 }
 
 fn review_cell(decision: Option<ReviewDecision>) -> Cell<'static> {

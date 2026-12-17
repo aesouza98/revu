@@ -8,7 +8,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::domain::{
-    DELETED_ACCOUNT, InboxFilter, InboxPage, PullRequestError, PullRequestSummary, ReviewDecision,
+    CiStatus, DELETED_ACCOUNT, InboxFilter, InboxPage, PullRequestError, PullRequestSummary,
+    ReviewDecision,
 };
 use crate::port::outbound::PullRequestFinder;
 
@@ -26,6 +27,7 @@ fragment PrFields on PullRequest {
   number title isDraft updatedAt additions deletions reviewDecision
   author { login }
   repository { nameWithOwner }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }";
 
 #[derive(Debug, Clone)]
@@ -142,7 +144,25 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         additions: node.additions,
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
+        ci: latest_rollup(node.commits).and_then(|state| ci_status(&state)),
     })
+}
+
+/// The rollup state of the head commit, if it has checks or statuses.
+fn latest_rollup(commits: Option<Commits>) -> Option<String> {
+    let commit = commits?.nodes.into_iter().flatten().last()?.commit;
+    Some(commit.status_check_rollup?.state)
+}
+
+/// GitHub's `StatusState`; an unknown state shows as no CI rather than a
+/// guess.
+fn ci_status(state: &str) -> Option<CiStatus> {
+    match state {
+        "SUCCESS" => Some(CiStatus::Passed),
+        "FAILURE" | "ERROR" => Some(CiStatus::Failed),
+        "PENDING" | "EXPECTED" => Some(CiStatus::Running),
+        _ => None,
+    }
 }
 
 pub(super) fn review_decision(value: &str) -> Option<ReviewDecision> {
@@ -181,6 +201,31 @@ struct PrNode {
     review_decision: Option<String>,
     author: Option<Actor>,
     repository: Repository,
+    /// Optional so that a pull request whose commits can't be read is still
+    /// listed, without a CI status.
+    #[serde(default)]
+    commits: Option<Commits>,
+}
+
+#[derive(Deserialize)]
+struct Commits {
+    nodes: Vec<Option<CommitNode>>,
+}
+
+#[derive(Deserialize)]
+struct CommitNode {
+    commit: Commit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Commit {
+    status_check_rollup: Option<StatusCheckRollup>,
+}
+
+#[derive(Deserialize)]
+struct StatusCheckRollup {
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -208,7 +253,8 @@ mod tests {
             "deletions": 7,
             "reviewDecision": "CHANGES_REQUESTED",
             "author": { "login": "octocat" },
-            "repository": { "nameWithOwner": "o/r" }
+            "repository": { "nameWithOwner": "o/r" },
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE" } } }] }
         })
     }
 
@@ -222,6 +268,39 @@ mod tests {
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
         assert_eq!(pr.updated_at.to_string(), "2026-12-01T10:00:00Z");
         assert_eq!(pr.url.as_str(), "https://github.com/o/r/pull/42");
+        assert_eq!(pr.ci, Some(CiStatus::Failed));
+    }
+
+    #[test]
+    fn ci_states() {
+        let ci = |state: Value| {
+            let mut node = node();
+            node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = state;
+            summary_from_node(node).unwrap().ci
+        };
+        assert_eq!(ci(json!("SUCCESS")), Some(CiStatus::Passed));
+        assert_eq!(ci(json!("FAILURE")), Some(CiStatus::Failed));
+        assert_eq!(ci(json!("ERROR")), Some(CiStatus::Failed));
+        assert_eq!(ci(json!("PENDING")), Some(CiStatus::Running));
+        assert_eq!(ci(json!("EXPECTED")), Some(CiStatus::Running));
+        assert_eq!(ci(json!("SOMETHING_NEW")), None);
+    }
+
+    #[test]
+    fn no_ci_still_lists_the_pull_request() {
+        let mut no_checks = node();
+        no_checks["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = Value::Null;
+        let mut no_commits = node();
+        no_commits["commits"]["nodes"] = json!([]);
+        let mut null_commit = node();
+        null_commit["commits"]["nodes"] = json!([null]);
+        let mut unreadable = node();
+        unreadable["commits"] = Value::Null;
+        let mut absent = node();
+        absent.as_object_mut().unwrap().remove("commits");
+        for node in [no_checks, no_commits, null_commit, unreadable, absent] {
+            assert_eq!(summary_from_node(node).unwrap().ci, None);
+        }
     }
 
     #[test]
