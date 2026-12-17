@@ -1,3 +1,4 @@
+mod files;
 mod format;
 #[cfg(test)]
 pub mod hostile;
@@ -12,7 +13,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 pub use pull_request::SummaryCache;
 
-use super::state::{App, Screen};
+use super::state::{App, PullRequestTab, Screen};
 
 pub const ACCENT: Color = Color::Cyan;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -55,13 +56,25 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                 ("?", "help"),
                 ("q", "quit"),
             ]),
-            Screen::PullRequest(_) => hints(&[
-                ("j/k", "scroll"),
-                ("o", "open in browser"),
-                ("r", "refresh"),
-                ("?", "help"),
-                ("q", "back"),
-            ]),
+            Screen::PullRequest(ref screen) => match screen.tab {
+                PullRequestTab::Summary => hints(&[
+                    ("j/k", "scroll"),
+                    ("Tab", "files"),
+                    ("o", "open in browser"),
+                    ("r", "refresh"),
+                    ("?", "help"),
+                    ("q", "back"),
+                ]),
+                PullRequestTab::Files => hints(&[
+                    ("j/k", "line"),
+                    ("n/p", "file"),
+                    ("f", "file list"),
+                    ("Tab", "summary"),
+                    ("o", "open in browser"),
+                    ("?", "help"),
+                    ("q", "back"),
+                ]),
+            },
         },
     };
     frame.render_widget(Paragraph::new(line), left);
@@ -96,10 +109,26 @@ const INBOX_HELP: &[(&str, &str)] = &[
     ("q, Esc, Ctrl+C", "quit"),
 ];
 
-const PULL_REQUEST_HELP: &[(&str, &str)] = &[
+const SUMMARY_HELP: &[(&str, &str)] = &[
     ("j / k, ↓ / ↑", "scroll"),
     ("PgDn / PgUp, Space", "scroll a page"),
     ("g / G", "top / bottom"),
+    ("Tab, 1 2", "switch tabs"),
+    ("o", "open the pull request in the browser"),
+    ("r", "refresh"),
+    ("?", "this help"),
+    ("q, Esc", "back to the inbox"),
+    ("Ctrl+C", "quit"),
+];
+
+const FILES_HELP: &[(&str, &str)] = &[
+    ("j / k, ↓ / ↑", "move the line cursor"),
+    ("Ctrl+d / Ctrl+u", "half a page down / up"),
+    ("PgDn / PgUp, Space", "a page down / up"),
+    ("g / G", "first / last line"),
+    ("n / p, ] / [", "next / previous file"),
+    ("f", "show or hide the file list"),
+    ("Tab, 1 2", "switch tabs"),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),
     ("?", "this help"),
@@ -110,7 +139,10 @@ const PULL_REQUEST_HELP: &[(&str, &str)] = &[
 fn help(app: &App) -> &'static [(&'static str, &'static str)] {
     match app.screen {
         Screen::Inbox => INBOX_HELP,
-        Screen::PullRequest(_) => PULL_REQUEST_HELP,
+        Screen::PullRequest(ref screen) => match screen.tab {
+            PullRequestTab::Summary => SUMMARY_HELP,
+            PullRequestTab::Files => FILES_HELP,
+        },
     }
 }
 

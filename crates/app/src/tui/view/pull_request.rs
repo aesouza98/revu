@@ -1,12 +1,12 @@
-//! The pull request screen. For now one tab, Summary: status, reviewers,
-//! description and conversation.
+//! The pull request screen: a header, the tabs, and the Summary (status,
+//! reviewers, description and conversation). The Files tab is in `files`.
 
 use jiff::Timestamp;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 use revu_pull_requests::domain::{
     Association, Gap, PullRequest, PullRequestState, Remark, ReviewDecision, ReviewState,
     ReviewerVerdict, Verdict,
@@ -15,28 +15,69 @@ use revu_pull_requests::domain::{
 use super::format::{self, plain};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::files;
 use super::{ACCENT, spinner};
-use crate::tui::state::{App, LoadState, PullRequestScreen};
+use crate::tui::state::{App, LoadState, PullRequestScreen, PullRequestTab};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen) {
-    let [header, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    let [header, tabs, body] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+    ])
+    .areas(area);
     draw_header(frame, header, screen);
+    draw_tabs(frame, tabs, screen);
 
-    let title = match (&screen.load, &screen.pull_request) {
-        (LoadState::Loading, Some(_)) => format!(" Summary {} refreshing ", spinner(app)),
-        _ => " Summary ".to_owned(),
+    let name = match screen.tab {
+        PullRequestTab::Summary => "Summary",
+        PullRequestTab::Files => "Files",
     };
-    let mut block = Block::bordered()
+    let title = match (&screen.load, &screen.pull_request) {
+        (LoadState::Loading, Some(_)) => format!(" {name} {} refreshing ", spinner(app)),
+        _ => format!(" {name} "),
+    };
+    let block = Block::bordered()
         .title(title)
         .border_style(Style::new().dark_gray());
-    let inner = block.inner(body);
-    let height = usize::from(inner.height);
     let Some(pr) = &screen.pull_request else {
         screen.max_scroll.set(0);
         let paragraph = Paragraph::new(waiting(screen, app)).wrap(Wrap { trim: false });
         frame.render_widget(paragraph.block(block), body);
         return;
     };
+    match screen.tab {
+        PullRequestTab::Summary => draw_summary(frame, body, block, screen, pr),
+        PullRequestTab::Files => files::draw(frame, body, screen, pr),
+    }
+}
+
+fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
+    let selected = match screen.tab {
+        PullRequestTab::Summary => 0,
+        PullRequestTab::Files => 1,
+    };
+    let files = screen
+        .pull_request
+        .as_ref()
+        .map_or(String::new(), |pr| format!(" ({})", pr.files.len()));
+    let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
+        .select(selected)
+        .style(Style::new().dark_gray())
+        .highlight_style(Style::new().fg(ACCENT).bold().underlined())
+        .divider("·");
+    frame.render_widget(tabs, area);
+}
+
+fn draw_summary(
+    frame: &mut Frame,
+    body: Rect,
+    mut block: Block<'static>,
+    screen: &PullRequestScreen,
+    pr: &PullRequest,
+) {
+    let inner = block.inner(body);
+    let height = usize::from(inner.height);
     if let Some(note) = more_on_github(pr) {
         block = block.title_bottom(Line::from(note).yellow());
     }

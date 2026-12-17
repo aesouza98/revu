@@ -4,7 +4,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::msg::{Effect, Msg};
-use super::state::{App, PullRequestScreen, Screen, Status};
+use super::state::{App, PullRequestScreen, PullRequestTab, Screen, Status};
 
 const PAGE: isize = 10;
 
@@ -57,7 +57,7 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 app.screen = Screen::Inbox;
                 Vec::new()
             }
-            code => on_pull_request_key(screen, code),
+            _ => on_pull_request_key(screen, key),
         },
     }
 }
@@ -95,7 +95,27 @@ fn on_inbox_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     Vec::new()
 }
 
-fn on_pull_request_key(screen: &mut PullRequestScreen, code: KeyCode) -> Vec<Effect> {
+fn on_pull_request_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effect> {
+    match key.code {
+        KeyCode::Char('r') => return screen.reload(),
+        KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
+        KeyCode::Char('1') => screen.tab = PullRequestTab::Summary,
+        KeyCode::Char('2') => screen.tab = PullRequestTab::Files,
+        KeyCode::Tab | KeyCode::BackTab => {
+            screen.tab = match screen.tab {
+                PullRequestTab::Summary => PullRequestTab::Files,
+                PullRequestTab::Files => PullRequestTab::Summary,
+            };
+        }
+        _ => match screen.tab {
+            PullRequestTab::Summary => on_summary_key(screen, key.code),
+            PullRequestTab::Files => on_files_key(screen, key),
+        },
+    }
+    Vec::new()
+}
+
+fn on_summary_key(screen: &mut PullRequestScreen, code: KeyCode) {
     match code {
         KeyCode::Char('j') | KeyCode::Down => screen.scroll_by(1),
         KeyCode::Char('k') | KeyCode::Up => screen.scroll_by(-1),
@@ -103,11 +123,26 @@ fn on_pull_request_key(screen: &mut PullRequestScreen, code: KeyCode) -> Vec<Eff
         KeyCode::PageUp => screen.scroll_by(-PAGE),
         KeyCode::Char('g') | KeyCode::Home => screen.scroll = 0,
         KeyCode::Char('G') | KeyCode::End => screen.scroll_to_end(),
-        KeyCode::Char('r') => return screen.reload(),
-        KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
         _ => {}
     }
-    Vec::new()
+}
+
+fn on_files_key(screen: &mut PullRequestScreen, key: KeyEvent) {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Char('d') if control => screen.move_cursor(screen.half_page()),
+        KeyCode::Char('u') if control => screen.move_cursor(-screen.half_page()),
+        KeyCode::Char('j') | KeyCode::Down => screen.move_cursor(1),
+        KeyCode::Char('k') | KeyCode::Up => screen.move_cursor(-1),
+        KeyCode::PageDown | KeyCode::Char(' ') => screen.move_cursor(2 * screen.half_page()),
+        KeyCode::PageUp => screen.move_cursor(-2 * screen.half_page()),
+        KeyCode::Char('g') | KeyCode::Home => screen.files.cursor = 0,
+        KeyCode::Char('G') | KeyCode::End => screen.cursor_to_end(),
+        KeyCode::Char('n') | KeyCode::Char(']') => screen.next_file(),
+        KeyCode::Char('p') | KeyCode::Char('[') => screen.previous_file(),
+        KeyCode::Char('f') => screen.files.show_list = !screen.files.show_list,
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -118,7 +153,7 @@ mod tests {
 
     use super::*;
     use crate::tui::fixtures;
-    use crate::tui::state::LoadState;
+    use crate::tui::state::{LoadState, PullRequestTab};
 
     fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
         update(app, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
@@ -431,5 +466,115 @@ mod tests {
             },
         );
         app
+    }
+
+    /// PR #42 open on its Files tab, loaded with three files.
+    fn files_app() -> App {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Enter);
+        update(
+            &mut app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(42),
+                result: Ok(Box::new(fixtures::with_files(42))),
+            },
+        );
+        press(&mut app, KeyCode::Char('2'));
+        app
+    }
+
+    #[test]
+    fn tabs_switch_with_tab_and_numbers() {
+        let mut app = open_pr(&[1]);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Files);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Files);
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+    }
+
+    #[test]
+    fn the_line_cursor_stays_within_the_diff() {
+        // The patch has 2 hunk headers and 8 lines: rows 0 to 9.
+        let mut app = files_app();
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(pr_screen(&mut app).files.cursor, 0);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(pr_screen(&mut app).files.cursor, 2);
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(pr_screen(&mut app).files.cursor, 9);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(pr_screen(&mut app).files.cursor, 9);
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(pr_screen(&mut app).files.cursor, 0);
+
+        pr_screen(&mut app).files.height.set(8);
+        update(
+            &mut app,
+            Msg::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)),
+        );
+        assert_eq!(pr_screen(&mut app).files.cursor, 4, "half of 8 rows");
+        update(
+            &mut app,
+            Msg::Key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        );
+        assert_eq!(pr_screen(&mut app).files.cursor, 0);
+    }
+
+    #[test]
+    fn changing_file_starts_at_its_top_and_stays_within_the_list() {
+        let mut app = files_app();
+        press(&mut app, KeyCode::Char('G'));
+        press(&mut app, KeyCode::Char('n'));
+        let files = &pr_screen(&mut app).files;
+        assert_eq!((files.selected, files.cursor), (1, 0));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(
+            pr_screen(&mut app).files.cursor,
+            0,
+            "a file without a diff has no lines"
+        );
+        press(&mut app, KeyCode::Char(']'));
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(pr_screen(&mut app).files.selected, 2);
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('['));
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(pr_screen(&mut app).files.selected, 0);
+    }
+
+    #[test]
+    fn f_hides_and_shows_the_file_list() {
+        let mut app = files_app();
+        assert!(pr_screen(&mut app).files.show_list);
+        press(&mut app, KeyCode::Char('f'));
+        assert!(!pr_screen(&mut app).files.show_list);
+        press(&mut app, KeyCode::Char('f'));
+        assert!(pr_screen(&mut app).files.show_list);
+    }
+
+    #[test]
+    fn a_refresh_with_fewer_files_keeps_the_selection_valid() {
+        let mut app = files_app();
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('r'));
+        let mut smaller = fixtures::with_files(42);
+        smaller.files.truncate(1);
+        update(
+            &mut app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(42),
+                result: Ok(Box::new(smaller)),
+            },
+        );
+        let screen = pr_screen(&mut app);
+        assert_eq!(screen.files.selected, 0);
+        assert!(screen.selected_file().is_some());
     }
 }

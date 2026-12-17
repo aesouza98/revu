@@ -1,7 +1,9 @@
 use std::cell::{Cell, RefCell};
 
 use revu_kernel::{PullRequestRef, WebUrl};
-use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequest, PullRequestSummary};
+use revu_pull_requests::domain::{
+    ChangedFile, FileDiff, InboxFilter, InboxPage, PullRequest, PullRequestSummary,
+};
 
 use super::msg::Effect;
 use super::view::SummaryCache;
@@ -53,6 +55,8 @@ pub struct PullRequestScreen {
     /// The last load; kept while a reload is in flight.
     pub pull_request: Option<Box<PullRequest>>,
     pub load: LoadState,
+    pub tab: PullRequestTab,
+    pub files: FilesTab,
     /// First row shown.
     pub scroll: usize,
     /// How far the content can scroll, set by the view each time it draws:
@@ -72,6 +76,8 @@ impl PullRequestScreen {
             title: summary.title.clone(),
             pull_request: None,
             load: LoadState::Loading,
+            tab: PullRequestTab::Summary,
+            files: FilesTab::default(),
             scroll: 0,
             max_scroll: Cell::new(0),
             summary: RefCell::new(None),
@@ -95,6 +101,10 @@ impl PullRequestScreen {
             Ok(pull_request) => {
                 self.pull_request = Some(pull_request);
                 *self.summary.get_mut() = None;
+                // A refresh can change the files: stay within them.
+                let files = self.changed_files().len();
+                self.files.selected = self.files.selected.min(files.saturating_sub(1));
+                self.files.cursor = self.files.cursor.min(self.diff_rows().saturating_sub(1));
                 self.load = LoadState::Loaded;
                 None
             }
@@ -114,6 +124,92 @@ impl PullRequestScreen {
 
     pub fn scroll_to_end(&mut self) {
         self.scroll = self.max_scroll.get();
+    }
+
+    pub fn changed_files(&self) -> &[ChangedFile] {
+        self.pull_request.as_ref().map_or(&[], |pr| &pr.files)
+    }
+
+    pub fn selected_file(&self) -> Option<&ChangedFile> {
+        self.changed_files().get(self.files.selected)
+    }
+
+    /// Rows in the selected file's diff: each hunk's header, then its lines.
+    pub fn diff_rows(&self) -> usize {
+        match self.selected_file().map(|f| &f.diff) {
+            Some(FileDiff::Parsed(patch)) => patch.hunks.iter().map(|h| 1 + h.lines.len()).sum(),
+            _ => 0,
+        }
+    }
+
+    /// Show file `index`, from its first line.
+    pub fn select_file(&mut self, index: usize) {
+        let last = self.changed_files().len().saturating_sub(1);
+        let index = index.min(last);
+        if index != self.files.selected {
+            self.files.selected = index;
+            self.files.cursor = 0;
+            self.files.top.set(0);
+        }
+    }
+
+    pub fn next_file(&mut self) {
+        self.select_file(self.files.selected.saturating_add(1));
+    }
+
+    pub fn previous_file(&mut self) {
+        self.select_file(self.files.selected.saturating_sub(1));
+    }
+
+    pub fn move_cursor(&mut self, delta: isize) {
+        let last = self.diff_rows().saturating_sub(1);
+        self.files.cursor = self.files.cursor.saturating_add_signed(delta).min(last);
+    }
+
+    pub fn cursor_to_end(&mut self) {
+        self.files.cursor = self.diff_rows().saturating_sub(1);
+    }
+
+    /// Half the diff's height, at least one row, for Ctrl+d / Ctrl+u.
+    pub fn half_page(&self) -> isize {
+        isize::try_from(self.files.height.get() / 2)
+            .unwrap_or(1)
+            .max(1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestTab {
+    Summary,
+    Files,
+}
+
+/// The Files tab: a file list and the selected file's diff.
+#[derive(Debug)]
+pub struct FilesTab {
+    pub selected: usize,
+    /// The diff row under the cursor.
+    pub cursor: usize,
+    pub show_list: bool,
+    /// First diff row shown, moved by the view to keep the cursor in sight.
+    pub top: Cell<usize>,
+    /// Rows the diff has on screen, set by the view each time it draws.
+    pub height: Cell<usize>,
+    /// First file shown in the list, moved by the view to keep the
+    /// selection in sight.
+    pub list_top: Cell<usize>,
+}
+
+impl Default for FilesTab {
+    fn default() -> Self {
+        Self {
+            selected: 0,
+            cursor: 0,
+            show_list: true,
+            top: Cell::new(0),
+            height: Cell::new(0),
+            list_top: Cell::new(0),
+        }
     }
 }
 
