@@ -24,7 +24,8 @@ pub fn visible(text: &str) -> impl Iterator<Item = char> + '_ {
     text.chars().filter(|&c| !is_hidden(c))
 }
 
-fn is_hidden(c: char) -> bool {
+/// Whether [`plain`] drops `c`.
+pub fn is_hidden(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
