@@ -96,12 +96,11 @@ fn on_inbox_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 }
 
 fn on_pull_request_key(screen: &mut PullRequestScreen, code: KeyCode) -> Vec<Effect> {
-    let page = i32::try_from(PAGE).unwrap_or(10);
     match code {
         KeyCode::Char('j') | KeyCode::Down => screen.scroll_by(1),
         KeyCode::Char('k') | KeyCode::Up => screen.scroll_by(-1),
-        KeyCode::PageDown | KeyCode::Char(' ') => screen.scroll_by(page),
-        KeyCode::PageUp => screen.scroll_by(-page),
+        KeyCode::PageDown | KeyCode::Char(' ') => screen.scroll_by(PAGE),
+        KeyCode::PageUp => screen.scroll_by(-PAGE),
         KeyCode::Char('g') | KeyCode::Home => screen.scroll = 0,
         KeyCode::Char('G') | KeyCode::End => screen.scroll_to_end(),
         KeyCode::Char('r') => return screen.reload(),

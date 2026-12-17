@@ -10,6 +10,8 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
+pub use pull_request::SummaryCache;
+
 use super::state::{App, Screen};
 
 pub const ACCENT: Color = Color::Cyan;

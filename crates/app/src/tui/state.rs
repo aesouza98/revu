@@ -1,9 +1,10 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequest, PullRequestSummary};
 
 use super::msg::Effect;
+use super::view::SummaryCache;
 
 /// The whole UI state.
 #[derive(Debug)]
@@ -52,11 +53,14 @@ pub struct PullRequestScreen {
     /// The last load; kept while a reload is in flight.
     pub pull_request: Option<Box<PullRequest>>,
     pub load: LoadState,
-    /// First line shown.
-    pub scroll: u16,
+    /// First row shown.
+    pub scroll: usize,
     /// How far the content can scroll, set by the view each time it draws:
     /// only the view knows how lines wrap at the current width.
-    pub max_scroll: Cell<u16>,
+    pub max_scroll: Cell<usize>,
+    /// The view's laid-out Summary, kept between draws; cleared when a new
+    /// load arrives.
+    pub summary: RefCell<Option<SummaryCache>>,
 }
 
 impl PullRequestScreen {
@@ -70,6 +74,7 @@ impl PullRequestScreen {
             load: LoadState::Loading,
             scroll: 0,
             max_scroll: Cell::new(0),
+            summary: RefCell::new(None),
         };
         let effect = Effect::LoadPullRequest(screen.id.clone());
         (screen, effect)
@@ -89,6 +94,7 @@ impl PullRequestScreen {
         match result {
             Ok(pull_request) => {
                 self.pull_request = Some(pull_request);
+                *self.summary.get_mut() = None;
                 self.load = LoadState::Loaded;
                 None
             }
@@ -99,11 +105,11 @@ impl PullRequestScreen {
         }
     }
 
-    pub fn scroll_by(&mut self, delta: i32) {
-        let target = i32::from(self.scroll).saturating_add(delta);
-        let max = i32::from(self.max_scroll.get());
-        // Both bounds fit in a u16, so the conversion can't fail.
-        self.scroll = u16::try_from(target.clamp(0, max)).unwrap_or(0);
+    pub fn scroll_by(&mut self, delta: isize) {
+        self.scroll = self
+            .scroll
+            .saturating_add_signed(delta)
+            .min(self.max_scroll.get());
     }
 
     pub fn scroll_to_end(&mut self) {

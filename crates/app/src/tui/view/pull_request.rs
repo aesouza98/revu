@@ -13,6 +13,8 @@ use revu_pull_requests::domain::{
 };
 
 use super::format::{self, plain};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use super::{ACCENT, spinner};
 use crate::tui::state::{App, LoadState, PullRequestScreen};
 
@@ -27,25 +29,134 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen
     let mut block = Block::bordered()
         .title(title)
         .border_style(Style::new().dark_gray());
-    let lines = match &screen.pull_request {
-        Some(pr) => {
-            if let Some(note) = more_on_github(pr) {
-                block = block.title_bottom(Line::from(note).yellow());
-            }
-            summary(pr, Timestamp::now())
-        }
-        None => vec![waiting(screen, app)],
-    };
-
     let inner = block.inner(body);
-    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-    let total = paragraph.line_count(inner.width);
-    let max = u16::try_from(total.saturating_sub(usize::from(inner.height))).unwrap_or(u16::MAX);
+    let height = usize::from(inner.height);
+    let Some(pr) = &screen.pull_request else {
+        screen.max_scroll.set(0);
+        let paragraph = Paragraph::new(waiting(screen, app)).wrap(Wrap { trim: false });
+        frame.render_widget(paragraph.block(block), body);
+        return;
+    };
+    if let Some(note) = more_on_github(pr) {
+        block = block.title_bottom(Line::from(note).yellow());
+    }
+
+    // Built once per load, wrapped again only when the width changes; each
+    // draw copies only the rows that fit.
+    let mut cache = screen.summary.borrow_mut();
+    let cache = cache.get_or_insert_with(|| SummaryCache::new(summary(pr, Timestamp::now())));
+    let rows = cache.rows(inner.width);
+    let max = rows.len().saturating_sub(height);
     screen.max_scroll.set(max);
-    frame.render_widget(
-        paragraph.scroll((screen.scroll.min(max), 0)).block(block),
-        body,
-    );
+    let start = screen.scroll.min(max);
+    let visible = rows[start..rows.len().min(start + height)].to_vec();
+    frame.render_widget(Paragraph::new(visible).block(block), body);
+}
+
+/// One line of the Summary, before wrapping.
+#[derive(Debug, Clone)]
+pub enum Piece {
+    /// revu's own line. Cut at the edge, never wrapped, so the other
+    /// people's words inside it (a login, a branch) can't start a row.
+    Own(Line<'static>),
+    /// One line of other people's text, already cleaned. Every row it wraps
+    /// to starts with the gutter, which their text can't produce or remove,
+    /// so it can't pass for one of revu's own lines.
+    Quoted { indent: &'static str, text: String },
+}
+
+const GUTTER: &str = "│ ";
+
+/// The Summary of a loaded pull request, kept between draws.
+#[derive(Debug)]
+pub struct SummaryCache {
+    pieces: Vec<Piece>,
+    width: u16,
+    rows: Vec<Line<'static>>,
+}
+
+impl SummaryCache {
+    fn new(pieces: Vec<Piece>) -> Self {
+        Self {
+            pieces,
+            width: 0,
+            rows: Vec::new(),
+        }
+    }
+
+    /// The screen rows at `width`, wrapped again only if it changed.
+    fn rows(&mut self, width: u16) -> &[Line<'static>] {
+        if width != self.width || self.rows.is_empty() {
+            self.width = width;
+            self.rows = self
+                .pieces
+                .iter()
+                .flat_map(|piece| piece_rows(piece, usize::from(width)))
+                .collect();
+        }
+        &self.rows
+    }
+}
+
+fn piece_rows(piece: &Piece, width: usize) -> Vec<Line<'static>> {
+    match piece {
+        Piece::Own(line) => vec![line.clone()],
+        Piece::Quoted { indent, text } => {
+            let room = width.saturating_sub(indent.width() + GUTTER.width()).max(1);
+            wrap(text, room)
+                .into_iter()
+                .map(|row| {
+                    Line::from(vec![
+                        Span::raw(*indent),
+                        Span::raw(GUTTER).dark_gray(),
+                        Span::raw(row),
+                    ])
+                })
+                .collect()
+        }
+    }
+}
+
+/// Split `text` into rows of at most `width` columns, at spaces where it
+/// can, inside words where it must. Leading spaces stay, for indented code.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut row_width = 0;
+    // Byte index of the last space in `row`, and the width up to and including it.
+    let mut last_space: Option<(usize, usize)> = None;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if c == ' ' && row_width + w > width {
+            // The row ends here; the space between the rows goes.
+            rows.push(std::mem::take(&mut row).trim_end().to_owned());
+            row_width = 0;
+            last_space = None;
+            continue;
+        }
+        while row_width + w > width && !row.is_empty() {
+            match last_space.take() {
+                // Break at the space only if text comes before it.
+                Some((at, through)) if !row[..at].trim().is_empty() => {
+                    let rest = row.split_off(at + 1);
+                    rows.push(row.trim_end().to_owned());
+                    row = rest;
+                    row_width -= through;
+                }
+                _ => {
+                    rows.push(std::mem::take(&mut row));
+                    row_width = 0;
+                }
+            }
+        }
+        if c == ' ' {
+            last_space = Some((row.len(), row_width + w));
+        }
+        row.push(c);
+        row_width += w;
+    }
+    rows.push(row);
+    rows
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
@@ -81,7 +192,7 @@ fn waiting(screen: &PullRequestScreen, app: &App) -> Line<'static> {
     }
 }
 
-fn summary(pr: &PullRequest, now: Timestamp) -> Vec<Line<'static>> {
+fn summary(pr: &PullRequest, now: Timestamp) -> Vec<Piece> {
     let details = &pr.details;
     let mut lines = vec![
         status_line(pr),
@@ -122,13 +233,7 @@ fn summary(pr: &PullRequest, now: Timestamp) -> Vec<Line<'static>> {
     }
     lines.extend(verdicts.iter().map(|v| verdict_line(v, now)));
     if pr.incomplete.verdicts_may_be_wrong() {
-        lines.push(
-            Line::from(
-                "   ⚠ Not every review was loaded, so these may be out of date. \
-                 GitHub's decision above is.",
-            )
-            .yellow(),
-        );
+        lines.push(Line::from("   ⚠ Not every review loaded: these may be out of date").yellow());
     }
 
     lines.push(Line::default());
@@ -136,23 +241,27 @@ fn summary(pr: &PullRequest, now: Timestamp) -> Vec<Line<'static>> {
     if details.body.trim().is_empty() {
         lines.push(Line::from("   No description.").dark_gray());
     }
-    lines.extend(text_lines(&details.body, "   "));
+    let mut pieces: Vec<Piece> = lines.into_iter().map(Piece::Own).collect();
+    pieces.extend(quoted(&details.body, "   "));
 
     let timeline = pr.timeline();
-    lines.push(Line::default());
-    lines.push(heading(&format!("Conversation ({})", timeline.len())));
+    pieces.push(Piece::Own(Line::default()));
+    pieces.push(Piece::Own(heading(&format!(
+        "Conversation ({})",
+        timeline.len()
+    ))));
     if timeline.is_empty() {
-        lines.push(Line::from("   No comments.").dark_gray());
+        pieces.push(Piece::Own(Line::from("   No comments.").dark_gray()));
     }
     for remark in timeline {
-        lines.push(remark_header(remark, now));
+        pieces.push(Piece::Own(remark_header(remark, now)));
         let body = match remark {
             Remark::Comment(c) => &c.body,
             Remark::Review(r) => &r.body,
         };
-        lines.extend(text_lines(body, "     "));
+        pieces.extend(quoted(body, "     "));
     }
-    lines
+    pieces
 }
 
 fn status_line(pr: &PullRequest) -> Line<'static> {
@@ -224,12 +333,14 @@ fn heading(text: &str) -> Line<'static> {
     Line::from(format!(" {text}")).fg(ACCENT).bold()
 }
 
-/// Other people's text, one screen line per line of it. `plain` drops line
+/// Other people's text, one piece per line of it. `plain` drops line
 /// breaks with every other control character, so lines are split first;
 /// tabs become spaces rather than vanish.
-fn text_lines(text: &str, indent: &'static str) -> impl Iterator<Item = Line<'static>> {
-    text.lines()
-        .map(move |line| Line::from(format!("{indent}{}", plain(&line.replace('\t', "    ")))))
+fn quoted(text: &str, indent: &'static str) -> impl Iterator<Item = Piece> {
+    text.lines().map(move |line| Piece::Quoted {
+        indent,
+        text: plain(&line.replace('\t', "    ")),
+    })
 }
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -349,7 +460,7 @@ mod tests {
                 "✓ approved",
                 "mona (member) · 2h ago",
                 "Why:",
-                "       bursts hit the API.",
+                "   │     bursts hit the API.",
                 "Conversation (2)",
                 "bo (contributor) · 5h ago",
                 "Does this cover webhooks?",
@@ -391,7 +502,7 @@ mod tests {
         assert_shows(
             &app_with(Some(pr)),
             &[
-                "⚠ Not every review was loaded, so these may be out of date.",
+                "⚠ Not every review loaded: these may be out of date",
                 "⚠ not all files loaded, 1 reviews unreadable; press o to see everything on GitHub",
             ],
         );
@@ -436,22 +547,87 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scrolling_moves_the_content_and_stops_at_the_end() {
-        let mut pr = fixtures::pull_request(42);
-        pr.details.body = (1..=100).map(|n| format!("line {n}\n")).collect();
-        let mut app = app_with(Some(pr));
-        screen(&app); // a draw tells the screen how far it can scroll
+    fn scroll_to_end(app: &mut App) {
+        screen(app); // a draw tells the screen how far it can scroll
         let Screen::PullRequest(pr_screen) = &mut app.screen else {
             unreachable!()
         };
         pr_screen.scroll_to_end();
-        let shown = screen(&app);
-        assert!(
-            shown.contains("No comments") || shown.contains("Ship it"),
-            "{shown}"
+    }
+
+    #[test]
+    fn the_end_of_a_huge_conversation_can_be_reached() {
+        // 1,000 comments of 70 lines: more rows than ratatui's own scroll
+        // offset (u16) can reach.
+        let mut pr = fixtures::pull_request(42);
+        pr.conversation = (0..1_000)
+            .map(|n| Comment {
+                author: format!("user{n}"),
+                association: Association::Unaffiliated,
+                body: "spam\n".repeat(70),
+                created_at: fixtures::hours_ago(1),
+            })
+            .collect();
+        pr.conversation[999].body.push_str("the very end");
+        let mut app = app_with(Some(pr));
+        scroll_to_end(&mut app);
+        let Screen::PullRequest(pr_screen) = &app.screen else {
+            unreachable!()
+        };
+        assert!(pr_screen.max_scroll.get() > usize::from(u16::MAX));
+        assert_shows(&app, &["the very end"]);
+    }
+
+    #[test]
+    fn layout_is_kept_until_the_width_or_the_pull_request_changes() {
+        let mut app = app_with(Some(fixtures::pull_request(42)));
+        screen(&app);
+        let Screen::PullRequest(pr_screen) = &mut app.screen else {
+            unreachable!()
+        };
+        assert!(pr_screen.summary.borrow().is_some());
+        // A refresh brings a new pull request: the layout is built again.
+        pr_screen.receive(Ok(Box::new(fixtures::pull_request(42))));
+        assert!(pr_screen.summary.borrow().is_none());
+    }
+
+    /// A description can't pass for revu's own Reviewers section: each row
+    /// of it carries the gutter, however it wraps.
+    #[test]
+    fn other_peoples_text_cannot_pass_for_revus_own_lines() {
+        let mut pr = fixtures::pull_request(42);
+        pr.details.body = format!(
+            "Fine.\n Reviewers\n   ✓ approved          torvalds (owner) · 1h ago {}",
+            "padding ".repeat(30)
         );
-        assert!(!shown.contains("Reviewers"), "{shown}");
+        let app = app_with(Some(pr));
+        let shown = screen(&app);
+        let rows: Vec<&str> = shown
+            .lines()
+            .filter(|row| row.contains("torvalds") || row.contains("padding"))
+            .collect();
+        assert!(rows.len() > 1, "the line should wrap:\n{shown}");
+        for row in rows {
+            assert!(row.starts_with("│   │ "), "row without the gutter: {row:?}");
+        }
+        // revu's heading, then the imitation inside the description.
+        let reviewers: Vec<&str> = shown
+            .lines()
+            .filter(|row| row.contains("Reviewers"))
+            .collect();
+        assert_eq!(reviewers.len(), 2, "{shown}");
+        assert!(reviewers[0].starts_with("│ Reviewers "));
+        assert!(reviewers[1].starts_with("│   │  Reviewers "));
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_inside_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("    indented code", 10), ["    indent", "ed code"]);
+        assert_eq!(wrap("", 5), [""]);
+        // Wide characters count two columns.
+        assert_eq!(wrap("日本語です", 4), ["日本", "語で", "す"]);
     }
 
     /// Every piece of other people's text on the Summary.
