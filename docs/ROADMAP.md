@@ -33,10 +33,34 @@ clean, plus something runnable or demonstrable.
 - **Demo:** browse any PR's description and full diff in the terminal
 
 ## Phase 3 — Reviewing
-- [ ] `review` domain: `ReviewDraft` aggregate, `Verdict`, `ReviewSubmission` (parse-don't-validate rules)
-- [ ] ports: `ReviewCommands` (in), `ReviewGateway` (out); GitHub adapter
-- [ ] TUI: text-input widget, compose modal, inline comment on the cursor line, delete draft comment,
-      approve / request changes / comment, conversation comment, per-PR drafts, reload after submit
+The first phase that writes to GitHub. One PR per step:
+1. [ ] `review` domain: `ReviewDraft` aggregate (pending inline comments + the commit they were written
+       against), `Verdict`, `ReviewSubmission` (parse-don't-validate rules)
+2. [ ] ports: `ReviewCommands` (in), `ReviewGateway` (out); GitHub adapter: one `POST …/reviews` per review
+       (all or nothing), `POST …/issues/{n}/comments`; GitHub's refusals in plain words
+3. [ ] TUI: text editor (a small crate) and compose window, proven end to end with a conversation comment
+       (`C`, `Ctrl+S` posts, reload after)
+4. [ ] TUI: draft inline comments on the cursor line (`c`; the comment toggle moves to `h`), shown under
+       the line as unsent, `d` deletes; kept per PR; quitting with drafts asks first (`q`, and `Ctrl+C`:
+       with drafts, a second `Ctrl+C` quits; without, it quits at once as before)
+5. [ ] TUI: submit the review (`a` / `x` / `s`): body, summary of what is sent, `Ctrl+S`, reload after
+6. [ ] (optional) reply to an existing thread
+
+Decisions:
+- Drafts live in memory, per PR (saving them to disk can come later); not GitHub's pending reviews.
+- A review is submitted against the commit it was written on; new commits since then get a warning.
+  If GitHub refuses (e.g. after a force-push), its reason is shown and the drafts are kept.
+- After a reload brings a new head, drafts aren't placed on the new diff, where a line number can mean
+  another line: they're listed at the top of their file as "written on commit abc1234", until they're
+  submitted or deleted. (Placing them where the line's text still matches can come later.)
+- Single-line comments; line ranges later.
+- Safety: nothing is posted without `Ctrl+S`, which names the PR; no second submit while one is in flight,
+  and after a timeout revu reloads and checks before a retry; pasted text arrives as text, never as keys.
+- What you see is what gets posted: the editor and the submit summary show hidden characters (bidi
+  controls, zero-width characters) visibly, e.g. `⟨U+202E⟩`, rather than cleaning them only on screen.
+  So pasted (or, in Phase 4, AI-written) text can't carry them out under your name unseen.
+- Live tests post to a private sandbox repo, each run with the owner's go-ahead. GitHub refuses to let an
+  author approve or request changes on their own PR, so those two verdicts need a second account.
 - **Demo:** leave inline comments and submit a real review
 
 ## Phase 4 — AI review assistant

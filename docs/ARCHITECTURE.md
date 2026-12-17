@@ -222,7 +222,7 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | Global | `?` help · `Ctrl+C` quit · `o` open in browser · `r` reload |
 | Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `q` quit |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` submit as comment · `C` conversation comment |
-| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` inline comment · `d` delete draft comment · `A` ask AI about this line |
+| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` inline comment · `d` delete draft comment · `h` hide or show comments · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |
 | Compose modal | `Ctrl+S` submit · `Esc` cancel |
 
