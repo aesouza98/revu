@@ -19,7 +19,9 @@ assistant. Rust, modular monolith, package-by-feature, hexagonal modules.
                              │ inbound ports│             │
           ┌──────────────────▼──┐ ┌─────────▼───────┐ ┌───▼─────────────────┐
           │ pull-requests       │ │ review          │ │ ai-assistant        │
-          │  domain/  port/     │ │  domain/ port/  │ │  domain/  port/     │
+          │  domain/            │ │  domain/        │ │  domain/            │
+          │  application/       │ │  application/   │ │  application/       │
+          │  port/              │ │  port/          │ │  port/              │
           │  adapter/github     │ │  adapter/github │ │  adapter/claude_code│
           └─────────┬───────────┘ └───────┬─────────┘ └──────┬──────────────┘
                     │ adapters only       │                  │
@@ -99,10 +101,11 @@ crate of its own:
 ```
 crates/<feature>/src/
 ├── lib.rs
-├── domain/          entities, value objects, domain services, errors
-│   ├── model.rs     pure data + invariants (no I/O, no async)
-│   └── service.rs   application service: implements inbound ports by
-│                    orchestrating domain objects + outbound ports
+├── domain/          business rules: entities, value objects, domain services, errors
+│   └── model.rs     pure data + invariants (no I/O, no async)
+├── application/     use cases
+│   └── service.rs   implements inbound ports by orchestrating the domain
+│                    and the outbound ports; holds no business rules itself
 ├── port/
 │   ├── inbound/     use cases the feature offers (driving side)
 │   │   ├── mod.rs                    re-exports each port
@@ -116,18 +119,22 @@ crates/<feature>/src/
 
 Rules:
 
-1. `domain` depends on nothing but `kernel` and the std/time/error crates.
+1. `domain` depends on nothing but `kernel` and the std/time/error crates: not on
+   `port`, `application` or `adapter`, and nothing in it is async.
    It contains no `reqwest`, `serde` DTOs or terminal code. `kernel` itself
-   adds only `url`, a parser with no I/O, for `WebUrl`. Services may use
-   `futures` combinators (`try_join!`) to run port calls at the same time.
-2. `port` holds traits (`#[async_trait]`, `Send + Sync`) that use domain types only.
+   adds only `url`, a parser with no I/O, for `WebUrl`.
+2. `application` depends on `domain` + `port`. Its services implement the inbound
+   ports and call the outbound ones; a decision about the business (is this review
+   valid? which filter comes first?) belongs in `domain`, which they call. Services
+   may use `futures` combinators (`try_join!`) to run port calls at the same time.
+3. `port` holds traits (`#[async_trait]`, `Send + Sync`) that use domain types only.
    One contract per file, named after it, under `inbound/` or `outbound/`; each folder's
    `mod.rs` re-exports them, so callers write `port::inbound::BrowsePullRequests`.
-3. `adapter` depends on `port` + `domain` + shared libraries (`github`). DTOs never leak out of an adapter.
-4. Services receive their dependencies through the constructor as
+4. `adapter` depends on `port` + `domain` + shared libraries (`github`). DTOs never leak out of an adapter.
+5. Services receive their dependencies through the constructor as
    `Arc<dyn OutboundPort>`. The UI receives `Arc<dyn InboundPort>`.
    **No service locator, no global state.**
-5. Each feature has its own error enum (`thiserror`). Adapters translate infra
+6. Each feature has its own error enum (`thiserror`). Adapters translate infra
    errors into it. Only the binary uses `anyhow`.
 
 ## 4. Principles, and where they apply
@@ -138,7 +145,7 @@ Rules:
 | **OCP** | New AI backend (raw Messages API, another CLI) = a new `ReviewAgent` adapter; nothing else changes. Same for GitLab later. |
 | **LSP** | Any `PullRequestReader` (GitHub, fake, cached) is interchangeable; tests use in-memory fakes. |
 | **ISP** | Small ports: `PullRequestFinder` (search) and `PullRequestReader` (details), not one fat "GitHubService". |
-| **DIP** | Domain/services depend on port traits; the binary wires concrete adapters. |
+| **DIP** | Application services depend on port traits, and the domain on neither; the binary wires concrete adapters. |
 | Chain of responsibility | Token discovery (`ChainTokenSource`). |
 | Builder | Adapter configuration (`ClaudeCodeAgent::new(..).with_model(..)`). |
 | Elm architecture / Command | TUI: `update(&mut App, Msg) -> Vec<Effect>` is pure; an `EffectRunner` performs I/O and feeds results back as `Msg`. |
