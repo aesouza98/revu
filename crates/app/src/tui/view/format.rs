@@ -1,4 +1,7 @@
 use jiff::{SignedDuration, Timestamp};
+use ratatui::style::Stylize;
+use ratatui::text::{Line, Span};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The filter for other people's text: see [`revu_kernel::text::plain`].
 pub use revu_kernel::text::plain;
@@ -18,6 +21,68 @@ pub fn age(since: Timestamp, now: Timestamp) -> String {
         _ if days < 365 => format!("{}mo", days / 30),
         _ => format!("{}y", days / 365),
     }
+}
+
+/// Starts every row of other people's text. Their text can't produce or
+/// remove it, so it can't pass for one of revu's own lines.
+pub const GUTTER: &str = "│ ";
+
+/// One line of other people's text, already cleaned with [`plain`], as
+/// screen rows of at most `width` columns, each with the gutter.
+pub fn quote(indent: &str, text: &str, width: usize) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(indent.width() + GUTTER.width()).max(1);
+    wrap(text, room)
+        .into_iter()
+        .map(|row| {
+            Line::from(vec![
+                Span::raw(indent.to_owned()),
+                Span::raw(GUTTER).dark_gray(),
+                Span::raw(row),
+            ])
+        })
+        .collect()
+}
+
+/// Split `text` into rows of at most `width` columns, at spaces where it
+/// can, inside words where it must. Leading spaces stay, for indented code.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut row_width = 0;
+    // Byte index of the last space in `row`, and the width up to and including it.
+    let mut last_space: Option<(usize, usize)> = None;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if c == ' ' && row_width + w > width {
+            // The row ends here; the space between the rows goes.
+            rows.push(std::mem::take(&mut row).trim_end().to_owned());
+            row_width = 0;
+            last_space = None;
+            continue;
+        }
+        while row_width + w > width && !row.is_empty() {
+            match last_space.take() {
+                // Break at the space only if text comes before it.
+                Some((at, through)) if !row[..at].trim().is_empty() => {
+                    let rest = row.split_off(at + 1);
+                    rows.push(row.trim_end().to_owned());
+                    row = rest;
+                    row_width -= through;
+                }
+                _ => {
+                    rows.push(std::mem::take(&mut row));
+                    row_width = 0;
+                }
+            }
+        }
+        if c == ' ' {
+            last_space = Some((row.len(), row_width + w));
+        }
+        row.push(c);
+        row_width += w;
+    }
+    rows.push(row);
+    rows
 }
 
 #[cfg(test)]
@@ -41,5 +106,15 @@ mod tests {
         for (elapsed, expected) in cases {
             assert_eq!(age(now - elapsed, now), expected, "{elapsed}");
         }
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_inside_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("    indented code", 10), ["    indent", "ed code"]);
+        assert_eq!(wrap("", 5), [""]);
+        // Wide characters count two columns.
+        assert_eq!(wrap("日本語です", 4), ["日本", "語で", "す"]);
     }
 }
