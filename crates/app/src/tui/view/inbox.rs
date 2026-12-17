@@ -3,22 +3,18 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Tabs, Wrap};
-use revu_pull_requests::domain::{
-    CiStatus, InboxSort, PullRequestSummary, ReviewDecision, SortColumn, SortDirection,
-};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use revu_pull_requests::domain::{CiStatus, PullRequestSummary, ReviewDecision, SortColumn};
 
 use super::format::{self, plain};
-use super::{ACCENT, centered, spinner};
-use crate::tui::state::{App, InboxTab, LoadState, SortMenu};
+use super::sort_menu::arrow;
+use super::{ACCENT, spinner};
+use crate::tui::state::{App, InboxTab, LoadState};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
     draw_header(frame, header, app);
     draw_list(frame, list, app);
-    if let Some(menu) = app.inbox.sort_menu {
-        draw_sort_menu(frame, menu, app.inbox.sort);
-    }
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -108,64 +104,6 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         .highlight_symbol("▌");
     let mut state = TableState::default().with_selected(Some(tab.selected));
     frame.render_stateful_widget(table, area, &mut state);
-}
-
-/// ▲ ascending, ▼ descending.
-fn arrow(direction: SortDirection) -> &'static str {
-    match direction {
-        SortDirection::Ascending => "▲",
-        SortDirection::Descending => "▼",
-    }
-}
-
-/// What sorting by `column` in `direction` looks like.
-fn describe(column: SortColumn, direction: SortDirection) -> &'static str {
-    use SortDirection::{Ascending, Descending};
-    match (column, direction) {
-        (SortColumn::PullRequest | SortColumn::Title | SortColumn::Author, Ascending) => "A to Z",
-        (SortColumn::PullRequest | SortColumn::Title | SortColumn::Author, Descending) => "Z to A",
-        (SortColumn::Changes, Ascending) => "smallest first",
-        (SortColumn::Changes, Descending) => "largest first",
-        (SortColumn::Review, Ascending) => "changes requested first",
-        (SortColumn::Review, Descending) => "changes requested last",
-        (SortColumn::Age, Ascending) => "youngest first",
-        (SortColumn::Age, Descending) => "oldest first",
-    }
-}
-
-fn draw_sort_menu(frame: &mut Frame, menu: SortMenu, sort: InboxSort) {
-    let lines: Vec<Line> = SortColumn::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, &column)| {
-            // The marker says how the list is sorted now; the hint, what
-            // picking this entry would do.
-            let next = sort.pick(column);
-            let marker = if column == sort.column {
-                arrow(sort.direction)
-            } else {
-                " "
-            };
-            let line = Line::from(vec![
-                Span::styled(format!(" {} ", i + 1), Style::new().fg(ACCENT).bold()),
-                Span::raw(format!("{marker} {:<13}", column.label())),
-                Span::raw(describe(column, next.direction)).dark_gray(),
-            ]);
-            if i == menu.cursor {
-                line.style(Style::new().bg(Color::DarkGray).bold())
-            } else {
-                line
-            }
-        })
-        .collect();
-    let height = lines.len() as u16 + 2;
-    let area = centered(frame.area(), 46, height);
-    let block = Block::bordered()
-        .title(" Sort by ")
-        .title_bottom(Line::from(" Enter or 1–6 · again reverses · Esc ").right_aligned())
-        .border_style(Style::new().fg(ACCENT));
-    frame.render_widget(Clear, area);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 /// Says when the list doesn't show every match, and why.

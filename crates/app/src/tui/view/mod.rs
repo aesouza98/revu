@@ -4,6 +4,7 @@ mod format;
 pub mod hostile;
 mod inbox;
 mod pull_request;
+mod sort_menu;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -30,6 +31,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
     }
     draw_status(frame, status, app);
+    if let (Screen::Inbox, Some(menu)) = (&app.screen, app.inbox.sort_menu) {
+        sort_menu::draw(frame, menu, app.inbox.sort);
+    }
     if app.show_help {
         draw_help(frame, help(app));
     }
