@@ -58,17 +58,17 @@ svg .amk{fill:var(--acc)}
 <main>
 <h1>revu: how the PR review tool fits together</h1>
 <p class="lede" style="margin-bottom:0;color:var(--acc)">Review GitHub pull requests from your terminal, with an AI co-reviewer.</p>
-<p class="lede">A Rust modular monolith. Each feature is its own crate, built as a small hexagon: <code>domain</code> in the middle, <code>port</code> traits on the edge, <code>adapter</code> implementations outside. Only the binary crate wires them together.</p>
+<p class="lede">A Rust modular monolith. Each feature is its own crate, built as a small hexagon: <code>domain</code> in the middle, <code>application</code> use cases around it, <code>port</code> traits on the edge, <code>adapter</code> implementations outside. Only the binary crate wires them together.</p>
 <nav class="scroll" aria-label="Sections">
 <a href="#crates">Crate map</a><a href="#hexagon">One feature</a><a href="#loop">Event loop</a><a href="#review">Submitting a review</a><a href="#ai">AI assistant</a><a href="#screens">Screens</a><a href="#states">State machines</a><a href="#roadmap">Roadmap</a>
 </nav>
 
 <section id="crates">
 <h2>Features never import each other</h2>
-<p>Every module is a separate crate, so the compiler enforces the boundaries. The <code>app</code> crate is the only one that sees every feature. It wires concrete adapters into services (dependency injection) and drives them through their inbound ports.</p>
+<p>Every module is a separate crate, so the compiler enforces the boundaries. The <code>app</code> crate is the only one that sees every feature. It wires concrete adapters into services (dependency injection) and drives them through their inbound ports. Features sit directly under <code>crates/</code>; the libraries they share, which have no domain and no ports, sit under <code>crates/shared/</code>.</p>
 <figure>
 <div class="wide">
-<svg viewBox="0 0 900 500" role="img" aria-label="Crate dependency graph: app depends on the three feature crates; pull-requests and review use the github infrastructure crate; ai-assistant spawns the claude CLI; features do not depend on each other; kernel is shared by all.">
+<svg viewBox="0 0 900 440" role="img" aria-label="Crate dependency graph: app depends on the three feature crates; each feature has domain, application, port and adapter layers; the adapters of pull-requests and review use the github library; ai-assistant spawns the claude CLI; features do not depend on each other; github and kernel are shared libraries under crates/shared, and kernel is used by every crate.">
 <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
 <rect class="box" x="330" y="24" width="240" height="64" rx="8"/>
 <text class="t" x="450" y="51">app · binary revu</text>
@@ -77,85 +77,93 @@ svg .amk{fill:var(--acc)}
 <path class="ln" d="M450 88 L450 170" marker-end="url(#m1)"/>
 <path class="ln" d="M450 88 L750 170" marker-end="url(#m1)"/>
 <text class="lbl" x="450" y="134">inbound ports</text>
-<rect class="feat" x="40" y="170" width="220" height="80" rx="8"/>
+<rect class="feat" x="40" y="170" width="220" height="96" rx="8"/>
 <text class="t" x="150" y="196">pull-requests</text>
 <text class="s" x="150" y="216">inbox · details · diff</text>
-<text class="s at" x="150" y="236">domain · port · adapter</text>
-<rect class="feat" x="340" y="170" width="220" height="80" rx="8"/>
+<text class="s at" x="150" y="238">domain · application</text>
+<text class="s at" x="150" y="255">port · adapter</text>
+<rect class="feat" x="340" y="170" width="220" height="96" rx="8"/>
 <text class="t" x="450" y="196">review</text>
 <text class="s" x="450" y="216">drafts · verdicts · comments</text>
-<text class="s at" x="450" y="236">domain · port · adapter</text>
-<rect class="feat" x="640" y="170" width="220" height="80" rx="8"/>
+<text class="s at" x="450" y="238">domain · application</text>
+<text class="s at" x="450" y="255">port · adapter</text>
+<rect class="feat" x="640" y="170" width="220" height="96" rx="8"/>
 <text class="t" x="750" y="196">ai-assistant</text>
 <text class="s" x="750" y="216">prompt · session · events</text>
-<text class="s at" x="750" y="236">domain · port · adapter</text>
+<text class="s at" x="750" y="238">domain · application</text>
+<text class="s at" x="750" y="255">port · adapter</text>
 <path class="aln dash" d="M266 210 H334"/><text class="albl" x="300" y="203">✕</text>
 <path class="aln dash" d="M566 210 H634"/><text class="albl" x="600" y="203">✕</text>
-<path class="ln" d="M150 250 L210 330" marker-end="url(#m1)"/>
-<path class="ln" d="M450 250 L330 330" marker-end="url(#m1)"/>
-<text class="lbl st" x="398" y="294">adapters use</text>
-<rect class="box" x="120" y="330" width="280" height="64" rx="8"/>
-<text class="t" x="260" y="356">github</text>
-<text class="s" x="260" y="377">REST · GraphQL · pagination · auth</text>
-<path class="ln" d="M750 250 L750 330" marker-end="url(#m1)"/>
-<text class="lbl st" x="760" y="294">spawns</text>
+<rect class="zone dash" x="105" y="300" width="525" height="124" rx="12"/>
+<path class="ln" d="M150 266 L200 330" marker-end="url(#m1)"/>
+<path class="ln" d="M450 266 L320 330" marker-end="url(#m1)"/>
+<text class="lbl" x="290" y="290">adapters use</text>
+<rect class="box" x="120" y="330" width="240" height="64" rx="8"/>
+<text class="t" x="240" y="356">github</text>
+<text class="s" x="240" y="377">auth · REST · GraphQL · pagination</text>
+<rect class="box" x="380" y="330" width="240" height="64" rx="8"/>
+<text class="t" x="500" y="356">kernel</text>
+<text class="s" x="500" y="377">value objects · untrusted-text filter</text>
+<text class="s at st" x="120" y="414">crates/shared/ · libraries: no domain, no ports</text>
+<path class="ln" d="M750 266 L750 330" marker-end="url(#m1)"/>
+<text class="lbl st" x="760" y="298">spawns</text>
 <rect class="ext" x="640" y="330" width="220" height="64" rx="8"/>
 <text class="t" x="750" y="356">claude CLI</text>
 <text class="s" x="750" y="377">external process</text>
-<rect class="box" x="40" y="428" width="820" height="50" rx="8"/>
-<text class="t" x="450" y="449">kernel</text>
-<text class="s" x="450" y="468">RepoName · PullRequestRef · CommitSha · DiffSide · LineAnchor (used by every crate)</text>
 </svg>
 </div>
-<figcaption><b>Crate dependency graph.</b> Arrows mean "depends on". The dashed ✕ links are dependencies that cannot exist: when the AI assistant needs PR data, <code>app/context.rs</code> translates it (an anti-corruption layer).</figcaption>
+<figcaption><b>Crate dependency graph.</b> Arrows mean "depends on". The dashed ✕ links are dependencies that cannot exist: when the AI assistant needs PR data, <code>app/context.rs</code> translates it (an anti-corruption layer). The shared libraries have different rules: every crate may use <code>kernel</code>, the domain included, but only adapters (and <code>app</code>) may use <code>github</code>, so the domain can never reach HTTP.</figcaption>
 </figure>
 </section>
 
 <section id="hexagon">
 <h2>Inside a feature, dependencies point inward</h2>
-<p>Using <code>pull-requests</code> as the example: the domain owns its port traits, and adapters implement them. Because of this dependency inversion, a test fake can replace GitHub without the domain noticing.</p>
+<p>Using <code>pull-requests</code> as the example: the feature owns its port traits, and adapters implement them. Because of this dependency inversion, a test fake can replace GitHub without the rest of the feature noticing. The domain in the middle holds the business rules and knows neither ports nor adapters.</p>
 <figure>
 <div class="wide">
-<svg viewBox="0 0 900 440" role="img" aria-label="Hexagonal module: the TUI calls inbound ports; the domain service implements them and depends on outbound ports; the GitHub adapter and a test fake implement the outbound ports; the adapter talks to api.github.com.">
+<svg viewBox="0 0 900 440" role="img" aria-label="Hexagonal module: the TUI calls inbound ports; the application services implement them and depend on outbound ports; the domain in the middle holds the rules and depends on neither; the GitHub adapter and a test fake implement the outbound ports; the adapter talks to api.github.com.">
 <defs><marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
 <polygon class="zone" points="640,230 545,65 355,65 260,230 355,395 545,395"/>
 <text class="t at" x="450" y="50">pull-requests crate</text>
-<polygon class="box" points="535,230 492,156 408,156 365,230 408,304 492,304"/>
-<text class="t" x="450" y="202">domain</text>
-<text class="s" x="450" y="222">PullRequest · Patch</text>
-<text class="s" x="450" y="239">InboxFilter · rules</text>
-<text class="s at" x="450" y="262">PullRequestService</text>
-<rect class="box" x="200" y="196" width="130" height="68" rx="6"/>
-<text x="265" y="218" font-weight="600">port::inbound</text>
-<text class="s" x="265" y="237">BrowsePullRequests</text>
-<text class="s" x="265" y="253">InspectPullRequest</text>
-<rect class="box" x="570" y="196" width="130" height="68" rx="6"/>
-<text x="635" y="218" font-weight="600">port::outbound</text>
-<text class="s" x="635" y="237">PullRequestFinder</text>
-<text class="s" x="635" y="253">PullRequestReader</text>
-<rect class="box" x="20" y="200" width="140" height="60" rx="6"/>
-<text class="t" x="90" y="225">TUI</text>
-<text class="s" x="90" y="245">driving adapter</text>
-<path class="ln" d="M160 230 H198" marker-end="url(#m2)"/>
-<text class="lbl" x="180" y="190">calls</text>
-<path class="ln" d="M365 230 H332" marker-end="url(#m2)"/>
-<path class="ln" d="M535 230 H568" marker-end="url(#m2)"/>
-<rect class="box" x="740" y="200" width="140" height="60" rx="6"/>
-<text x="810" y="225" font-weight="600">adapter::github</text>
-<text class="s" x="810" y="245">GithubPullRequests</text>
-<path class="ln" d="M740 230 H702" marker-end="url(#m2)"/>
-<text class="lbl" x="721" y="190">implements</text>
-<rect class="ext" x="740" y="80" width="140" height="52" rx="6"/>
-<text x="810" y="102" font-weight="600">FakeReader</text>
-<text class="s" x="810" y="120">unit tests</text>
-<path class="ln dash" d="M760 132 L670 196" marker-end="url(#m2)"/>
-<rect class="ext" x="740" y="330" width="140" height="50" rx="6"/>
-<text x="810" y="360" font-weight="600">api.github.com</text>
-<path class="ln" d="M810 260 V328" marker-end="url(#m2)"/>
-<text class="lbl st" x="818" y="298">HTTPS</text>
+<polygon class="box" points="565,230 507,112 393,112 335,230 393,348 507,348"/>
+<text class="t" x="450" y="136">application</text>
+<text class="s at" x="450" y="152">PullRequestService</text>
+<text class="s at" x="450" y="167">PullRequestInspector</text>
+<polygon class="box" points="525,246 485,180 415,180 375,246 415,312 485,312"/>
+<text class="t" x="450" y="228">domain</text>
+<text class="s" x="450" y="246">PullRequest · Patch</text>
+<text class="s" x="450" y="262">InboxFilter · rules</text>
+<rect class="box" x="166" y="196" width="140" height="68" rx="6"/>
+<text x="236" y="218" font-weight="600">port::inbound</text>
+<text class="s" x="236" y="237">BrowsePullRequests</text>
+<text class="s" x="236" y="253">InspectPullRequest</text>
+<rect class="box" x="594" y="196" width="140" height="68" rx="6"/>
+<text x="664" y="218" font-weight="600">port::outbound</text>
+<text class="s" x="664" y="237">PullRequestFinder</text>
+<text class="s" x="664" y="253">PullRequestReader</text>
+<rect class="box" x="14" y="200" width="126" height="60" rx="6"/>
+<text class="t" x="77" y="225">TUI</text>
+<text class="s" x="77" y="245">driving adapter</text>
+<path class="ln" d="M140 230 H164" marker-end="url(#m2)"/>
+<text class="lbl" x="152" y="282">calls</text>
+<path class="ln" d="M335 230 H308" marker-end="url(#m2)"/>
+<path class="ln" d="M565 230 H592" marker-end="url(#m2)"/>
+<rect class="box" x="756" y="200" width="136" height="60" rx="6"/>
+<text x="824" y="225" font-weight="600">adapter::github</text>
+<text class="s" x="824" y="245">GithubPullRequests</text>
+<path class="ln" d="M756 230 H736" marker-end="url(#m2)"/>
+<text class="lbl" x="746" y="282">implements</text>
+<rect class="ext" x="756" y="80" width="136" height="52" rx="6"/>
+<text x="824" y="102" font-weight="600">FakeReader</text>
+<text class="s" x="824" y="120">unit tests</text>
+<path class="ln dash" d="M780 132 L700 194" marker-end="url(#m2)"/>
+<rect class="ext" x="756" y="330" width="136" height="50" rx="6"/>
+<text x="824" y="360" font-weight="600">api.github.com</text>
+<path class="ln" d="M824 260 V328" marker-end="url(#m2)"/>
+<text class="lbl st" x="832" y="298">HTTPS</text>
 </svg>
 </div>
-<figcaption><b>Hexagonal module.</b> The service implements the inbound ports and only knows the outbound port traits (<code>Arc&lt;dyn PullRequestReader&gt;</code>). The ports are split by purpose (ISP): search vs. read. Any implementation can stand in (LSP): GitHub, a fake, or a caching decorator later.</figcaption>
+<figcaption><b>Hexagonal module.</b> The application services implement the inbound ports and only know the outbound port traits (<code>Arc&lt;dyn PullRequestReader&gt;</code>). Business decisions, such as which inbox filters are offered, stay in the domain, which they call. Each port, and each adapter's implementation of it, has its own file. The ports are split by purpose (ISP): search vs. read. Any implementation can stand in (LSP): GitHub, a fake, or a caching decorator later.</figcaption>
 </figure>
 </section>
 
