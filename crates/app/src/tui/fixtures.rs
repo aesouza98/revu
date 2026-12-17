@@ -1,0 +1,91 @@
+//! Test data shared by the reducer and view tests.
+
+use jiff::{SignedDuration, Timestamp};
+use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
+use revu_pull_requests::domain::{
+    Association, ChangedFile, Comment, FileDiff, FileStatus, Incomplete, PullRequest,
+    PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewDecision, ReviewState,
+};
+
+pub fn id(number: u64) -> PullRequestRef {
+    PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap()
+}
+
+pub fn summary(number: u64) -> PullRequestSummary {
+    let id = id(number);
+    PullRequestSummary {
+        url: WebUrl::pull_request("github.com", &id).unwrap(),
+        id,
+        title: format!("PR {number}"),
+        author: "octocat".into(),
+        is_draft: false,
+        updated_at: Timestamp::now(),
+        additions: 1,
+        deletions: 1,
+        review_decision: None,
+        ci: None,
+    }
+}
+
+pub fn hours_ago(hours: i64) -> Timestamp {
+    Timestamp::now() - SignedDuration::from_hours(hours)
+}
+
+pub fn review(author: &str, association: Association, state: ReviewState, body: &str) -> Review {
+    Review {
+        author: author.into(),
+        association,
+        state,
+        body: body.into(),
+        submitted_at: Some(hours_ago(2)),
+        commit: None,
+    }
+}
+
+/// Open PR #42 by octocat with two files, an approval and a comment.
+pub fn pull_request(number: u64) -> PullRequest {
+    let id = id(number);
+    PullRequest {
+        details: PullRequestDetails {
+            url: WebUrl::pull_request("github.com", &id).unwrap(),
+            id,
+            title: "Add per-token rate limiting".into(),
+            body: "Why:\n\tbursts hit the API.".into(),
+            author: "octocat".into(),
+            author_association: Association::FirstTimeContributor,
+            state: PullRequestState::Open,
+            is_draft: false,
+            base_branch: "main".into(),
+            head_branch: "rate-limit".into(),
+            head_sha: CommitSha::new("0123456789abcdef").unwrap(),
+            review_decision: Some(ReviewDecision::ReviewRequired),
+            created_at: hours_ago(72),
+            updated_at: hours_ago(2),
+        },
+        files: ["src/limits.rs", "src/bucket.rs"]
+            .into_iter()
+            .map(|path| ChangedFile {
+                path: path.into(),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 90,
+                deletions: 11,
+                diff: FileDiff::Unavailable,
+            })
+            .collect(),
+        reviews: vec![review(
+            "mona",
+            Association::Member,
+            ReviewState::Approved,
+            "Ship it",
+        )],
+        conversation: vec![Comment {
+            author: "bo".into(),
+            association: Association::Contributor,
+            body: "Does this cover webhooks?".into(),
+            created_at: hours_ago(5),
+        }],
+        threads: Vec::new(),
+        incomplete: Incomplete::default(),
+    }
+}

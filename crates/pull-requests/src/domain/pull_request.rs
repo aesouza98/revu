@@ -3,7 +3,9 @@
 use jiff::Timestamp;
 use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
 
-use super::discussion::{Association, Comment, Review, ReviewThread, ReviewerVerdict, verdicts};
+use super::discussion::{
+    Association, Comment, Review, ReviewState, ReviewThread, ReviewerVerdict, verdicts,
+};
 use super::model::ReviewDecision;
 use super::patch::{Patch, PatchError};
 
@@ -38,6 +40,22 @@ pub struct PullRequestDetails {
     pub review_decision: Option<ReviewDecision>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// One entry of the conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remark<'a> {
+    Comment(&'a Comment),
+    Review(&'a Review),
+}
+
+impl Remark<'_> {
+    pub fn author(&self) -> &str {
+        match self {
+            Self::Comment(c) => &c.author,
+            Self::Review(r) => &r.author,
+        }
+    }
 }
 
 /// What revu doesn't have of one list.
@@ -106,6 +124,29 @@ impl PullRequest {
 
     pub fn deletions(&self) -> u64 {
         self.files.iter().map(|f| u64::from(f.deletions)).sum()
+    }
+
+    /// The conversation as GitHub shows it, oldest first: comments, and
+    /// reviews that say something (a body, or a verdict). Pending reviews
+    /// are drafts and left out; an empty "commented" review only holds
+    /// inline comments, which are in [`Self::threads`].
+    pub fn timeline(&self) -> Vec<Remark<'_>> {
+        let comments = self
+            .conversation
+            .iter()
+            .map(|c| (c.created_at, Remark::Comment(c)));
+        let reviews = self.reviews.iter().filter_map(|r| {
+            let says_something = !r.body.trim().is_empty()
+                || matches!(
+                    r.state,
+                    ReviewState::Approved | ReviewState::ChangesRequested | ReviewState::Dismissed
+                );
+            let at = r.submitted_at?;
+            (r.state != ReviewState::Pending && says_something).then_some((at, Remark::Review(r)))
+        });
+        let mut timeline: Vec<_> = comments.chain(reviews).collect();
+        timeline.sort_by_key(|(at, _)| *at);
+        timeline.into_iter().map(|(_, remark)| remark).collect()
     }
 
     /// Threads on one file's lines, in line order.
@@ -209,7 +250,7 @@ mod tests {
     use revu_kernel::{DiffSide, LineAnchor};
 
     use super::*;
-    use crate::domain::discussion::{ReviewComment, ReviewState, Verdict};
+    use crate::domain::discussion::{ReviewComment, Verdict};
     use crate::domain::patch::Problem;
 
     fn file(path: &str, additions: u32, deletions: u32) -> ChangedFile {
@@ -286,6 +327,41 @@ mod tests {
         let pr = pull_request();
         assert_eq!(pr.additions(), u64::from(u32::MAX) + 10);
         assert_eq!(pr.deletions(), 3);
+    }
+
+    #[test]
+    fn timeline_merges_comments_and_reviews_that_say_something() {
+        let at = |h: i64| -> Timestamp {
+            "2026-12-01T00:00:00Z".parse::<Timestamp>().unwrap()
+                + jiff::SignedDuration::from_hours(h)
+        };
+        let review = |author: &str, state, body: &str, hour: Option<i64>| Review {
+            author: author.into(),
+            association: Association::Member,
+            state,
+            body: body.into(),
+            submitted_at: hour.map(at),
+            commit: None,
+        };
+        let mut pr = pull_request();
+        pr.reviews = vec![
+            review("ana", ReviewState::Approved, "", Some(3)),
+            review("bo", ReviewState::Commented, "  ", Some(1)),
+            review("cy", ReviewState::Commented, "Looks odd", Some(4)),
+            review("me", ReviewState::Pending, "draft", None),
+        ];
+        pr.conversation = vec![Comment {
+            author: "dee".into(),
+            association: Association::Contributor,
+            body: "first".into(),
+            created_at: at(2),
+        }];
+        let authors: Vec<_> = pr
+            .timeline()
+            .iter()
+            .map(|r| r.author().to_owned())
+            .collect();
+        assert_eq!(authors, ["dee", "ana", "cy"]);
     }
 
     #[test]

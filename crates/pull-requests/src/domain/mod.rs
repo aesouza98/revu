@@ -19,6 +19,6 @@ pub use model::{CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDeci
 pub use patch::{DiffLine, Hunk, LineKind, MAX_PATCH_LINES, Patch, PatchError, Problem};
 pub use pull_request::{
     ChangedFile, FileDiff, FileStatus, Gap, Incomplete, MAX_PULL_REQUEST_PATCH_LINES, PatchBudget,
-    PullRequest, PullRequestDetails, PullRequestState,
+    PullRequest, PullRequestDetails, PullRequestState, Remark,
 };
 pub use service::PullRequestService;

@@ -6,6 +6,8 @@
 //! - [`view`]: draws the state.
 
 mod effects;
+#[cfg(test)]
+mod fixtures;
 mod msg;
 mod state;
 mod update;
