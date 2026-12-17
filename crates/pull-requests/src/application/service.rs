@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::{Favourites, InboxFilter, InboxPage, PullRequestError, inbox};
+use crate::domain::{Favourites, InboxFilter, InboxPage, PullRequestError, inbox};
 use crate::port::inbound::BrowsePullRequests;
 use crate::port::outbound::PullRequestFinder;
 
@@ -37,8 +37,7 @@ impl fmt::Debug for PullRequestService {
 #[async_trait]
 impl BrowsePullRequests for PullRequestService {
     fn filters(&self) -> Vec<InboxFilter> {
-        let favourites = (!self.favourites.is_empty()).then_some(InboxFilter::Favourites);
-        favourites.into_iter().chain(InboxFilter::ALL).collect()
+        InboxFilter::offered(&self.favourites)
     }
 
     async fn inbox(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {

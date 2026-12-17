@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use super::{Incomplete, PullRequest, PullRequestError, ReviewThread};
+use crate::domain::{Incomplete, PullRequest, PullRequestError, ReviewThread};
 use crate::port::inbound::InspectPullRequest;
 use crate::port::outbound::PullRequestReader;
 
