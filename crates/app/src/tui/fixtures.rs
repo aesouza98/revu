@@ -3,7 +3,7 @@
 use jiff::{SignedDuration, Timestamp};
 use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{
-    Association, ChangedFile, Comment, FileDiff, FileStatus, Incomplete, PullRequest,
+    Association, ChangedFile, Comment, FileDiff, FileStatus, Incomplete, PatchBudget, PullRequest,
     PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewDecision, ReviewState,
 };
 
@@ -88,4 +88,49 @@ pub fn pull_request(number: u64) -> PullRequest {
         threads: Vec::new(),
         incomplete: Incomplete::default(),
     }
+}
+
+/// Two hunks: a change in `check`, then one in `reset` whose last line has
+/// no newline at the end.
+pub const PATCH: &str = "@@ -12,3 +12,4 @@ impl Limiter {
+     pub fn check(&self) {
+-        old();
++        new();
++        more();
+     }
+@@ -40,2 +41,2 @@ fn reset
+-a
++b
+ c
+\\ No newline at end of file";
+
+pub fn file(path: &str, status: FileStatus, diff: FileDiff) -> ChangedFile {
+    ChangedFile {
+        path: path.into(),
+        previous_path: None,
+        status,
+        additions: 3,
+        deletions: 2,
+        diff,
+    }
+}
+
+pub fn parsed(patch: &str) -> FileDiff {
+    let diff = FileDiff::from_patch(Some(patch), &mut PatchBudget::default());
+    assert!(matches!(diff, FileDiff::Parsed(_)), "{diff:?}");
+    diff
+}
+
+/// PR #42 with three files: a parsed diff, a binary file, and a renamed file
+/// past the line budget.
+pub fn with_files(number: u64) -> PullRequest {
+    let mut pr = pull_request(number);
+    let mut renamed = file("src/new.rs", FileStatus::Renamed, FileDiff::NotLoaded);
+    renamed.previous_path = Some("src/old.rs".into());
+    pr.files = vec![
+        file("src/limits.rs", FileStatus::Modified, parsed(PATCH)),
+        file("logo.png", FileStatus::Added, FileDiff::Unavailable),
+        renamed,
+    ];
+    pr
 }
