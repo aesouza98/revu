@@ -10,17 +10,20 @@ pub mod text;
 use std::fmt;
 use std::str::FromStr;
 
+/// Errors that hold rejected input hold only an excerpt of it, made safe to
+/// show or log: its first 64 characters, quoted and escaped (no raw control
+/// characters).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KernelError {
-    /// Holds [`excerpt`] of the rejected input.
+    /// Holds an excerpt of the rejected input.
     #[error("invalid repository name {0} (expected owner/name)")]
     InvalidRepoName(String),
     #[error("pull request numbers start at 1")]
     InvalidPullRequestNumber,
-    /// Holds [`excerpt`] of the rejected input.
+    /// Holds an excerpt of the rejected input.
     #[error("invalid commit hash {0}")]
     InvalidCommitSha(String),
-    /// Holds [`excerpt`] of the rejected link, then the expected host.
+    /// Holds an excerpt of the rejected link, then the expected host.
     #[error("refusing link {0}: only https links to {1} are allowed")]
     UntrustedUrl(String, String),
 }
