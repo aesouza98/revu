@@ -99,11 +99,20 @@ impl PullRequestScreen {
     pub fn receive(&mut self, result: Result<Box<PullRequest>, String>) -> Option<String> {
         match result {
             Ok(pull_request) => {
+                let shown = self.selected_file().map(|f| f.path.clone());
                 self.pull_request = Some(pull_request);
                 *self.summary.get_mut() = None;
-                // A refresh can change the files: stay within them.
-                let files = self.changed_files().len();
-                self.files.selected = self.files.selected.min(files.saturating_sub(1));
+                // A refresh can change the files: stay on the same file if
+                // it is still there, otherwise within the list, at its top.
+                let files = self.changed_files();
+                match shown.and_then(|path| files.iter().position(|f| f.path == path)) {
+                    Some(index) => self.files.selected = index,
+                    None => {
+                        self.files.selected =
+                            self.files.selected.min(files.len().saturating_sub(1));
+                        self.files.cursor = 0;
+                    }
+                }
                 self.files.cursor = self.files.cursor.min(self.diff_rows().saturating_sub(1));
                 self.load = LoadState::Loaded;
                 None

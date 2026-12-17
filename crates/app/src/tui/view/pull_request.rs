@@ -33,9 +33,13 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen
         PullRequestTab::Summary => "Summary",
         PullRequestTab::Files => "Files",
     };
-    let title = match (&screen.load, &screen.pull_request) {
-        (LoadState::Loading, Some(_)) => format!(" {name} {} refreshing ", spinner(app)),
-        _ => format!(" {name} "),
+    let refreshing = match (&screen.load, &screen.pull_request) {
+        (LoadState::Loading, Some(_)) => Some(format!("{} refreshing", spinner(app))),
+        _ => None,
+    };
+    let title = match &refreshing {
+        Some(refreshing) => format!(" {name} {refreshing} "),
+        None => format!(" {name} "),
     };
     let block = Block::bordered()
         .title(title)
@@ -48,7 +52,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen
     };
     match screen.tab {
         PullRequestTab::Summary => draw_summary(frame, body, block, screen, pr),
-        PullRequestTab::Files => files::draw(frame, body, screen, pr),
+        PullRequestTab::Files => files::draw(frame, body, screen, pr, refreshing),
     }
 }
 
@@ -57,10 +61,11 @@ fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
         PullRequestTab::Summary => 0,
         PullRequestTab::Files => 1,
     };
-    let files = screen
-        .pull_request
-        .as_ref()
-        .map_or(String::new(), |pr| format!(" ({})", pr.files.len()));
+    let files = screen.pull_request.as_ref().map_or(String::new(), |pr| {
+        // "+" when GitHub has files this list doesn't.
+        let more = if pr.incomplete.files.any() { "+" } else { "" };
+        format!(" ({}{more})", files::thousands(pr.files.len()))
+    });
     let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
         .select(selected)
         .style(Style::new().dark_gray())

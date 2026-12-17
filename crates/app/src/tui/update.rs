@@ -559,6 +559,34 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_stays_on_the_same_file_and_line() {
+        let mut app = files_app();
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('r'));
+        // A new commit adds a file before the one on screen.
+        let mut moved = fixtures::with_files(42);
+        moved.files.insert(
+            0,
+            fixtures::file(
+                "aaa.rs",
+                revu_pull_requests::domain::FileStatus::Added,
+                revu_pull_requests::domain::FileDiff::Unavailable,
+            ),
+        );
+        update(
+            &mut app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(42),
+                result: Ok(Box::new(moved)),
+            },
+        );
+        let screen = pr_screen(&mut app);
+        assert_eq!(screen.selected_file().unwrap().path, "src/limits.rs");
+        assert_eq!(screen.files.cursor, 2);
+    }
+
+    #[test]
     fn a_refresh_with_fewer_files_keeps_the_selection_valid() {
         let mut app = files_app();
         press(&mut app, KeyCode::Char('n'));
@@ -576,5 +604,6 @@ mod tests {
         let screen = pr_screen(&mut app);
         assert_eq!(screen.files.selected, 0);
         assert!(screen.selected_file().is_some());
+        assert_eq!(screen.files.cursor, 0, "a different file starts at its top");
     }
 }

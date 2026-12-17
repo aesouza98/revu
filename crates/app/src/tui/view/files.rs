@@ -12,7 +12,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Wrap};
 use revu_pull_requests::domain::{
-    ChangedFile, DiffLine, FileDiff, FileStatus, Hunk, LineKind, MAX_PULL_REQUEST_PATCH_LINES,
+    ChangedFile, DiffLine, FileDiff, FileStatus, Gap, Hunk, LineKind, MAX_PULL_REQUEST_PATCH_LINES,
     Patch, PullRequest,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -23,30 +23,78 @@ use crate::tui::state::{FilesTab, PullRequestScreen};
 
 const CURSOR: Style = Style::new().bg(Color::DarkGray);
 
-pub fn draw(frame: &mut Frame, area: Rect, screen: &PullRequestScreen, pr: &PullRequest) {
+/// Notes for the outermost panel: the list, or the diff when the list is
+/// hidden.
+#[derive(Debug, Default)]
+struct Notes {
+    /// "⠋ refreshing" while a reload is in flight.
+    refreshing: Option<String>,
+    /// Files GitHub has that this list doesn't.
+    gap: Option<String>,
+}
+
+pub fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    screen: &PullRequestScreen,
+    pr: &PullRequest,
+    refreshing: Option<String>,
+) {
     let files = &screen.files;
+    let notes = Notes {
+        refreshing,
+        gap: files_gap(pr.incomplete.files),
+    };
     let Some(file) = pr.files.get(files.selected) else {
+        let mut block = Block::bordered().border_style(Style::new().dark_gray());
+        if let Some(refreshing) = &notes.refreshing {
+            block = block.title(format!(" {refreshing} "));
+        }
         let empty = Paragraph::new(Line::from(" No files changed.").dark_gray())
-            .block(Block::bordered().border_style(Style::new().dark_gray()));
+            .block(with_notes(block, &notes));
         frame.render_widget(empty, area);
         return;
     };
-    let diff_area = if files.show_list {
+    if files.show_list {
         let width = (area.width * 3 / 10).clamp(24, 48).min(area.width / 2);
         let [list, diff] =
             Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(area);
-        draw_list(frame, list, files, pr);
-        diff
+        draw_list(frame, list, files, pr, &notes);
+        draw_diff(frame, diff, files, file, pr.files.len(), &Notes::default());
     } else {
-        area
-    };
-    draw_diff(frame, diff_area, files, file, pr.files.len());
+        draw_diff(frame, area, files, file, pr.files.len(), &notes);
+    }
 }
 
-fn draw_list(frame: &mut Frame, area: Rect, files: &FilesTab, pr: &PullRequest) {
-    let block = Block::bordered()
-        .title(format!(" Files {} ", pr.files.len()))
-        .border_style(Style::new().dark_gray());
+/// Short enough for the list's border: a cut or skipped file must not go
+/// unnoticed on the tab where people read code.
+fn files_gap(gap: Gap) -> Option<String> {
+    match (gap.cut, gap.skipped) {
+        (false, 0) => None,
+        (true, 0) => Some(" ⚠ more files on GitHub ".to_owned()),
+        (false, n) => Some(format!(" ⚠ {n} unreadable, see GitHub ")),
+        (true, n) => Some(format!(" ⚠ more on GitHub, {n} unreadable ")),
+    }
+}
+
+fn with_notes(block: Block<'static>, notes: &Notes) -> Block<'static> {
+    match &notes.gap {
+        Some(gap) => block.title_bottom(Line::from(gap.clone()).yellow()),
+        None => block,
+    }
+}
+
+fn draw_list(frame: &mut Frame, area: Rect, files: &FilesTab, pr: &PullRequest, notes: &Notes) {
+    let mut title = format!(" Files {} ", pr.files.len());
+    if let Some(refreshing) = &notes.refreshing {
+        title.push_str(&format!("{refreshing} "));
+    }
+    let block = with_notes(
+        Block::bordered()
+            .title(title)
+            .border_style(Style::new().dark_gray()),
+        notes,
+    );
     let inner = block.inner(area);
     let height = usize::from(inner.height);
     let top = follow(files.list_top.get(), files.selected, height);
@@ -134,14 +182,27 @@ fn keep_end(text: &str, room: usize) -> String {
     }
 }
 
-fn draw_diff(frame: &mut Frame, area: Rect, files: &FilesTab, file: &ChangedFile, count: usize) {
+fn draw_diff(
+    frame: &mut Frame,
+    area: Rect,
+    files: &FilesTab,
+    file: &ChangedFile,
+    count: usize,
+    notes: &Notes,
+) {
     let mut title = vec![Span::raw(" "), Span::raw(plain(&file.path)).bold()];
     if let Some(previous) = &file.previous_path {
         title.push(Span::raw(format!(" (was {})", plain(previous))).dark_gray());
     }
     title.push(Span::raw(" "));
-    let mut position = format!(" file {}/{count}", files.selected + 1);
-    let block = Block::bordered().border_style(Style::new().dark_gray());
+    let mut position = match &notes.refreshing {
+        Some(refreshing) => format!(" {refreshing} · file {}/{count}", files.selected + 1),
+        None => format!(" file {}/{count}", files.selected + 1),
+    };
+    let block = with_notes(
+        Block::bordered().border_style(Style::new().dark_gray()),
+        notes,
+    );
     let inner = block.inner(area);
     let height = usize::from(inner.height);
     files.height.set(height);
@@ -219,7 +280,7 @@ fn no_diff(diff: &FileDiff) -> Line<'static> {
 }
 
 /// `200000` as `200,000`.
-fn thousands(n: usize) -> String {
+pub(super) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -453,6 +514,34 @@ mod tests {
         let mut pr = fixtures::with_files(42);
         pr.files[0].path = "a/very/deep/directory/tree/that/goes/on/src/limits.rs".into();
         assert_shows(&app_with(pr), &["│ M …goes/on/src/limits.rs +3 −2│"]);
+    }
+
+    #[test]
+    fn missing_files_are_flagged_where_people_read_code() {
+        let mut pr = fixtures::with_files(42);
+        pr.incomplete.files = revu_pull_requests::domain::Gap {
+            cut: true,
+            skipped: 2,
+        };
+        let mut app = app_with(pr);
+        assert_shows(&app, &["2 Files (3+)", "⚠ more on GitHub, 2 unreadable"]);
+        // With the list hidden, the diff's border carries it.
+        screen_mut(&mut app).files.show_list = false;
+        assert_shows(&app, &["⚠ more on GitHub, 2 unreadable"]);
+    }
+
+    #[test]
+    fn a_refresh_shows_on_the_files_tab() {
+        let mut app = app_with(fixtures::with_files(42));
+        update(
+            &mut app,
+            Msg::Key(crossterm::event::KeyEvent::from(
+                crossterm::event::KeyCode::Char('r'),
+            )),
+        );
+        assert_shows(&app, &["Files 3 ⠋ refreshing"]);
+        screen_mut(&mut app).files.show_list = false;
+        assert_shows(&app, &["⠋ refreshing · file 1/3"]);
     }
 
     #[test]
