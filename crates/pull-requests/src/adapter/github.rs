@@ -1,6 +1,8 @@
 //! GitHub implementation of the outbound ports, using the GraphQL search API
 //! (and, for *My repos*, the repositories I collaborate on).
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 use revu_github::{GithubClient, GithubError, WEB_HOST};
@@ -9,8 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::domain::{
-    CiStatus, DELETED_ACCOUNT, InboxFilter, InboxPage, PullRequestError, PullRequestSummary,
-    ReviewDecision,
+    CiStatus, DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError,
+    PullRequestSummary, ReviewDecision,
 };
 use crate::port::outbound::PullRequestFinder;
 
@@ -35,7 +37,10 @@ query($q: String!, $first: Int!) {
 ///
 /// Listing repositories is slow: for those I own, a search is several times
 /// faster (live, 1.7 s against 4-10 s with 50 repositories), and has no
-/// limit.
+/// limit. Someone who collaborates on many busy repositories still pays
+/// that (about 25 rate-limit points a load, mostly CI status); fine while
+/// loads are manual. If they ever repeat on their own, load CI for the
+/// shown pull requests only (`nodes(ids:)`, about 1.4 s for 50).
 const COLLABORATOR_QUERY: &str = "
 query($repos: Int!, $first: Int!) {
   viewer {
@@ -83,7 +88,25 @@ impl PullRequestFinder for GithubPullRequests {
                 futures::try_join!(self.search(OWNED_REPOS_QUERY), self.collaborator_repos())?;
             return Ok(merge(owned, collaborating));
         }
-        self.search(&search_query(filter)).await
+        let Some(query) = search_query(filter) else {
+            return Err(PullRequestError::Provider(
+                "favourites are found with their list".into(),
+            ));
+        };
+        self.search(&query).await
+    }
+
+    async fn find_favourites(
+        &self,
+        favourites: &Favourites,
+    ) -> Result<InboxPage, PullRequestError> {
+        let query = favourites_query(favourites);
+        let (mut page, missing) =
+            futures::try_join!(self.search(&query), self.missing(favourites))?;
+        // What I asked for but can't see comes first: it explains an empty
+        // or short list.
+        page.warnings.splice(0..0, missing);
+        Ok(page)
     }
 }
 
@@ -96,6 +119,19 @@ impl GithubPullRequests {
             .await
             .map_err(to_domain_error)?;
         Ok(page_from_search(response.data.search, response.errors))
+    }
+
+    /// Search ignores names it doesn't know, so each favourite is looked
+    /// up: one warning per favourite that isn't there, or can't be seen.
+    async fn missing(&self, favourites: &Favourites) -> Result<Vec<String>, PullRequestError> {
+        let (query, variables) = lookup_query(favourites);
+        let response = self
+            .client
+            .graphql::<HashMap<String, Option<Value>>>(&query, variables)
+            .await
+            .map_err(to_domain_error)?;
+        // GitHub's own errors say the same as these, less plainly.
+        Ok(missing_favourites(favourites, &response.data))
     }
 
     async fn collaborator_repos(&self) -> Result<InboxPage, PullRequestError> {
@@ -242,15 +278,87 @@ fn page_from_repositories(repos: Repositories, errors: Vec<String>) -> InboxPage
 /// with [`COLLABORATOR_QUERY`].
 const OWNED_REPOS_QUERY: &str = "is:pr is:open archived:false user:@me sort:updated-desc";
 
-/// GitHub search syntax for each inbox filter.
-fn search_query(filter: InboxFilter) -> String {
+/// GitHub search syntax for each inbox filter; `None` for *Favourites*,
+/// which needs the list ([`favourites_query`]).
+fn search_query(filter: InboxFilter) -> Option<String> {
     let qualifiers = match filter {
         InboxFilter::ReviewRequested => "review-requested:@me",
         InboxFilter::Involved => "involves:@me -author:@me",
         InboxFilter::Authored => "author:@me",
-        InboxFilter::MyRepos => return OWNED_REPOS_QUERY.to_owned(),
+        InboxFilter::MyRepos => return Some(OWNED_REPOS_QUERY.to_owned()),
+        InboxFilter::Favourites => return None,
     };
-    format!("is:pr is:open archived:false {qualifiers} sort:updated-desc")
+    Some(format!(
+        "is:pr is:open archived:false {qualifiers} sort:updated-desc"
+    ))
+}
+
+/// One search for every favourite: search reads several `repo:` and `org:`
+/// qualifiers as "any of them" (checked live, with 200 of them). The names
+/// are safe to put in a query as they are: `RepoName` and `OrgName` take
+/// no spaces, quotes or `:`.
+fn favourites_query(favourites: &Favourites) -> String {
+    let mut query = String::from("is:pr is:open archived:false");
+    for repo in favourites.repos() {
+        query.push_str(&format!(" repo:{repo}"));
+    }
+    for org in favourites.orgs() {
+        query.push_str(&format!(" org:{org}"));
+    }
+    query.push_str(" sort:updated-desc");
+    query
+}
+
+/// A query that looks up every favourite by name: `r<i>` for repositories,
+/// `o<i>` for organizations (or any account). The names go in as variables,
+/// not query text.
+fn lookup_query(favourites: &Favourites) -> (String, Value) {
+    let mut parameters = Vec::new();
+    let mut fields = Vec::new();
+    let mut variables = serde_json::Map::new();
+    for (i, repo) in favourites.repos().iter().enumerate() {
+        parameters.push(format!("$r{i}o: String!, $r{i}n: String!"));
+        fields.push(format!(
+            "r{i}: repository(owner: $r{i}o, name: $r{i}n) {{ id }}"
+        ));
+        variables.insert(format!("r{i}o"), json!(repo.owner()));
+        variables.insert(format!("r{i}n"), json!(repo.name()));
+    }
+    for (i, org) in favourites.orgs().iter().enumerate() {
+        parameters.push(format!("$o{i}: String!"));
+        // Any account: `org:` searches a user's repositories too.
+        fields.push(format!("o{i}: repositoryOwner(login: $o{i}) {{ id }}"));
+        variables.insert(format!("o{i}"), json!(org.as_str()));
+    }
+    let query = format!(
+        "query({}) {{ {} }}",
+        parameters.join(", "),
+        fields.join(" ")
+    );
+    (query, Value::Object(variables))
+}
+
+/// One warning per favourite the lookup didn't find.
+fn missing_favourites(
+    favourites: &Favourites,
+    found: &HashMap<String, Option<Value>>,
+) -> Vec<String> {
+    let absent = |key: String| !matches!(found.get(&key), Some(Some(_)));
+    let repos = favourites
+        .repos()
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| absent(format!("r{i}")))
+        .map(|(_, repo)| format!("favourite {repo}: not found, or your token can't see it"));
+    let orgs = favourites
+        .orgs()
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| absent(format!("o{i}")))
+        .map(|(_, org)| {
+            format!("favourite organization {org}: not found, or your token can't see it")
+        });
+    repos.chain(orgs).collect()
 }
 
 pub(super) fn to_domain_error(error: GithubError) -> PullRequestError {
@@ -576,6 +684,7 @@ mod tests {
 
     #[test]
     fn search_queries_per_filter() {
+        let search_query = |filter| search_query(filter).unwrap();
         assert_eq!(
             search_query(InboxFilter::ReviewRequested),
             "is:pr is:open archived:false review-requested:@me sort:updated-desc"
@@ -715,6 +824,57 @@ mod tests {
         );
         assert_eq!(page.warnings, ["2 repository(ies) could not be read"]);
         assert_eq!(ids(&page), ["me/a#1"]);
+    }
+
+    // --- Favourites ---
+
+    fn favourites() -> Favourites {
+        Favourites::new(
+            vec!["acme/api".parse().unwrap(), "acme/web".parse().unwrap()],
+            vec!["acme-platform".parse().unwrap()],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn favourites_are_one_search() {
+        assert_eq!(search_query(InboxFilter::Favourites), None);
+        assert_eq!(
+            favourites_query(&favourites()),
+            "is:pr is:open archived:false repo:acme/api repo:acme/web org:acme-platform sort:updated-desc"
+        );
+    }
+
+    #[test]
+    fn favourites_are_looked_up_with_variables() {
+        let (query, variables) = lookup_query(&favourites());
+        assert_eq!(
+            query,
+            "query($r0o: String!, $r0n: String!, $r1o: String!, $r1n: String!, $o0: String!) { \
+             r0: repository(owner: $r0o, name: $r0n) { id } \
+             r1: repository(owner: $r1o, name: $r1n) { id } \
+             o0: repositoryOwner(login: $o0) { id } }"
+        );
+        assert_eq!(
+            variables,
+            json!({"r0o": "acme", "r0n": "api", "r1o": "acme", "r1n": "web", "o0": "acme-platform"})
+        );
+    }
+
+    #[test]
+    fn favourites_not_found_get_a_warning_each() {
+        let found: HashMap<String, Option<Value>> = serde_json::from_value(json!({
+            "r0": { "id": "R_1" },
+            "r1": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            missing_favourites(&favourites(), &found),
+            [
+                "favourite acme/web: not found, or your token can't see it",
+                "favourite organization acme-platform: not found, or your token can't see it",
+            ]
+        );
     }
 
     #[test]

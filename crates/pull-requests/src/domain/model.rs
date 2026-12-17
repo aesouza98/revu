@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use revu_kernel::{PullRequestRef, WebUrl};
+use revu_kernel::{OrgName, PullRequestRef, RepoName, WebUrl};
 
 /// Which slice of open pull requests the inbox shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,12 +14,16 @@ pub enum InboxFilter {
     Authored,
     /// It's in a repository I own or collaborate on: anyone's pull request,
     /// asked for or not. Of the repositories I collaborate on, only the
-    /// most recently pushed count.
+    /// most recently pushed count; repositories I reach through an
+    /// organization's teams don't (add the organization to my favourites).
     MyRepos,
+    /// It's in one of my [`Favourites`]. Only offered when I have some.
+    Favourites,
 }
 
 impl InboxFilter {
-    /// Every filter, in the order the inbox shows them.
+    /// The filters everyone has, in the order the inbox shows them; see
+    /// [`Self::Favourites`] for the one that depends on my config.
     pub const ALL: [Self; 4] = [
         Self::ReviewRequested,
         Self::Involved,
@@ -33,8 +37,69 @@ impl InboxFilter {
             Self::Involved => "Involved",
             Self::Authored => "Mine",
             Self::MyRepos => "My repos",
+            Self::Favourites => "Favourites",
         }
     }
+}
+
+/// Repositories and organizations I keep an eye on, from my config: the
+/// *Favourites* inbox filter shows their open pull requests. An
+/// "organization" can be a user account too: all its repositories.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Favourites {
+    repos: Vec<RepoName>,
+    orgs: Vec<OrgName>,
+}
+
+/// Why a list of favourites was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FavouritesError {
+    #[error(
+        "too many favourites: {count}, at most {max} (repositories and organizations together)"
+    )]
+    TooMany { count: usize, max: usize },
+}
+
+impl Favourites {
+    /// Most favourites, repositories and organizations together. They're
+    /// all checked and searched on each load; 100 keep both quick.
+    pub const MAX: usize = 100;
+
+    /// Each favourite once, in the order given.
+    pub fn new(repos: Vec<RepoName>, orgs: Vec<OrgName>) -> Result<Self, FavouritesError> {
+        let repos = once_each(repos);
+        let orgs = once_each(orgs);
+        let count = repos.len() + orgs.len();
+        if count > Self::MAX {
+            return Err(FavouritesError::TooMany {
+                count,
+                max: Self::MAX,
+            });
+        }
+        Ok(Self { repos, orgs })
+    }
+
+    pub fn repos(&self) -> &[RepoName] {
+        &self.repos
+    }
+
+    pub fn orgs(&self) -> &[OrgName] {
+        &self.orgs
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.repos.is_empty() && self.orgs.is_empty()
+    }
+}
+
+/// `items` without repeats, first occurrence kept. GitHub names are
+/// case-insensitive, so `Acme/API` repeats `acme/api`.
+fn once_each<T: ToString>(items: Vec<T>) -> Vec<T> {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| seen.insert(item.to_string().to_ascii_lowercase()))
+        .collect()
 }
 
 /// Where a pull request stands with respect to required reviews.
@@ -98,4 +163,47 @@ pub struct PullRequestSummary {
     /// `None` when the latest commit has no checks or statuses. Every check,
     /// not just required ones: see [`CiStatus`].
     pub ci: Option<CiStatus>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(name: &str) -> RepoName {
+        name.parse().unwrap()
+    }
+
+    fn org(name: &str) -> OrgName {
+        name.parse().unwrap()
+    }
+
+    #[test]
+    fn favourites_keep_each_name_once_in_order() {
+        let favourites = Favourites::new(
+            vec![repo("acme/api"), repo("acme/web"), repo("Acme/API")],
+            vec![org("acme"), org("ACME")],
+        )
+        .unwrap();
+        assert_eq!(favourites.repos(), [repo("acme/api"), repo("acme/web")]);
+        assert_eq!(favourites.orgs(), [org("acme")]);
+        assert!(!favourites.is_empty());
+        assert!(Favourites::default().is_empty());
+    }
+
+    #[test]
+    fn favourites_are_capped() {
+        let repos = |n: usize| (0..n).map(|i| repo(&format!("o/r{i}"))).collect();
+        assert!(Favourites::new(repos(99), vec![org("acme")]).is_ok());
+        assert_eq!(
+            Favourites::new(repos(100), vec![org("acme")]),
+            Err(FavouritesError::TooMany {
+                count: 101,
+                max: 100
+            })
+        );
+        // Repeats don't count.
+        let mut twice: Vec<RepoName> = repos(100);
+        twice.push(repo("o/r0"));
+        assert!(Favourites::new(twice, vec![]).is_ok());
+    }
 }
