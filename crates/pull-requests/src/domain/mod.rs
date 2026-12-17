@@ -1,13 +1,11 @@
 mod discussion;
 mod error;
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;
 pub mod inbox;
-mod inspector;
 mod model;
 mod patch;
 mod pull_request;
-mod service;
 
 pub use discussion::{
     Association, Comment, DELETED_ACCOUNT, Review, ReviewComment, ReviewState, ReviewThread,
@@ -15,7 +13,6 @@ pub use discussion::{
 };
 pub use error::PullRequestError;
 pub use inbox::{InboxSort, SortColumn, SortDirection};
-pub use inspector::PullRequestInspector;
 pub use model::{
     CiStatus, Favourites, FavouritesError, InboxFilter, InboxPage, PullRequestSummary,
     ReviewDecision,
@@ -26,4 +23,3 @@ pub use pull_request::{
     MAX_PULL_REQUEST_PATCH_LINES, PatchBudget, PullRequest, PullRequestDetails, PullRequestState,
     Remark,
 };
-pub use service::PullRequestService;

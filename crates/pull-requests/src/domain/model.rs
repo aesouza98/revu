@@ -31,6 +31,13 @@ impl InboxFilter {
         Self::MyRepos,
     ];
 
+    /// The filters to offer, in order: [`Self::Favourites`] first when I
+    /// have favourites, then [`Self::ALL`].
+    pub fn offered(favourites: &Favourites) -> Vec<Self> {
+        let first = (!favourites.is_empty()).then_some(Self::Favourites);
+        first.into_iter().chain(Self::ALL).collect()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::ReviewRequested => "Review requested",

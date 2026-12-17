@@ -8,7 +8,7 @@ use anyhow::Context;
 use crate::config::Config;
 use revu_github::{ChainTokenSource, GithubClient};
 use revu_pull_requests::adapter::GithubPullRequests;
-use revu_pull_requests::domain::{PullRequestInspector, PullRequestService};
+use revu_pull_requests::application::{PullRequestInspector, PullRequestService};
 use revu_pull_requests::port::inbound::{BrowsePullRequests, InspectPullRequest};
 
 /// The use cases the UI depends on, as inbound-port trait objects.
