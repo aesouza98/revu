@@ -227,8 +227,10 @@ fn draw_diff(
     let total = layout.rows.len();
     let cursor_row = layout.selectable.get(files.cursor).copied();
     let top = match cursor_row {
-        // The first line shows what comes before it too.
-        Some(_) if files.cursor == 0 => 0,
+        // Scrolled through a tall comment: stay where the keys put it.
+        Some(_) if files.free => files.top.get().min(total.saturating_sub(height)),
+        // The first line shows what comes before it too, if it fits.
+        Some(row) if files.cursor == 0 && row < height => 0,
         Some(row) => {
             let top = follow(files.top.get(), row, height);
             if files.cursor + 1 == layout.selectable.len() {
@@ -241,7 +243,6 @@ fn draw_diff(
         None => 0,
     };
     files.top.set(top);
-
     if let FileDiff::Parsed(patch) = &file.diff
         && let Some(line) = line_at(patch, files.cursor)
     {
@@ -412,6 +413,32 @@ impl DiffLayout {
                 }
             }
         }
+    }
+
+    /// The file this layout is for, by index.
+    pub fn file(&self) -> usize {
+        self.key.0
+    }
+
+    /// Rows in the layout, comments included.
+    pub fn rows(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The row cursor position `line` was drawn on.
+    pub fn row_of(&self, line: usize) -> Option<usize> {
+        self.selectable.get(line).copied()
+    }
+
+    /// The first cursor position on `row` or below.
+    pub fn first_line_from(&self, row: usize) -> Option<usize> {
+        let index = self.selectable.partition_point(|&r| r < row);
+        (index < self.selectable.len()).then_some(index)
+    }
+
+    /// The last cursor position above `row`.
+    pub fn last_line_before(&self, row: usize) -> Option<usize> {
+        self.selectable.partition_point(|&r| r < row).checked_sub(1)
     }
 
     fn line(&self, row: &DiffRow, file: &ChangedFile) -> Line<'static> {
@@ -908,5 +935,126 @@ mod tests {
         ]);
         let app = app_with(pr);
         hostile::assert_safe(&buffer(&app, 160, 30), &["«ia»", "«ib»", "«oa»", "«ob»"]);
+    }
+
+    fn key(app: &mut App, code: crossterm::event::KeyCode, control: bool) {
+        let modifiers = if control {
+            crossterm::event::KeyModifiers::CONTROL
+        } else {
+            crossterm::event::KeyModifiers::NONE
+        };
+        update(
+            app,
+            Msg::Key(crossterm::event::KeyEvent::new(code, modifiers)),
+        );
+    }
+
+    /// A 60-row comment under added line 13, more than two screens at 110x20.
+    fn tall_comment() -> App {
+        let mut pr = fixtures::with_files(42);
+        let body: String = (1..=60).map(|n| format!("point {n}\n")).collect();
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(vec![fixtures::inline(
+            1,
+            None,
+            "mona",
+            &body,
+            "src/limits.rs",
+            Some((revu_kernel::DiffSide::Right, 13)),
+        )]);
+        app_with(pr)
+    }
+
+    fn missing_points(drawn: &str) -> Vec<usize> {
+        (1..=60)
+            .filter(|n| !drawn.contains(&format!("│ point {n} ")))
+            .collect()
+    }
+
+    #[test]
+    fn every_row_of_a_tall_comment_can_be_read() {
+        use crossterm::event::KeyCode::{Char, PageDown, PageUp};
+
+        for (down, up, control) in [
+            (Char('j'), Char('k'), false),
+            (PageDown, PageUp, false),
+            (Char('d'), Char('u'), true),
+        ] {
+            let mut app = tall_comment();
+            let mut going_down = text(&app);
+            for _ in 0..40 {
+                key(&mut app, down, control);
+                going_down.push_str(&text(&app));
+            }
+            assert_eq!(
+                missing_points(&going_down),
+                [] as [usize; 0],
+                "{down:?} down"
+            );
+            assert!(
+                going_down.contains("41  42   c"),
+                "{down:?} reached the end"
+            );
+
+            // From the screen at the end, back up.
+            let mut going_up = text(&app);
+            for _ in 0..40 {
+                key(&mut app, up, control);
+                going_up.push_str(&text(&app));
+            }
+            assert_eq!(missing_points(&going_up), [] as [usize; 0], "{up:?} up");
+            assert!(
+                text(&app).contains("pub fn check"),
+                "{up:?} back at the top"
+            );
+        }
+    }
+
+    #[test]
+    fn j_still_moves_the_cursor_every_press_in_a_plain_diff() {
+        let mut pr = fixtures::with_files(42);
+        let added: String = (1..=100).map(|n| format!("+line {n}\n")).collect();
+        pr.files[0].diff = fixtures::parsed(&format!("@@ -0,0 +1,100 @@\n{added}"));
+        let mut app = app_with(pr);
+        for _ in 0..30 {
+            key(&mut app, crossterm::event::KeyCode::Char('j'), false);
+            text(&app);
+        }
+        assert_eq!(screen_mut(&mut app).files.cursor, 30);
+        assert_shows(&app, &["file 1/3 · line 30"]);
+    }
+
+    #[test]
+    fn paging_draws_short_comments_between_lines_too() {
+        use crossterm::event::KeyCode::{Char, PageDown};
+
+        let mut pr = fixtures::with_files(42);
+        let added: String = (1..=40).map(|n| format!("+line {n}\n")).collect();
+        pr.files[0].diff = fixtures::parsed(&format!("@@ -0,0 +1,40 @@\n{added}"));
+        pr.threads = revu_pull_requests::domain::ReviewThread::group(
+            (1..=40)
+                .map(|n| {
+                    fixtures::inline(
+                        u64::from(n),
+                        None,
+                        "mona",
+                        &format!("note {n}\nmore"),
+                        "src/limits.rs",
+                        Some((revu_kernel::DiffSide::Right, n)),
+                    )
+                })
+                .collect(),
+        );
+        for (code, control) in [(PageDown, false), (Char('d'), true)] {
+            let mut app = app_with(pr.clone());
+            let mut drawn = text(&app);
+            for _ in 0..40 {
+                key(&mut app, code, control);
+                drawn.push_str(&text(&app));
+            }
+            let missing: Vec<u32> = (1..=40)
+                .filter(|n| !drawn.contains(&format!("│ note {n} ")))
+                .collect();
+            assert_eq!(missing, [] as [u32; 0], "{code:?}");
+        }
     }
 }
