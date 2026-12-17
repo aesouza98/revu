@@ -12,8 +12,8 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use revu_pull_requests::domain::{
-    ChangedFile, DiffLine, FileDiff, FileStatus, Gap, Hunk, LineKind, MAX_PULL_REQUEST_PATCH_LINES,
-    Patch, PullRequest, ReviewThread,
+    ChangedFile, DiffLine, FileDiff, FileStatus, Gap, Hunk, LineKind, MAX_PULL_REQUEST_PATCH_BYTES,
+    MAX_PULL_REQUEST_PATCH_LINES, Patch, PullRequest, ReviewThread,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -477,8 +477,9 @@ fn no_diff(diff: &FileDiff) -> String {
             "GitHub sent no diff for this file: it is binary, or too large for the API.".to_owned()
         }
         FileDiff::NotLoaded => format!(
-            "Not loaded: this pull request's diffs together pass revu's limit of {} lines.",
-            thousands(MAX_PULL_REQUEST_PATCH_LINES)
+            "Not loaded: this pull request's diffs together pass revu's limit of {} lines or {} MiB.",
+            thousands(MAX_PULL_REQUEST_PATCH_LINES),
+            MAX_PULL_REQUEST_PATCH_BYTES / (1024 * 1024)
         ),
         // Our own message: the line number and the problem, no patch text.
         FileDiff::Unreadable(error) => format!("revu could not read this diff ({error})."),
@@ -677,7 +678,7 @@ mod tests {
                 "src/new.rs (was src/old.rs)",
                 "file 3/3",
                 "revu's limit of",
-                "200,000 lines.",
+                "200,000 lines or 64 MiB.",
                 "Press o to see it on GitHub.",
             ],
         );

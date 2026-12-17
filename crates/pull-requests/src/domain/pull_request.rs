@@ -186,25 +186,39 @@ pub struct ChangedFile {
 /// budget a file's diff isn't loaded and the screen offers the browser.
 pub const MAX_PULL_REQUEST_PATCH_LINES: usize = 200_000;
 
-/// What is left of the line budget while a pull request's files are read.
+/// Diff text revu keeps for one pull request, across all its files: the
+/// line budget alone lets a few very long lines (minified files) hold far
+/// more. 200,000 lines of 80 characters are about 16 MB.
+pub const MAX_PULL_REQUEST_PATCH_BYTES: usize = 64 * 1024 * 1024;
+
+/// What is left of the line and byte budgets while a pull request's files
+/// are read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchBudget {
     lines_left: usize,
+    bytes_left: usize,
 }
 
 impl PatchBudget {
-    pub fn new(lines: usize) -> Self {
-        Self { lines_left: lines }
+    pub fn new(lines: usize, bytes: usize) -> Self {
+        Self {
+            lines_left: lines,
+            bytes_left: bytes,
+        }
     }
 
     pub fn lines_left(&self) -> usize {
         self.lines_left
     }
+
+    pub fn bytes_left(&self) -> usize {
+        self.bytes_left
+    }
 }
 
 impl Default for PatchBudget {
     fn default() -> Self {
-        Self::new(MAX_PULL_REQUEST_PATCH_LINES)
+        Self::new(MAX_PULL_REQUEST_PATCH_LINES, MAX_PULL_REQUEST_PATCH_BYTES)
     }
 }
 
@@ -215,7 +229,7 @@ pub enum FileDiff {
     /// GitHub sent no diff: a binary file, or one too large for the API.
     Unavailable,
     /// Not loaded: the pull request's diffs together passed
-    /// [`MAX_PULL_REQUEST_PATCH_LINES`].
+    /// [`MAX_PULL_REQUEST_PATCH_LINES`] or [`MAX_PULL_REQUEST_PATCH_BYTES`].
     NotLoaded,
     /// GitHub sent a diff we can't show: malformed, or over the line limit.
     Unreadable(PatchError),
@@ -229,14 +243,15 @@ impl FileDiff {
         let Some(text) = patch else {
             return Self::Unavailable;
         };
-        // Counted before parsing, so a diff past the budget costs no lines.
-        let lines = text.lines().count();
-        if lines > budget.lines_left {
+        // Counted before parsing, so a diff past the budget costs nothing.
+        let (lines, bytes) = (text.lines().count(), text.len());
+        if lines > budget.lines_left || bytes > budget.bytes_left {
             return Self::NotLoaded;
         }
         match Patch::parse(text) {
             Ok(patch) => {
                 budget.lines_left -= lines;
+                budget.bytes_left -= bytes;
                 Self::Parsed(patch)
             }
             Err(error) => Self::Unreadable(error),
@@ -401,7 +416,7 @@ mod tests {
     #[test]
     fn diffs_past_the_pull_request_budget_are_not_loaded() {
         let three = "@@ -1 +1 @@\n-a\n+b"; // three lines
-        let mut budget = PatchBudget::new(5);
+        let mut budget = PatchBudget::new(5, usize::MAX);
         assert!(matches!(
             FileDiff::from_patch(Some(three), &mut budget),
             FileDiff::Parsed(_)
@@ -431,5 +446,51 @@ mod tests {
             PatchBudget::default().lines_left(),
             MAX_PULL_REQUEST_PATCH_LINES
         );
+    }
+
+    #[test]
+    fn diffs_past_the_byte_budget_are_not_loaded() {
+        // One long line, as in a minified file: 3 lines, 30 bytes.
+        let long = format!("@@ -1 +1 @@\n-a\n+{}", "x".repeat(14));
+        assert_eq!(long.len(), 30);
+        let mut budget = PatchBudget::new(usize::MAX, 50);
+        assert!(matches!(
+            FileDiff::from_patch(Some(&long), &mut budget),
+            FileDiff::Parsed(_)
+        ));
+        assert_eq!(budget.bytes_left(), 20);
+        assert_eq!(
+            FileDiff::from_patch(Some(&long), &mut budget),
+            FileDiff::NotLoaded,
+            "one byte over is not loaded"
+        );
+        assert_eq!(budget.bytes_left(), 20, "a diff not loaded costs nothing");
+        assert!(matches!(
+            FileDiff::from_patch(Some("garbage"), &mut budget),
+            FileDiff::Unreadable(_)
+        ));
+        assert_eq!(budget.bytes_left(), 20, "an unreadable diff isn't charged");
+        // A later, smaller file still fits, exactly.
+        let small = format!("@@ -0,0 +1 @@\n+{}", "y".repeat(5));
+        assert_eq!(small.len(), 20);
+        assert!(matches!(
+            FileDiff::from_patch(Some(&small), &mut budget),
+            FileDiff::Parsed(_)
+        ));
+        assert_eq!(budget.bytes_left(), 0, "exactly the budget fits");
+        assert_eq!(
+            PatchBudget::default().bytes_left(),
+            MAX_PULL_REQUEST_PATCH_BYTES
+        );
+    }
+
+    #[test]
+    fn the_line_budget_still_applies_under_the_byte_budget() {
+        let mut budget = PatchBudget::new(2, usize::MAX);
+        assert_eq!(
+            FileDiff::from_patch(Some("@@ -1 +1 @@\n-a\n+b"), &mut budget),
+            FileDiff::NotLoaded
+        );
+        assert_eq!(budget.bytes_left(), usize::MAX);
     }
 }
