@@ -37,8 +37,8 @@ pub async fn run(services: Services) -> anyhow::Result<()> {
 
 async fn event_loop(terminal: &mut DefaultTerminal, services: Services) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut app = App::with_filters(services.inbox.filters());
     let runner = EffectRunner::new(services, tx);
-    let mut app = App::new();
     runner.run_all(app.start());
 
     let mut events = EventStream::new();

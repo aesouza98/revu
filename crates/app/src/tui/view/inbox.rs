@@ -27,13 +27,15 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         brand,
     );
 
-    let titles_with = |label: fn(InboxFilter) -> &'static str| -> Vec<String> {
+    // `all_counts`: every tab shows its count, or only the active one.
+    let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
         app.inbox
             .tabs
             .iter()
             .enumerate()
             .map(|(i, tab)| {
                 let count = match tab.load {
+                    _ if !all_counts && i != app.inbox.active => String::new(),
                     LoadState::Loaded if tab.page.is_complete() => {
                         format!(" ({})", tab.items().len())
                     }
@@ -48,10 +50,17 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let width = |titles: &[String]| -> usize {
         titles.iter().map(|t| t.width() + 2).sum::<usize>() + titles.len().saturating_sub(1)
     };
-    let mut titles = titles_with(InboxFilter::label);
-    if width(&titles) > usize::from(tabs.width) {
-        titles = titles_with(short_label);
-    }
+    // The fullest titles that fit: five tabs with "(50+)" need 100
+    // columns even with short labels, so at 80 only the active tab says
+    // how many it has.
+    let fits = |titles: &Vec<String>| width(titles) <= usize::from(tabs.width);
+    let titles = [
+        titles_with(InboxFilter::label, true),
+        titles_with(short_label, true),
+    ]
+    .into_iter()
+    .find(fits)
+    .unwrap_or_else(|| titles_with(short_label, false));
     let tabs_widget = Tabs::new(titles)
         .select(app.inbox.active)
         .style(Style::new().dark_gray())

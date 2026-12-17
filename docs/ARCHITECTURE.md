@@ -96,8 +96,9 @@ Rules:
 
 ## 5. Key domain concepts
 
-- **Inbox filters:** *Review requested*, *Involved*, *Mine*, *My repos*
-  (open PRs in repos I own or collaborate on, or an explicit `watch` list in config).
+- **Inbox filters:** *Favourites* (only with favourites in the config file, and then first),
+  *Review requested*, *Involved*, *Mine*, *My repos* (open PRs in repos I own or collaborate on).
+- **Favourites:** repositories and organizations from the config file, at most 100, each once.
 - **Patch / DiffLine:** a parsed unified diff, with old and new line numbers for
   each line. `DiffLine::anchor()` gives the GitHub `(path, line, side)`
   triple that inline comments attach to.
@@ -114,7 +115,7 @@ Rules:
 
 | Need | Endpoint |
 |---|---|
-| Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`, plus the head commit's `statusCheckRollup` for the CI column; *My repos* = a search with `user:@me` (repos I own; listing them is several times slower) plus `viewer.repositories(affiliations: [COLLABORATOR])` with each one's open `pullRequests` (the 50 most recently pushed), in parallel |
+| Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`, plus the head commit's `statusCheckRollup` for the CI column; *My repos* = a search with `user:@me` (repos I own; listing them is several times slower) plus `viewer.repositories(affiliations: [COLLABORATOR])` with each one's open `pullRequests` (the 50 most recently pushed), in parallel; *Favourites* = one search with a `repo:`/`org:` qualifier per favourite, plus a lookup of each name (`repository`, `repositoryOwner`), as search ignores names it doesn't know |
 | Details | GraphQL `repository{pullRequest(number)}`: the only API with `reviewDecision` |
 | Files + patches | `GET /repos/{o}/{r}/pulls/{n}/files` (up to GitHub's cap of 3,000) |
 | Inline comments | `GET /repos/{o}/{r}/pulls/{n}/comments` (up to 1,000) |
@@ -204,7 +205,7 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | Where | Keys |
 |---|---|
 | Global | `?` help · `Ctrl+C` quit · `o` open in browser · `r` reload |
-| Inbox | `j/k` move · `Tab`/`1-4` filter · `Enter` open · `q` quit |
+| Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `q` quit |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` submit as comment · `C` conversation comment |
 | Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` inline comment · `d` delete draft comment · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |

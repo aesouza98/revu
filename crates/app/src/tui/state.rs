@@ -23,10 +23,18 @@ pub struct App {
 }
 
 impl App {
+    /// The app with the filters everyone has.
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_filters(InboxFilter::ALL.to_vec())
+    }
+
+    /// The app with one inbox tab per filter, in this order; it opens on
+    /// the first.
+    pub fn with_filters(filters: Vec<InboxFilter>) -> Self {
         Self {
             screen: Screen::Inbox,
-            inbox: Inbox::new(),
+            inbox: Inbox::new(filters),
             show_help: false,
             status: None,
             spinner: 0,
@@ -399,9 +407,10 @@ impl SortMenu {
 }
 
 impl Inbox {
-    fn new() -> Self {
+    fn new(filters: Vec<InboxFilter>) -> Self {
+        assert!(!filters.is_empty(), "the inbox needs a filter");
         Self {
-            tabs: InboxFilter::ALL.into_iter().map(InboxTab::new).collect(),
+            tabs: filters.into_iter().map(InboxTab::new).collect(),
             active: 0,
             sort: InboxSort::default(),
             sort_menu: None,

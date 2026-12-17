@@ -253,6 +253,25 @@ mod tests {
     }
 
     #[test]
+    fn with_favourites_revu_opens_on_them_and_the_numbers_follow() {
+        let mut filters = vec![InboxFilter::Favourites];
+        filters.extend(InboxFilter::ALL);
+        let mut app = App::with_filters(filters);
+        assert_eq!(app.start(), [Effect::LoadInbox(InboxFilter::Favourites)]);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('5')),
+            [Effect::LoadInbox(InboxFilter::MyRepos)]
+        );
+        assert_eq!(
+            press(&mut app, KeyCode::Char('2')),
+            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
+        );
+        // No sixth tab.
+        assert_eq!(press(&mut app, KeyCode::Char('6')), []);
+        assert_eq!(app.inbox.active().filter, InboxFilter::ReviewRequested);
+    }
+
+    #[test]
     fn switching_tabs_loads_each_tab_once() {
         let mut app = loaded_app(&[1]);
         assert_eq!(
