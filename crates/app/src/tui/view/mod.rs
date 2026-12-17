@@ -109,7 +109,7 @@ const INBOX_HELP: &[(&str, &str)] = &[
     ("g / G", "first / last"),
     ("Enter", "open the pull request"),
     ("Tab / Shift+Tab", "next / previous filter"),
-    ("1-4", "jump to a filter"),
+    ("1 2 3 …", "jump to a filter by its number"),
     ("s", "sort by a column, or reverse it"),
     ("o", "open the pull request in the browser"),
     ("r", "refresh this filter"),
@@ -440,12 +440,12 @@ mod tests {
         assert!(screen.contains("Press r to retry"), "{screen}");
     }
 
-    #[test]
-    fn every_filter_tab_fits_in_80_columns() {
-        // The widest a tab gets: a full page of a longer list, "(50+)".
-        let mut app = App::new();
+    /// The tab bar's row, `width` columns wide, with every tab showing
+    /// "(50+)", the widest a count gets.
+    fn full_tab_bar(filters: Vec<InboxFilter>, width: u16) -> String {
+        let mut app = App::with_filters(filters.clone());
         app.start();
-        for filter in InboxFilter::ALL {
+        for filter in filters {
             update(
                 &mut app,
                 Msg::InboxLoaded {
@@ -458,17 +458,29 @@ mod tests {
                 },
             );
         }
-        let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
         terminal.draw(|frame| draw(frame, &app)).unwrap();
         let buffer = terminal.backend().buffer();
-        let rows: Vec<String> = (0..buffer.area.height)
-            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
-            .collect();
-        let tabs = rows
-            .iter()
-            .find(|row| row.contains(" revu "))
-            .unwrap_or_else(|| panic!("{rows:#?}"));
+        (0..width).map(|x| buffer[(x, 0)].symbol()).collect()
+    }
+
+    #[test]
+    fn every_filter_tab_fits_in_80_columns() {
+        let tabs = full_tab_bar(InboxFilter::ALL.to_vec(), 80);
         assert!(tabs.contains("1 Requested (50+)"), "{tabs:?}");
         assert!(tabs.contains("4 My repos (50+)"), "{tabs:?}");
+        // With room, the full labels.
+        let wide = full_tab_bar(InboxFilter::ALL.to_vec(), 120);
+        assert!(wide.contains("1 Review requested (50+)"), "{wide:?}");
+    }
+
+    #[test]
+    fn five_tabs_fit_in_80_columns_with_the_active_count() {
+        let mut filters = vec![InboxFilter::Favourites];
+        filters.extend(InboxFilter::ALL);
+        let tabs = full_tab_bar(filters, 80);
+        assert!(tabs.contains("1 Favourites (50+)"), "{tabs:?}");
+        assert!(tabs.contains("5 My repos"), "{tabs:?}");
+        assert!(!tabs.contains("My repos ("), "{tabs:?}");
     }
 }

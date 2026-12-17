@@ -4,6 +4,7 @@
 //! into the feature services ([`bootstrap`]) and runs the TUI ([`tui`]).
 
 mod bootstrap;
+mod config;
 mod logging;
 mod tui;
 
@@ -19,6 +20,16 @@ OPTIONS:
 
 GITHUB ACCESS:
     revu uses $GITHUB_TOKEN, then $GH_TOKEN, then `gh auth token`.
+
+CONFIG:
+    Optional: ~/.config/revu/config.toml ($XDG_CONFIG_HOME/revu if set;
+    %APPDATA%\\revu on Windows). Favourites get a tab of their own, first:
+
+        [favourites]
+        repos = [\"acme/api\", \"acme/web\"]
+        orgs = [\"acme-platform\"]    # every repository of an organization
+
+    Up to 100 in all. A mistake in the file stops revu and says where.
 
 LOGS:
     Written to the user cache directory (revu/revu.log).
@@ -41,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
         // Printed before the TUI takes over; it is still there after you quit.
         Err(reason) => eprintln!("revu: running without a log ({reason})"),
     }
-    let services = bootstrap::wire().await?;
+    let config = config::load()?;
+    let services = bootstrap::wire(config).await?;
     tui::run(services).await
 }

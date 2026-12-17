@@ -8,7 +8,7 @@
 
 `revu` is a terminal UI for the review side of GitHub:
 
-- see the open PRs that need you (review requested, involved, yours, your repos);
+- see the open PRs that need you (review requested, involved, yours, your repos, your favourites);
 - read the description, the changed files and a coloured diff, with existing comments in place;
 - leave inline comments, approve, request changes or comment;
 - start an AI review session (Claude Code) next to the diff and ask follow-up questions.
@@ -27,6 +27,24 @@
 ```sh
 cargo run --release
 ```
+
+## Configuration (optional)
+
+`revu` runs without a config file. To add a *Favourites* tab, the first one, with the open pull requests
+of the repositories and organizations you follow, create `~/.config/revu/config.toml`
+(`$XDG_CONFIG_HOME/revu/config.toml` if that is set, `%APPDATA%\revu\config.toml` on Windows):
+
+```toml
+[favourites]
+repos = ["acme/api", "acme/web"]
+orgs = ["acme-platform"]   # every repository of an organization (or a user)
+```
+
+Up to 100 favourites in all. The *My repos* tab covers repositories you own or were added to as a
+collaborator; repositories you reach through an organization's teams aren't in it, so add the
+organization here. A favourite GitHub doesn't know (a typo, or one your token can't see) gets a warning
+on the tab. A mistake in the file, such as an unknown key or an invalid name, stops `revu` with a message
+that says where.
 
 ## Which GitHub token to use
 

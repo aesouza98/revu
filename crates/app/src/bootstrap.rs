@@ -4,6 +4,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use anyhow::Context;
+
+use crate::config::Config;
 use revu_github::{ChainTokenSource, GithubClient};
 use revu_pull_requests::adapter::GithubPullRequests;
 use revu_pull_requests::domain::{PullRequestInspector, PullRequestService};
@@ -23,13 +25,14 @@ impl fmt::Debug for Services {
 }
 
 /// Build the adapters and inject them into the feature services.
-pub async fn wire() -> anyhow::Result<Services> {
+pub async fn wire(config: Config) -> anyhow::Result<Services> {
     let github = GithubClient::connect(&ChainTokenSource::default_chain())
         .await
         .context("could not connect to GitHub")?;
 
     let pull_requests = Arc::new(GithubPullRequests::new(github));
-    let inbox = Arc::new(PullRequestService::new(pull_requests.clone()));
+    let inbox =
+        Arc::new(PullRequestService::new(pull_requests.clone()).with_favourites(config.favourites));
     let pull_request = Arc::new(PullRequestInspector::new(pull_requests));
 
     Ok(Services {

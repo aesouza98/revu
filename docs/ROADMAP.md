@@ -22,14 +22,14 @@ clean, plus something runnable or demonstrable.
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request
-- [ ] domain: `PullRequest` aggregate, `ChangedFile`, `Patch`/`DiffLine` parser (heavily unit-tested),
+- [x] domain: `PullRequest` aggregate, `ChangedFile`, `Patch`/`DiffLine` parser (heavily unit-tested),
       existing review comments, conversation, reviews + "latest verdict per reviewer" rule
-- [ ] ports: `InspectPullRequest` (in), `PullRequestReader` (out); service loads in parallel
-- [ ] adapter: REST details / files / comments / reviews
-- [ ] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
+- [x] ports: `InspectPullRequest` (in), `PullRequestReader` (out); service loads in parallel
+- [x] adapter: REST details / files / comments / reviews
+- [x] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
       existing inline comments shown under their lines, open in browser
 - [x] *My repos* inbox filter: open PRs in repos I own or collaborate on
-- [ ] config file (`~/.config/revu/config.toml`) with a `watch` list of repos and organizations for *My repos*
+- [x] config file (`~/.config/revu/config.toml`) and the *Favourites* inbox filter: repos and organizations
 - **Demo:** browse any PR's description and full diff in the terminal
 
 ## Phase 3 — Reviewing

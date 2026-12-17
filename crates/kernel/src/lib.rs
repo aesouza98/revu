@@ -18,6 +18,9 @@ pub enum KernelError {
     /// Holds an excerpt of the rejected input.
     #[error("invalid repository name {0} (expected owner/name)")]
     InvalidRepoName(String),
+    /// Holds an excerpt of the rejected input.
+    #[error("invalid organization name {0} (letters, digits and single hyphens, at most 39)")]
+    InvalidOrgName(String),
     #[error("pull request numbers start at 1")]
     InvalidPullRequestNumber,
     /// Holds an excerpt of the rejected input.
@@ -98,6 +101,46 @@ impl FromStr for RepoName {
 impl fmt::Display for RepoName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.owner, self.name)
+    }
+}
+
+/// The login of an organization on the code host. It ends up in search
+/// queries (`org:<name>`) and request paths, so only GitHub's alphabet for
+/// logins is accepted: letters, digits and single hyphens, not at either
+/// end, at most 39 characters. Nothing that could add a qualifier, such as
+/// a space or a `:`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OrgName(String);
+
+/// GitHub's limit for account names.
+const MAX_LOGIN_LEN: usize = 39;
+
+impl FromStr for OrgName {
+    type Err = KernelError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let valid = (1..=MAX_LOGIN_LEN).contains(&s.len())
+            && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !s.starts_with('-')
+            && !s.ends_with('-')
+            && !s.contains("--");
+        if valid {
+            Ok(Self(s.to_owned()))
+        } else {
+            Err(KernelError::InvalidOrgName(excerpt(s)))
+        }
+    }
+}
+
+impl OrgName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for OrgName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
@@ -239,6 +282,33 @@ mod tests {
         assert_eq!(repo.owner(), "rust-lang");
         assert_eq!(repo.name(), "rust");
         assert_eq!(repo.to_string(), "rust-lang/rust");
+    }
+
+    #[test]
+    fn org_names_take_githubs_login_alphabet_only() {
+        for good in ["acme", "Acme-Platform", "a1", "x", &"a".repeat(39)] {
+            assert_eq!(good.parse::<OrgName>().unwrap().as_str(), good);
+        }
+        for bad in [
+            "",
+            "-acme",
+            "acme-",
+            "ac--me",
+            "acme corp",
+            "acme is:closed",
+            "acme:x",
+            "a.b",
+            "a_b",
+            "a/b",
+            "acmé",
+            "acme\n",
+            &"a".repeat(40),
+        ] {
+            assert!(
+                bad.parse::<OrgName>().is_err(),
+                "{bad:?} should be rejected"
+            );
+        }
     }
 
     #[test]
