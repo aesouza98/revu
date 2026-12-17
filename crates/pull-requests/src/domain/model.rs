@@ -37,6 +37,13 @@ pub enum ReviewDecision {
 
 /// The combined result of the checks and commit statuses on a pull
 /// request's latest commit, as GitHub's status rollup reports it.
+///
+/// For display only. The rollup covers every check and status on the commit,
+/// not just the repository's required ones, and on a pull request from a fork
+/// it can include checks the author controls (e.g. the fork's own workflows).
+/// So `Passed` doesn't mean the pull request is safe or ready to merge. Anything
+/// that sorts, filters or decides on CI must use required checks (`isRequired`)
+/// or `mergeStateStatus` instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiStatus {
     Passed,
@@ -78,6 +85,7 @@ pub struct PullRequestSummary {
     pub deletions: u32,
     /// `None` when the repository doesn't require reviews.
     pub review_decision: Option<ReviewDecision>,
-    /// `None` when the latest commit has no checks or statuses.
+    /// `None` when the latest commit has no checks or statuses. Every check,
+    /// not just required ones: see [`CiStatus`].
     pub ci: Option<CiStatus>,
 }
