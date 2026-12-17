@@ -212,5 +212,6 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing.
 
 **Untrusted text.** PR titles, bodies, comments, logins, GitHub messages and agent output are written by
-other people. Views pass them through `format::plain` (the kernel's `text::plain`) before drawing. Each screen's tests render it with
+other people. Views pass them through `format::plain` (the kernel's `text::plain`) before drawing, and
+sorting compares them the same way (`text::visible`), so a hidden character can't move a row. Each screen's tests render it with
 `view::hostile::text(marker)` in every such field, each with its own marker, and call `hostile::assert_safe` with those markers: it fails if a hostile character is drawn or a marker is missing.

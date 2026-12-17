@@ -3,6 +3,8 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use revu_kernel::text::visible;
+
 use super::{PullRequestSummary, ReviewDecision};
 
 /// A column the inbox can be sorted by, in the order the inbox shows them.
@@ -12,7 +14,9 @@ use super::{PullRequestSummary, ReviewDecision};
 pub enum SortColumn {
     /// Repository, then number.
     PullRequest,
+    /// As drawn: hidden characters and case are ignored.
     Title,
+    /// As drawn: hidden characters and case are ignored.
     Author,
     /// Lines added plus lines deleted.
     Changes,
@@ -130,10 +134,12 @@ pub fn sort(prs: &mut [PullRequestSummary], order: InboxSort) {
     });
 }
 
+/// Compare other people's text as it is drawn: without the characters
+/// [`plain`](revu_kernel::text::plain) hides, and ignoring case.
 fn caseless(a: &str, b: &str) -> Ordering {
-    a.chars()
+    visible(a)
         .flat_map(char::to_lowercase)
-        .cmp(b.chars().flat_map(char::to_lowercase))
+        .cmp(visible(b).flat_map(char::to_lowercase))
 }
 
 fn changes(pr: &PullRequestSummary) -> u64 {
@@ -221,13 +227,29 @@ mod tests {
     }
 
     #[test]
-    fn by_author_ignores_case() {
+    fn by_title_ignores_hidden_characters() {
+        let titled = |number, title: &str| {
+            let mut pr = pr(number, 0, false);
+            pr.title = title.into();
+            pr
+        };
+        // Drawn as "Zed", "beta" and "Alpha".
+        let prs = vec![
+            titled(1, "\u{200B}Zed"),
+            titled(2, "\u{E0061}beta"),
+            titled(3, "\u{202E}Alpha"),
+        ];
+        assert_eq!(sorted(prs, SortColumn::Title), [[3, 2, 1], [1, 2, 3]]);
+    }
+
+    #[test]
+    fn by_author_ignores_case_and_hidden_characters() {
         let by = |number, author: &str| {
             let mut pr = pr(number, 0, false);
             pr.author = author.into();
             pr
         };
-        let prs = vec![by(1, "zoe"), by(2, "Ana"), by(3, "bob")];
+        let prs = vec![by(1, "zoe"), by(2, "\u{2060}Ana"), by(3, "bob")];
         assert_eq!(sorted(prs, SortColumn::Author), [[2, 3, 1], [1, 3, 2]]);
     }
 
