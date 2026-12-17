@@ -4,7 +4,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
-use revu_pull_requests::domain::{CiStatus, PullRequestSummary, ReviewDecision, SortColumn};
+use revu_pull_requests::domain::{
+    CiStatus, InboxFilter, PullRequestSummary, ReviewDecision, SortColumn,
+};
+use unicode_width::UnicodeWidthStr;
 
 use super::format::{self, plain};
 use super::sort_menu::arrow;
@@ -24,20 +27,46 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         brand,
     );
 
-    let titles = app.inbox.tabs.iter().enumerate().map(|(i, tab)| {
-        let count = match tab.load {
-            LoadState::Loaded if tab.page.is_complete() => format!(" ({})", tab.items().len()),
-            LoadState::Loaded => format!(" ({}+)", tab.items().len()),
-            _ => String::new(),
-        };
-        format!("{} {}{count}", i + 1, tab.filter.label())
-    });
+    let titles_with = |label: fn(InboxFilter) -> &'static str| -> Vec<String> {
+        app.inbox
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let count = match tab.load {
+                    LoadState::Loaded if tab.page.is_complete() => {
+                        format!(" ({})", tab.items().len())
+                    }
+                    LoadState::Loaded => format!(" ({}+)", tab.items().len()),
+                    _ => String::new(),
+                };
+                format!("{} {}{count}", i + 1, label(tab.filter))
+            })
+            .collect()
+    };
+    // Each title is padded by a space on both sides, between dividers.
+    let width = |titles: &[String]| -> usize {
+        titles.iter().map(|t| t.width() + 2).sum::<usize>() + titles.len().saturating_sub(1)
+    };
+    let mut titles = titles_with(InboxFilter::label);
+    if width(&titles) > usize::from(tabs.width) {
+        titles = titles_with(short_label);
+    }
     let tabs_widget = Tabs::new(titles)
         .select(app.inbox.active)
         .style(Style::new().dark_gray())
         .highlight_style(Style::new().fg(ACCENT).bold().underlined())
         .divider("·");
     frame.render_widget(tabs_widget, tabs);
+}
+
+/// A filter's name for a narrow tab bar: four tabs with counts such as
+/// `(50+)` fit in 80 columns.
+fn short_label(filter: InboxFilter) -> &'static str {
+    match filter {
+        InboxFilter::ReviewRequested => "Requested",
+        other => other.label(),
+    }
 }
 
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
