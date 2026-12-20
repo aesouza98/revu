@@ -1,0 +1,17 @@
+[package]
+name = "revu-editor"
+description = "A multi-line text editor widget for ratatui that shows invisible characters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+# Built inside revu first; published on its own once its API has settled.
+# It must not depend on any revu crate.
+publish = false
+
+[dependencies]
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[lints]
+workspace = true
