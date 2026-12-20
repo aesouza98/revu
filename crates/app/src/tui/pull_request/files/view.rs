@@ -22,10 +22,11 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use revu_kernel::DiffSide;
 
-use super::ACCENT;
-use super::format::{self, plain, plain_start, quote, wrap};
-use super::pull_request::association;
-use crate::tui::state::{FilesTab, PullRequestScreen};
+use super::FilesTab;
+use crate::tui::pull_request::PullRequestScreen;
+use crate::tui::pull_request::summary::association;
+use crate::tui::view::ACCENT;
+use crate::tui::view::format::{self, plain, plain_start, quote, wrap};
 
 const CURSOR: Style = Style::new().bg(Color::DarkGray);
 
@@ -496,7 +497,7 @@ fn no_diff(diff: &FileDiff) -> String {
 }
 
 /// `200000` as `200,000`.
-pub(super) fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
@@ -595,9 +596,10 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
 
+    use crate::tui::app::{App, Screen};
     use crate::tui::fixtures;
     use crate::tui::msg::Msg;
-    use crate::tui::state::{App, PullRequestScreen, PullRequestTab, Screen};
+    use crate::tui::pull_request::{PullRequestScreen, PullRequestTab};
     use crate::tui::update::update;
     use crate::tui::view::draw;
 

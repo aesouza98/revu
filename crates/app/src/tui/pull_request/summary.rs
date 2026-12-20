@@ -1,79 +1,21 @@
-//! The pull request screen: a header, the tabs, and the Summary (status,
-//! reviewers, description and conversation). The Files tab is in `files`.
+//! The Summary tab: status, reviewers, description and conversation.
 
 use jiff::Timestamp;
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style, Stylize};
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
+use ratatui::widgets::{Block, Paragraph};
 use revu_pull_requests::domain::{
     Association, CiStatus, Gap, MergeQueueEntry, MergeQueueState, PullRequest, PullRequestState,
     Remark, ReviewDecision, ReviewState, ReviewerVerdict, Verdict,
 };
 
-use super::format::{self, plain};
+use super::PullRequestScreen;
+use crate::tui::view::ACCENT;
+use crate::tui::view::format::{self, plain};
 
-use super::files;
-use super::{ACCENT, spinner};
-use crate::tui::state::{App, LoadState, PullRequestScreen, PullRequestTab};
-
-pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen) {
-    let [header, tabs, body] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(1),
-        Constraint::Min(1),
-    ])
-    .areas(area);
-    draw_header(frame, header, screen);
-    draw_tabs(frame, tabs, screen);
-
-    let name = match screen.tab {
-        PullRequestTab::Summary => "Summary",
-        PullRequestTab::Files => "Files",
-    };
-    let refreshing = match (&screen.load, &screen.pull_request) {
-        (LoadState::Loading, Some(_)) => Some(format!("{} refreshing", spinner(app))),
-        _ => None,
-    };
-    let title = match &refreshing {
-        Some(refreshing) => format!(" {name} {refreshing} "),
-        None => format!(" {name} "),
-    };
-    let block = Block::bordered()
-        .title(title)
-        .border_style(Style::new().dark_gray());
-    let Some(pr) = &screen.pull_request else {
-        screen.max_scroll.set(0);
-        let paragraph = Paragraph::new(waiting(screen, app)).wrap(Wrap { trim: false });
-        frame.render_widget(paragraph.block(block), body);
-        return;
-    };
-    match screen.tab {
-        PullRequestTab::Summary => draw_summary(frame, body, block, screen, pr),
-        PullRequestTab::Files => files::draw(frame, body, screen, pr, refreshing),
-    }
-}
-
-fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
-    let selected = match screen.tab {
-        PullRequestTab::Summary => 0,
-        PullRequestTab::Files => 1,
-    };
-    let files = screen.pull_request.as_ref().map_or(String::new(), |pr| {
-        // "+" when GitHub has files this list doesn't.
-        let more = if pr.incomplete.files.any() { "+" } else { "" };
-        format!(" ({}{more})", files::thousands(pr.files.len()))
-    });
-    let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
-        .select(selected)
-        .style(Style::new().dark_gray())
-        .highlight_style(Style::new().fg(ACCENT).bold().underlined())
-        .divider("·");
-    frame.render_widget(tabs, area);
-}
-
-fn draw_summary(
+pub(super) fn draw_summary(
     frame: &mut Frame,
     body: Rect,
     mut block: Block<'static>,
@@ -145,39 +87,6 @@ fn piece_rows(piece: &Piece, width: usize) -> Vec<Line<'static>> {
     match piece {
         Piece::Own(line) => vec![line.clone()],
         Piece::Quoted { indent, text } => format::quote(indent, text, width),
-    }
-}
-
-fn draw_header(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
-    let [brand, rest] = Layout::horizontal([Constraint::Length(7), Constraint::Min(1)]).areas(area);
-    frame.render_widget(
-        Paragraph::new(" revu ").style(Style::new().fg(Color::Black).bg(ACCENT).bold()),
-        brand,
-    );
-    let title = screen
-        .pull_request
-        .as_ref()
-        .map_or(screen.title.as_str(), |pr| pr.details.title.as_str());
-    let line = Line::from(vec![
-        Span::raw(" › ").dark_gray(),
-        Span::raw(screen.id.to_string()).fg(ACCENT),
-        Span::raw("  "),
-        Span::raw(plain(title)).bold(),
-    ]);
-    frame.render_widget(Paragraph::new(line), rest);
-}
-
-fn waiting(screen: &PullRequestScreen, app: &App) -> Line<'static> {
-    match &screen.load {
-        LoadState::Failed(error) => Line::from(vec![
-            Span::raw(format!(
-                " Could not load the pull request: {}. ",
-                plain(error)
-            ))
-            .red(),
-            Span::raw("Press r to retry, q to go back.").dark_gray(),
-        ]),
-        _ => Line::from(format!(" {} Loading the pull request…", spinner(app))),
     }
 }
 
@@ -410,9 +319,10 @@ mod tests {
     use revu_pull_requests::domain::Comment;
 
     use super::*;
+    use crate::tui::app::{App, Screen, Status};
     use crate::tui::fixtures::{self, review};
     use crate::tui::msg::{Effect, Msg};
-    use crate::tui::state::{Screen, Status};
+    use crate::tui::pull_request::PullRequestScreen;
     use crate::tui::update::update;
     use crate::tui::view::{draw as draw_app, hostile};
 
