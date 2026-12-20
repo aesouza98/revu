@@ -26,7 +26,7 @@ use super::FilesTab;
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::pull_request::summary::association;
 use crate::tui::view::ACCENT;
-use crate::tui::view::format::{self, plain, plain_start, quote, wrap};
+use crate::tui::view::format::{self, plain, plain_start, quote, thousands, wrap};
 
 const CURSOR: Style = Style::new().bg(Color::DarkGray);
 
@@ -496,19 +496,6 @@ fn no_diff(diff: &FileDiff) -> String {
     }
 }
 
-/// `200000` as `200,000`.
-pub(crate) fn thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// The first row to show so that `cursor` is in sight, moving as little as
 /// possible from `top`.
 fn follow(top: usize, cursor: usize, height: usize) -> usize {
@@ -764,14 +751,11 @@ mod tests {
     }
 
     #[test]
-    fn keep_end_and_thousands() {
+    fn keep_end_cuts_the_start() {
         assert_eq!(super::keep_end("src/limits.rs", 20), "src/limits.rs");
         assert_eq!(super::keep_end("src/limits.rs", 7), "…its.rs");
         assert_eq!(super::keep_end("src/limits.rs", 0), "");
         assert_eq!(super::keep_end("日本語.rs", 6), "…語.rs");
-        assert_eq!(super::thousands(200_000), "200,000");
-        assert_eq!(super::thousands(1_234_567), "1,234,567");
-        assert_eq!(super::thousands(999), "999");
     }
 
     /// Every piece of the PR author's text on the Files tab.

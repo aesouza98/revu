@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
 use super::{PullRequestScreen, PullRequestTab, files};
+use crate::tui::compose::Compose;
 use crate::tui::msg::Effect;
 use crate::tui::update::PAGE;
 
@@ -10,6 +11,7 @@ pub(crate) fn on_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effec
     match key.code {
         KeyCode::Char('r') => return screen.reload(),
         KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
+        KeyCode::Char('C') => screen.compose = Some(Compose::new(screen.id.clone())),
         KeyCode::Char('1') => screen.tab = PullRequestTab::Summary,
         KeyCode::Char('2') => screen.tab = PullRequestTab::Files,
         KeyCode::Tab | KeyCode::BackTab => {

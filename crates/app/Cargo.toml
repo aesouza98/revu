@@ -13,9 +13,11 @@ name = "revu"
 path = "src/main.rs"
 
 [dependencies]
+revu-editor.workspace = true
 revu-github.workspace = true
 revu-kernel.workspace = true
 revu-pull-requests.workspace = true
+revu-review.workspace = true
 anyhow.workspace = true
 crossterm.workspace = true
 dirs.workspace = true

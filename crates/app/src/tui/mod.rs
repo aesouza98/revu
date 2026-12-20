@@ -2,12 +2,14 @@
 //!
 //! - [`app`]: the state every screen shares, and which one is shown;
 //! - [`inbox`] and [`pull_request`]: each screen's state, keys and drawing;
+//!   [`compose`]: the window for writing a comment;
 //! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested; it handles
 //!   the keys every screen shares and hands the rest to the screen shown;
 //! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
 //! - [`view`]: draws the screen shown, the status bar and the help popup.
 
 mod app;
+mod compose;
 mod effects;
 #[cfg(test)]
 mod fixtures;
@@ -17,9 +19,13 @@ mod pull_request;
 mod update;
 mod view;
 
+use std::io::stdout;
 use std::time::Duration;
 
-use crossterm::event::{Event, EventStream, KeyEventKind};
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind,
+};
+use crossterm::execute;
 use futures::StreamExt;
 use ratatui::DefaultTerminal;
 use revu_kernel::{PullRequestRef, WebUrl};
@@ -40,7 +46,17 @@ pub async fn run(
     pull_request: Option<(PullRequestRef, WebUrl)>,
 ) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
+    // A paste arrives as one event of text, so a pasted line break can't
+    // act as Enter, nor pasted letters as keys. Turned off again on the way
+    // out, even after a panic.
+    let restore_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(stdout(), DisableBracketedPaste);
+        restore_hook(info);
+    }));
+    execute!(stdout(), EnableBracketedPaste)?;
     let result = event_loop(&mut terminal, services, pull_request).await;
+    let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }
@@ -65,6 +81,7 @@ async fn event_loop(
         let msg = tokio::select! {
             Some(event) = events.next() => match event? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => Some(Msg::Key(key)),
+                Event::Paste(text) => Some(Msg::Paste(text)),
                 _ => None, // resize and others: just redraw
             },
             Some(msg) = rx.recv() => Some(msg),

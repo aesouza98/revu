@@ -11,6 +11,7 @@ use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{ChangedFile, PullRequest, PullRequestSummary};
 
 use super::app::LoadState;
+use super::compose::Compose;
 use super::msg::Effect;
 use files::FilesTab;
 use summary::SummaryCache;
@@ -39,6 +40,9 @@ pub struct PullRequestScreen {
     /// The view's laid-out Summary, kept between draws; cleared when a new
     /// load arrives.
     pub summary: RefCell<Option<SummaryCache>>,
+    /// The comment being written, if the compose window is open. It takes
+    /// every key until it closes.
+    pub compose: Option<Compose>,
 }
 
 impl PullRequestScreen {
@@ -63,6 +67,7 @@ impl PullRequestScreen {
             scroll: 0,
             max_scroll: Cell::new(0),
             summary: RefCell::new(None),
+            compose: None,
         };
         let effect = Effect::LoadPullRequest(screen.id.clone());
         (screen, effect)

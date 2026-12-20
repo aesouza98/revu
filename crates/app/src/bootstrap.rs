@@ -10,12 +10,16 @@ use revu_github::{ChainTokenSource, GithubClient};
 use revu_pull_requests::adapter::GithubPullRequests;
 use revu_pull_requests::application::{PullRequestInspector, PullRequestService};
 use revu_pull_requests::port::inbound::{BrowsePullRequests, InspectPullRequest};
+use revu_review::adapter::github::GithubReviews;
+use revu_review::application::ReviewService;
+use revu_review::port::inbound::ReviewCommands;
 
 /// The use cases the UI depends on, as inbound-port trait objects.
 #[derive(Clone)]
 pub struct Services {
     pub inbox: Arc<dyn BrowsePullRequests>,
     pub pull_request: Arc<dyn InspectPullRequest>,
+    pub review: Arc<dyn ReviewCommands>,
 }
 
 impl fmt::Debug for Services {
@@ -30,6 +34,9 @@ pub async fn wire(config: Config) -> anyhow::Result<Services> {
         .await
         .context("could not connect to GitHub")?;
 
+    let review = Arc::new(ReviewService::new(Arc::new(GithubReviews::new(
+        github.clone(),
+    ))));
     let pull_requests = Arc::new(GithubPullRequests::new(github));
     let inbox =
         Arc::new(PullRequestService::new(pull_requests.clone()).with_favourites(config.favourites));
@@ -38,5 +45,6 @@ pub async fn wire(config: Config) -> anyhow::Result<Services> {
     Ok(Services {
         inbox,
         pull_request,
+        review,
     })
 }
