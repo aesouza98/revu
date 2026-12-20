@@ -16,8 +16,9 @@ const MAX_UNDO: usize = 256;
 /// A multi-line text being edited: the text, a cursor, and undo history.
 ///
 /// The cursor moves over *units*: a grapheme cluster (`é`, `👍🏽`, `🇧🇷`),
-/// or a character that draws nothing, which the view shows as a
-/// `⟨U+XXXX⟩` token, so it can be seen and deleted like any other. Line breaks are always `\n`: a `\r` typed or pasted becomes one.
+/// or a character that draws nothing, which [`EditorView`](crate::EditorView)
+/// shows as a `⟨U+XXXX⟩` token, so it can be seen and deleted like any
+/// other. Line breaks are always `\n`: a `\r` typed or pasted becomes one.
 ///
 /// Moving up and down follows the rows as they were last drawn, so it
 /// matches the screen when lines wrap.
@@ -38,6 +39,7 @@ pub struct Editor {
     /// Set by the view each time it draws.
     pub(crate) columns: Cell<u16>,
     pub(crate) height: Cell<u16>,
+    pub(crate) top: Cell<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +76,7 @@ impl Editor {
             last_edit: None,
             columns: Cell::new(80),
             height: Cell::new(1),
+            top: Cell::new(0),
         }
     }
 
@@ -138,6 +141,7 @@ impl Editor {
         self.undo.clear();
         self.redo.clear();
         self.last_edit = None;
+        self.top.set(0);
         dropped
     }
 
