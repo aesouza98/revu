@@ -194,6 +194,13 @@ Memory stays bounded: each page is mapped as it arrives, each diff has at most 2
 diffs share a budget of 200,000 lines and 64 MiB (the bytes catch minified files, whose few lines are
 very long). A file past either is `FileDiff::NotLoaded`, for the browser.
 
+Writes (the two POSTs) are sent once and never retried by revu. A review goes in one request, so GitHub
+takes all of it or none, and it always names its `event`: without one GitHub would leave it pending.
+A failure says whether anything may have been posted (`PostError::may_have_posted`, from
+`GithubError::outcome_unknown`): only a timeout, a dropped connection, a server error (5xx) or an
+unreadable success leave it open, and then the screen reloads and looks before offering a retry.
+A refusal (401, 403, 404, 422, rate limit) or a request that never left posted nothing.
+
 ## 7. AI assistant
 
 Port: `ReviewAgent::run(AgentTurn) -> Stream<AgentEvent>`.
