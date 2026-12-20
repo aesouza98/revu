@@ -53,6 +53,17 @@ impl EffectRunner {
                     let _ = tx.send(Msg::PullRequestLoaded { id, result });
                 });
             }
+            Effect::PostComment { id, body } => {
+                let review = self.services.review.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = review.comment(id.clone(), body).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "posting a comment failed");
+                    }
+                    let _ = tx.send(Msg::CommentPosted { id, result });
+                });
+            }
             Effect::OpenUrl(url) => {
                 if let Err(error) = open::that_detached(url.as_str()) {
                     let _ = self

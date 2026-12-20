@@ -3,7 +3,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{App, Screen, Status};
+use super::app::{App, Confirm, Screen, Status};
+use super::compose::Next;
 use super::msg::{Effect, Msg};
 use super::{inbox, pull_request};
 
@@ -17,6 +18,17 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::Key(key) => on_key(app, key),
+        Msg::Paste(text) => {
+            // Only the compose window takes text; elsewhere a paste does
+            // nothing, rather than acting as a run of keys.
+            if let Screen::PullRequest(screen) = &mut app.screen
+                && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
+            {
+                compose.paste(&text);
+            }
+            Vec::new()
+        }
+        Msg::CommentPosted { id, result } => comment_posted(app, id, result),
         Msg::InboxLoaded { filter, result } => {
             app.inbox.receive(filter, result);
             Vec::new()
@@ -39,8 +51,16 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
 }
 
 fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
+    let armed = app.armed.take();
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-        app.should_quit = true;
+        if armed == Some(Confirm::Quit) || !app.has_unsent() {
+            app.should_quit = true;
+        } else {
+            app.armed = Some(Confirm::Quit);
+            app.status = Some(Status::error(
+                "Your comment isn't posted: Ctrl+C again to quit and lose it.",
+            ));
+        }
         return Vec::new();
     }
     if app.show_help {
@@ -48,6 +68,25 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
+    // The compose window takes every key: its own first, then the editor's.
+    if let Screen::PullRequest(screen) = &mut app.screen
+        && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
+    {
+        return match compose.on_key(key) {
+            Next::Stay => Vec::new(),
+            Next::Hide => {
+                app.status = Some(Status::info(
+                    "Comment kept, not posted: C to go back to it.",
+                ));
+                Vec::new()
+            }
+            Next::Discard => {
+                screen.compose = None;
+                Vec::new()
+            }
+            Next::Post(effect) => vec![effect],
+        };
+    }
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
         inbox::on_sort_menu_key(app, key.code);
         return Vec::new();
@@ -60,12 +99,66 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         Screen::Inbox => inbox::on_key(app, key),
         Screen::PullRequest(screen) => match key.code {
             KeyCode::Char('q') | KeyCode::Esc => {
-                app.screen = Screen::Inbox;
+                // A kept comment belongs to this pull request: leaving
+                // drops it, so that asks first.
+                if armed == Some(Confirm::Leave) || !app.has_unsent() {
+                    app.screen = Screen::Inbox;
+                } else {
+                    app.armed = Some(Confirm::Leave);
+                    app.status = Some(Status::error(
+                        "Your comment isn't posted: q again to leave and lose it, \
+                         or C to go back to it.",
+                    ));
+                }
                 Vec::new()
             }
             _ => pull_request::on_key(screen, key),
         },
     }
+}
+
+/// GitHub's answer to a posted comment. Posted: the window closes and the
+/// pull request reloads, so the comment shows. Not posted: the window keeps
+/// the text and says why; if it may have been posted after all, the pull
+/// request reloads so it can be checked.
+fn comment_posted(
+    app: &mut App,
+    id: revu_kernel::PullRequestRef,
+    result: Result<(), revu_review::domain::PostError>,
+) -> Vec<Effect> {
+    let Screen::PullRequest(screen) = &mut app.screen else {
+        return late_answer(app, &id, &result);
+    };
+    if screen.id != id || screen.compose.is_none() {
+        return late_answer(app, &id, &result);
+    }
+    match result {
+        Ok(()) => {
+            screen.compose = None;
+            app.status = Some(Status::info(format!("Comment posted on {id}.")));
+            screen.reload()
+        }
+        Err(error) => {
+            let reload = error.may_have_posted();
+            if let Some(compose) = &mut screen.compose {
+                compose.failed(&error);
+            }
+            if reload { screen.reload() } else { Vec::new() }
+        }
+    }
+}
+
+/// An answer with no window left to show it in: the status bar says it.
+fn late_answer(
+    app: &mut App,
+    id: &revu_kernel::PullRequestRef,
+    result: &Result<(), revu_review::domain::PostError>,
+) -> Vec<Effect> {
+    app.status = Some(match result {
+        Ok(()) => Status::info(format!("Comment posted on {id}.")),
+        Err(error) => Status::error(format!("Comment on {id} not posted: {error}")),
+    });
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -77,6 +170,7 @@ mod tests {
     use crate::tui::fixtures::{
         self, loaded, loaded_app, loaded_inbox_with, page, pr, pr_screen, press,
     };
+    use revu_review::domain::{CommentText, PostError};
 
     #[test]
     fn startup_loads_only_the_first_tab() {
@@ -199,5 +293,199 @@ mod tests {
             app.status,
             Some(Status::error("Could not refresh: rate limited"))
         );
+    }
+
+    // --- Writing a comment ---
+
+    /// PR #42 open and loaded, with the compose window open and `text` typed.
+    fn composing(text: &str) -> App {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 42, Ok(42));
+        press(&mut app, KeyCode::Char('C'));
+        for c in text.chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        app
+    }
+
+    fn ctrl(app: &mut App, c: char) -> Vec<Effect> {
+        update(
+            app,
+            Msg::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)),
+        )
+    }
+
+    fn answer(app: &mut App, result: Result<(), PostError>) -> Vec<Effect> {
+        update(
+            app,
+            Msg::CommentPosted {
+                id: fixtures::id(42),
+                result,
+            },
+        )
+    }
+
+    fn text(app: &mut App) -> String {
+        pr_screen(app)
+            .compose
+            .as_ref()
+            .expect("the window is open")
+            .editor
+            .text()
+            .into()
+    }
+
+    #[test]
+    fn c_opens_the_window_and_it_takes_every_key() {
+        // `q`, `?` and `r` are text while it's open, not "back", help or refresh.
+        let mut app = composing("q?r");
+        assert_eq!(text(&mut app), "q?r");
+        assert!(matches!(app.screen, Screen::PullRequest(_)) && !app.show_help);
+    }
+
+    #[test]
+    fn ctrl_s_posts_and_success_closes_and_reloads() {
+        let mut app = composing("LGTM");
+        assert_eq!(
+            ctrl(&mut app, 's'),
+            [Effect::PostComment {
+                id: fixtures::id(42),
+                body: CommentText::parse("LGTM").unwrap(),
+            }]
+        );
+        assert_eq!(
+            answer(&mut app, Ok(())),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert!(pr_screen(&mut app).compose.is_none());
+        assert_eq!(
+            app.status,
+            Some(Status::info("Comment posted on acme/api#42."))
+        );
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_window_and_the_text() {
+        let mut app = composing("LGTM");
+        ctrl(&mut app, 's');
+        assert_eq!(
+            answer(&mut app, Err(PostError::Refused("locked".into()))),
+            [],
+            "nothing was posted: no need to reload"
+        );
+        assert_eq!(text(&mut app), "LGTM");
+        assert!(!pr_screen(&mut app).compose.as_ref().unwrap().posting);
+    }
+
+    #[test]
+    fn no_clear_answer_reloads_to_check_and_keeps_the_text() {
+        let mut app = composing("LGTM");
+        ctrl(&mut app, 's');
+        assert_eq!(
+            answer(&mut app, Err(PostError::Unknown("timed out".into()))),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert_eq!(text(&mut app), "LGTM");
+
+        // Close the window to check the conversation: the keys are the
+        // pull request's again, and the comment is kept.
+        press(&mut app, KeyCode::Esc);
+        loaded(&mut app, 42, Ok(42));
+        pr_screen(&mut app).max_scroll.set(10);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(pr_screen(&mut app).scroll, 1);
+        update(&mut app, Msg::Paste("ignored".into()));
+
+        // C brings it back as it was, and sending again still asks first.
+        press(&mut app, KeyCode::Char('C'));
+        assert_eq!(text(&mut app), "LGTM");
+        let compose = pr_screen(&mut app).compose.as_ref().unwrap();
+        assert!(compose.open && compose.uncertain);
+        assert!(
+            compose
+                .notice
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("no clear answer")
+        );
+        assert_eq!(ctrl(&mut app, 's'), []);
+        assert_eq!(ctrl(&mut app, 's').len(), 1);
+    }
+
+    #[test]
+    fn leaving_the_pull_request_with_a_kept_comment_asks_first() {
+        let mut app = composing("half");
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        assert!(app.status.as_ref().unwrap().text.contains("q again"));
+        // Another key takes the question back.
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox));
+    }
+
+    #[test]
+    fn ctrl_d_discards_and_c_then_starts_afresh() {
+        let mut app = composing("half");
+        ctrl(&mut app, 'd');
+        ctrl(&mut app, 'd');
+        assert!(pr_screen(&mut app).compose.is_none());
+        press(&mut app, KeyCode::Char('C'));
+        assert_eq!(text(&mut app), "");
+        // Nothing kept: q leaves at once.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox));
+    }
+
+    #[test]
+    fn an_answer_with_no_window_goes_to_the_status_bar() {
+        let mut app = loaded_app(&[1]);
+        answer(&mut app, Err(PostError::Unknown("timed out".into())));
+        let status = app.status.clone().unwrap();
+        assert!(
+            status.is_error && status.text.contains("acme/api#42"),
+            "{status:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_c_asks_before_losing_an_unsent_comment() {
+        let mut app = composing("half");
+        ctrl(&mut app, 'c');
+        assert!(!app.should_quit);
+        assert!(app.status.as_ref().unwrap().text.contains("isn't posted"));
+        ctrl(&mut app, 'c');
+        assert!(app.should_quit);
+
+        // Another key in between takes the question back.
+        let mut app = composing("half");
+        ctrl(&mut app, 'c');
+        press(&mut app, KeyCode::Left);
+        ctrl(&mut app, 'c');
+        assert!(!app.should_quit);
+
+        // An empty window loses nothing: Ctrl+C quits at once.
+        let mut app = composing("");
+        ctrl(&mut app, 'c');
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn a_paste_goes_to_the_window_as_text() {
+        let mut app = composing("a");
+        update(&mut app, Msg::Paste("b\nq".into()));
+        assert_eq!(text(&mut app), "ab\nq");
+
+        // Elsewhere a paste does nothing: its letters aren't keys.
+        let mut app = loaded_app(&[1, 2]);
+        update(&mut app, Msg::Paste("jjq".into()));
+        assert!(!app.should_quit);
+        assert_eq!(app.inbox.active().selected, 0);
     }
 }

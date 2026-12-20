@@ -68,11 +68,16 @@ svg .amk{fill:var(--acc)}
 <p>Every module is a separate crate, so the compiler enforces the boundaries. The <code>app</code> crate is the only one that sees every feature. It wires concrete adapters into services (dependency injection) and drives them through their inbound ports. Features sit directly under <code>crates/</code>; the libraries they share, which have no domain and no ports, sit under <code>crates/shared/</code>.</p>
 <figure>
 <div class="wide">
-<svg viewBox="0 0 900 440" role="img" aria-label="Crate dependency graph: app depends on the three feature crates; each feature has domain, application, port and adapter layers; the adapters of pull-requests and review use the github library; ai-assistant spawns the claude CLI; features do not depend on each other; github and kernel are shared libraries under crates/shared, and kernel is used by every crate.">
+<svg viewBox="0 0 900 440" role="img" aria-label="Crate dependency graph: app depends on the three feature crates; each feature has domain, application, port and adapter layers; the adapters of pull-requests and review use the github library; ai-assistant spawns the claude CLI; features do not depend on each other; github, kernel and editor are shared libraries under crates/shared; kernel is used by every crate, and only app uses the editor.">
 <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0L10 5L0 10z"/></marker></defs>
 <rect class="box" x="330" y="24" width="240" height="64" rx="8"/>
 <text class="t" x="450" y="51">app · binary revu</text>
 <text class="s" x="450" y="72">composition root · config · TUI</text>
+<path class="ln" d="M570 56 H640" marker-end="url(#m1)"/>
+<rect class="box" x="640" y="24" width="220" height="64" rx="8"/>
+<text class="t" x="750" y="51">editor</text>
+<text class="s" x="750" y="72">text input · shows hidden characters</text>
+<text class="s at st" x="640" y="104">crates/shared/ · no revu dependencies</text>
 <path class="ln" d="M450 88 L150 170" marker-end="url(#m1)"/>
 <path class="ln" d="M450 88 L450 170" marker-end="url(#m1)"/>
 <path class="ln" d="M450 88 L750 170" marker-end="url(#m1)"/>
@@ -112,7 +117,7 @@ svg .amk{fill:var(--acc)}
 <text class="s" x="750" y="377">external process</text>
 </svg>
 </div>
-<figcaption><b>Crate dependency graph.</b> Arrows mean "depends on". The dashed ✕ links are dependencies that cannot exist: when the AI assistant needs PR data, <code>app/context.rs</code> translates it (an anti-corruption layer). The shared libraries have different rules: every crate may use <code>kernel</code>, the domain included, but only adapters (and <code>app</code>) may use <code>github</code>, so the domain can never reach HTTP.</figcaption>
+<figcaption><b>Crate dependency graph.</b> Arrows mean "depends on". The dashed ✕ links are dependencies that cannot exist: when the AI assistant needs PR data, <code>app/context.rs</code> translates it (an anti-corruption layer). The shared libraries have different rules: every crate may use <code>kernel</code>, the domain included, but only adapters (and <code>app</code>) may use <code>github</code>, so the domain can never reach HTTP. The <code>editor</code>, the text input for comments, is a shared library too; it depends on no revu crate, so it can be published on its own.</figcaption>
 </figure>
 </section>
 

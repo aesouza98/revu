@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 
 use super::{PullRequestScreen, PullRequestTab, files, summary};
 use crate::tui::app::{App, LoadState};
-use crate::tui::view::format::plain;
+use crate::tui::view::format::{plain, thousands};
 use crate::tui::view::{ACCENT, spinner};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen) {
@@ -57,7 +57,7 @@ fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
     let files = screen.pull_request.as_ref().map_or(String::new(), |pr| {
         // "+" when GitHub has files this list doesn't.
         let more = if pr.incomplete.files.any() { "+" } else { "" };
-        format!(" ({}{more})", files::thousands(pr.files.len()))
+        format!(" ({}{more})", thousands(pr.files.len()))
     });
     let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
         .select(selected)
@@ -104,6 +104,7 @@ fn waiting(screen: &PullRequestScreen, app: &App) -> Line<'static> {
 pub const SUMMARY_HINTS: &[(&str, &str)] = &[
     ("j/k", "scroll"),
     ("Tab", "files"),
+    ("C", "comment"),
     ("o", "open in browser"),
     ("r", "refresh"),
     ("?", "help"),
@@ -128,6 +129,10 @@ pub const SUMMARY_HELP: &[(&str, &str)] = &[
     ("PgDn / PgUp, Space", "scroll a page"),
     ("g / G", "top / bottom"),
     ("Tab, 1 2", "switch tabs"),
+    (
+        "C",
+        "comment on the conversation, or go back to a kept comment",
+    ),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),
     ("?", "this help"),
@@ -145,6 +150,10 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("f", "show or hide the file list"),
     ("c", "show or hide comments"),
     ("Tab, 1 2", "switch tabs"),
+    (
+        "C",
+        "comment on the conversation, or go back to a kept comment",
+    ),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),
     ("?", "this help"),

@@ -11,7 +11,7 @@ use super::PullRequestScreen;
 
 pub(super) use update::on_key;
 use view::DiffLayout;
-pub(super) use view::{draw, thousands};
+pub(super) use view::draw;
 
 /// The Files tab: a file list and the selected file's diff.
 #[derive(Debug)]

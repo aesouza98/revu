@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Screen};
+use super::compose;
 use super::inbox;
 use super::pull_request::{self, PullRequestTab};
 
@@ -29,6 +30,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
     match &app.screen {
         Screen::Inbox => inbox::draw(frame, body, app),
         Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
+    }
+    if let Screen::PullRequest(screen) = &app.screen
+        && let Some(window) = screen.compose.as_ref().filter(|c| c.open)
+    {
+        compose::draw(frame, body, app, window);
     }
     draw_status(frame, status, app);
     if let (Screen::Inbox, Some(menu)) = (&app.screen, app.inbox.sort_menu) {

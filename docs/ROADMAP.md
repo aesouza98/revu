@@ -40,9 +40,9 @@ The first phase that writes to GitHub. One PR per step:
        against), `Verdict`, `ReviewSubmission` (parse-don't-validate rules)
 2. [x] ports: `ReviewCommands` (in), `ReviewGateway` (out); GitHub adapter: one `POST …/reviews` per review
        (all or nothing), `POST …/issues/{n}/comments`; GitHub's refusals in plain words
-3. [ ] a. the text editor: `crates/shared/editor` (`revu-editor`), a crate of its own, built to be
+3. [x] a. the text editor: `crates/shared/editor` (`revu-editor`), a crate of its own, built to be
           published later; it shows hidden characters as `⟨U+XXXX⟩` tokens
-   [ ] b. TUI: the compose window, proven end to end with a conversation comment (`C`, `Ctrl+S` posts,
+   [x] b. TUI: the compose window, proven end to end with a conversation comment (`C`, `Ctrl+S` posts,
           reload after)
 4. [ ] TUI: draft inline comments on the cursor line (`c`; the comment toggle moves to `h`), shown under
        the line as unsent, `d` deletes; kept per PR; quitting with drafts asks first (`q`, and `Ctrl+C`:

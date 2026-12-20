@@ -17,6 +17,18 @@ pub struct App {
     pub status: Option<Status>,
     pub spinner: usize,
     pub should_quit: bool,
+    /// A question about losing an unsent comment: the same key again goes
+    /// ahead, any other key takes it back.
+    pub armed: Option<Confirm>,
+}
+
+/// What a key asked to confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// Ctrl+C: quit.
+    Quit,
+    /// q or Esc: leave the pull request.
+    Leave,
 }
 
 impl App {
@@ -36,12 +48,20 @@ impl App {
             status: None,
             spinner: 0,
             should_quit: false,
+            armed: None,
         }
     }
 
     /// Effects to run at startup.
     pub fn start(&mut self) -> Vec<Effect> {
         self.inbox.activate(0)
+    }
+
+    /// Whether quitting or leaving now would lose a comment being written,
+    /// shown or kept.
+    pub fn has_unsent(&self) -> bool {
+        matches!(&self.screen, Screen::PullRequest(screen)
+            if screen.compose.as_ref().is_some_and(|c| c.has_text()))
     }
 
     /// Show a pull request that was named rather than picked from the
@@ -68,6 +88,13 @@ pub struct Status {
 }
 
 impl Status {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: false,
+        }
+    }
+
     pub fn error(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),

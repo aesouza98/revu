@@ -1,0 +1,391 @@
+//! The compose window: writing a comment, and posting it once.
+//!
+//! `Esc` closes the window and keeps the comment, so the pull request can be
+//! read (or checked, after no clear answer from GitHub) and `C` brings the
+//! comment back; `Ctrl+D` discards it.
+//!
+//! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
+//! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
+//! pasted line break can't act as a key. Hidden characters are drawn as
+//! `⟨U+XXXX⟩` and posted only after a second `Ctrl+S`: what you see is what
+//! gets posted.
+
+mod view;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use revu_editor::Editor;
+use revu_kernel::PullRequestRef;
+use revu_review::domain::{CommentText, MAX_COMMENT_CHARS, PostError, TextError};
+
+use super::msg::Effect;
+use super::view::format::thousands;
+
+pub use view::draw;
+
+/// A comment being written for a pull request's conversation.
+#[derive(Debug)]
+pub struct Compose {
+    pub target: PullRequestRef,
+    pub editor: Editor,
+    /// Shown over the pull request. Closed, it keeps the comment until `C`.
+    pub open: bool,
+    /// Sent, and waiting for GitHub's answer: nothing can be edited or sent.
+    pub posting: bool,
+    /// An earlier attempt got no clear answer, so it may be on GitHub.
+    pub uncertain: bool,
+    pub notice: Option<Notice>,
+    /// What the last key asked to confirm: the same key again goes ahead.
+    armed: Option<Ask>,
+    /// What this run of `Ctrl+S` presses has confirmed.
+    confirmed: Vec<Ask>,
+}
+
+/// A line under the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub kind: NoticeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// Asks before going ahead.
+    Ask,
+    Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    Discard,
+    PostAgain,
+    PostHidden,
+}
+
+/// What the screen does after a key.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Next {
+    Stay,
+    /// Close the window, keeping the comment.
+    Hide,
+    /// Close the window and drop the comment.
+    Discard,
+    Post(Effect),
+}
+
+impl Compose {
+    pub fn new(target: PullRequestRef) -> Self {
+        Self {
+            target,
+            // The kernel's list, so the editor shows exactly what the rest
+            // of revu treats as hidden.
+            editor: Editor::new()
+                .with_invisible(revu_kernel::text::is_hidden)
+                .with_max_chars(MAX_COMMENT_CHARS),
+            open: true,
+            posting: false,
+            uncertain: false,
+            notice: None,
+            armed: None,
+            confirmed: Vec::new(),
+        }
+    }
+
+    /// Whether closing would lose something.
+    pub fn has_text(&self) -> bool {
+        !self.editor.is_empty()
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Next {
+        let armed = self.armed.take();
+        if self.posting {
+            return Next::Stay;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Char('s') if ctrl => return self.post(armed),
+            KeyCode::Esc => {
+                self.confirmed.clear();
+                return if self.has_text() {
+                    self.open = false;
+                    Next::Hide
+                } else {
+                    Next::Discard
+                };
+            }
+            KeyCode::Char('d') if ctrl => {
+                if !self.has_text() || armed == Some(Ask::Discard) {
+                    return Next::Discard;
+                }
+                self.confirmed.clear();
+                self.ask(Ask::Discard, "Ctrl+D again to discard this comment.".into());
+                return Next::Stay;
+            }
+            _ => {}
+        }
+        self.confirmed.clear();
+        if self.editor.handle_key(key) {
+            self.notice = None;
+        }
+        Next::Stay
+    }
+
+    /// Pasted text, inserted as text: its line breaks are line breaks.
+    pub fn paste(&mut self, text: &str) {
+        if self.posting {
+            return;
+        }
+        self.armed = None;
+        self.confirmed.clear();
+        let dropped = self.editor.insert_str(text);
+        self.notice = (dropped > 0).then(|| Notice {
+            text: format!(
+                "{dropped} characters were left out: a comment holds at most {}.",
+                thousands(MAX_COMMENT_CHARS)
+            ),
+            kind: NoticeKind::Error,
+        });
+    }
+
+    /// `Ctrl+S`: post, unless something needs confirming first. Each such
+    /// question needs its own second `Ctrl+S`.
+    fn post(&mut self, armed: Option<Ask>) -> Next {
+        if let Some(ask) = armed.filter(|&a| a != Ask::Discard) {
+            self.confirmed.push(ask);
+        }
+        let body = match CommentText::parse(self.editor.text()) {
+            Ok(body) => body,
+            Err(error) => {
+                self.confirmed.clear();
+                self.notice = Some(Notice {
+                    text: match error {
+                        TextError::Blank => {
+                            "Nothing to post: the comment has no visible text.".into()
+                        }
+                        TextError::TooLong { chars, max } => format!(
+                            "Too long to post: {} characters, GitHub takes at most {}.",
+                            thousands(chars),
+                            thousands(max)
+                        ),
+                    },
+                    kind: NoticeKind::Error,
+                });
+                return Next::Stay;
+            }
+        };
+        if self.uncertain && !self.confirmed.contains(&Ask::PostAgain) {
+            self.ask(
+                Ask::PostAgain,
+                "It may already be posted: Esc to check the conversation (C brings \
+                 this back), or Ctrl+S again to post it anyway."
+                    .into(),
+            );
+            return Next::Stay;
+        }
+        let hidden = self.editor.token_count();
+        if hidden > 0 && !self.confirmed.contains(&Ask::PostHidden) {
+            let what = if hidden == 1 {
+                "1 hidden character".to_owned()
+            } else {
+                format!("{hidden} hidden characters")
+            };
+            self.ask(
+                Ask::PostHidden,
+                format!(
+                    "{what}, shown as ⟨U+…⟩, would be posted as they are. \
+                     Ctrl+S again to post anyway, or delete them."
+                ),
+            );
+            return Next::Stay;
+        }
+        self.confirmed.clear();
+        self.notice = None;
+        self.posting = true;
+        Next::Post(Effect::PostComment {
+            id: self.target.clone(),
+            body,
+        })
+    }
+
+    fn ask(&mut self, ask: Ask, text: String) {
+        self.armed = Some(ask);
+        self.notice = Some(Notice {
+            text,
+            kind: NoticeKind::Ask,
+        });
+    }
+
+    /// GitHub didn't take it: say why, and let the text be edited or sent
+    /// again. After no clear answer, sending again first asks.
+    pub fn failed(&mut self, error: &PostError) {
+        self.posting = false;
+        let text = if error.may_have_posted() {
+            self.uncertain = true;
+            format!(
+                "{error}. Esc closes this window to check the conversation (just \
+                 refreshed); C brings your text back."
+            )
+        } else {
+            format!("Not posted: {error}")
+        };
+        self.notice = Some(Notice {
+            text,
+            kind: NoticeKind::Error,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::fixtures;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl_s() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
+    }
+
+    fn ctrl_d() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
+    }
+
+    fn typed(text: &str) -> Compose {
+        let mut compose = Compose::new(fixtures::id(7));
+        for c in text.chars() {
+            compose.on_key(key(KeyCode::Char(c)));
+        }
+        compose
+    }
+
+    fn posts(compose: &mut Compose, body: &str) {
+        assert_eq!(
+            compose.on_key(ctrl_s()),
+            Next::Post(Effect::PostComment {
+                id: fixtures::id(7),
+                body: CommentText::parse(body).unwrap(),
+            })
+        );
+        assert!(compose.posting);
+    }
+
+    fn asks(compose: &mut Compose, about: &str) {
+        assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
+        let notice = compose.notice.clone().expect("a question");
+        assert_eq!(notice.kind, NoticeKind::Ask);
+        assert!(notice.text.contains(about), "{notice:?}");
+    }
+
+    #[test]
+    fn ctrl_s_posts_once() {
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        // Nothing moves while GitHub answers: no edits, no second post.
+        assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
+        assert_eq!(compose.on_key(key(KeyCode::Char('x'))), Next::Stay);
+        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Stay);
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
+        compose.paste("more");
+        assert_eq!(compose.editor.text(), "LGTM");
+    }
+
+    #[test]
+    fn nothing_visible_is_not_posted() {
+        let mut compose = Compose::new(fixtures::id(7));
+        compose.paste("\u{200B}\n ");
+        assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
+        let notice = compose.notice.clone().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Error);
+        assert!(notice.text.contains("no visible text"), "{notice:?}");
+    }
+
+    #[test]
+    fn esc_closes_and_keeps_the_text() {
+        assert_eq!(
+            Compose::new(fixtures::id(7)).on_key(key(KeyCode::Esc)),
+            Next::Discard,
+            "an empty window has nothing to keep"
+        );
+        let mut compose = typed("half a thought");
+        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Hide);
+        assert!(!compose.open);
+        assert_eq!(compose.editor.text(), "half a thought");
+    }
+
+    #[test]
+    fn ctrl_d_asks_before_discarding() {
+        assert_eq!(
+            Compose::new(fixtures::id(7)).on_key(ctrl_d()),
+            Next::Discard
+        );
+        let mut compose = typed("half a thought");
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
+        // Any other key takes the question back.
+        compose.on_key(key(KeyCode::Left));
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
+        assert_eq!(compose.on_key(ctrl_d()), Next::Discard);
+    }
+
+    #[test]
+    fn hidden_characters_are_posted_only_when_confirmed() {
+        let mut compose = typed("ok");
+        compose.paste("\u{202E}");
+        asks(&mut compose, "1 hidden character");
+        posts(&mut compose, "ok\u{202E}");
+
+        // Deleting them instead posts with a single Ctrl+S.
+        let mut compose = typed("ok");
+        compose.paste("\u{202E}");
+        asks(&mut compose, "hidden");
+        compose.on_key(key(KeyCode::Backspace));
+        posts(&mut compose, "ok");
+    }
+
+    #[test]
+    fn a_paste_is_text_and_its_line_breaks_are_not_enter() {
+        let mut compose = typed("a");
+        compose.paste("b\r\nc\n");
+        assert_eq!(compose.editor.text(), "ab\nc\n");
+        assert_eq!(compose.notice, None);
+    }
+
+    #[test]
+    fn a_paste_past_the_limit_says_what_was_left_out() {
+        let mut compose = Compose::new(fixtures::id(7));
+        compose.paste(&"x".repeat(MAX_COMMENT_CHARS + 10));
+        assert_eq!(compose.editor.text().len(), MAX_COMMENT_CHARS);
+        assert!(
+            compose
+                .notice
+                .unwrap()
+                .text
+                .starts_with("10 characters were left out")
+        );
+    }
+
+    #[test]
+    fn a_refusal_keeps_the_text_and_a_retry_is_one_key() {
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        compose.failed(&PostError::Refused("Unprocessable Entity: locked".into()));
+        assert!(!compose.posting && !compose.uncertain);
+        assert_eq!(compose.editor.text(), "LGTM");
+        assert!(compose.notice.clone().unwrap().text.contains("locked"));
+        posts(&mut compose, "LGTM");
+    }
+
+    #[test]
+    fn after_no_clear_answer_posting_again_asks_first() {
+        let mut compose = typed("LGTM");
+        compose.paste("\u{200B}");
+        compose.on_key(ctrl_s());
+        posts(&mut compose, "LGTM\u{200B}");
+        compose.failed(&PostError::Unknown("timed out".into()));
+        assert!(compose.uncertain);
+        // Each question needs its own second Ctrl+S.
+        asks(&mut compose, "may already be posted");
+        asks(&mut compose, "hidden");
+        posts(&mut compose, "LGTM\u{200B}");
+    }
+}
