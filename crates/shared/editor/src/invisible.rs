@@ -55,17 +55,14 @@ pub(crate) const ZWJ: char = '\u{200D}';
 pub(crate) const VS15: char = '\u{FE0E}';
 pub(crate) const VS16: char = '\u{FE0F}';
 
-/// Whether `c` is an emoji that a joiner or a variation selector may follow.
-/// The common blocks of Unicode's Extended_Pictographic property, plus the
-/// keycap bases (1️⃣ #️⃣ *️⃣); a character missing here only means its
-/// selector shows as a token.
-pub(crate) fn is_emoji_base(c: char) -> bool {
+/// Whether `c` is an emoji that a joiner, a skin tone or a variation
+/// selector may follow: the common blocks of Unicode's
+/// Extended_Pictographic property. A character missing here only means what
+/// follows it shows as a token.
+pub(crate) fn is_pictograph(c: char) -> bool {
     matches!(
         c,
-        '0'..='9'
-            | '#'
-            | '*'
-            | '\u{00A9}'
+        '\u{00A9}'
             | '\u{00AE}'
             | '\u{203C}'
             | '\u{2049}'
@@ -85,6 +82,15 @@ pub(crate) fn is_emoji_base(c: char) -> bool {
             | '\u{1F000}'..='\u{1FAFF}'
     )
 }
+
+/// A keycap's base (1️⃣ #️⃣ *️⃣): ordinary text unless the keycap mark
+/// follows, so it takes a variation selector only right before that mark.
+pub(crate) fn is_keycap_base(c: char) -> bool {
+    matches!(c, '0'..='9' | '#' | '*')
+}
+
+/// Combining enclosing keycap: turns `1` + VS16 into 1️⃣.
+pub(crate) const KEYCAP: char = '\u{20E3}';
 
 /// Skin tones (🏻 … 🏿): visible, and they may sit between an emoji and a
 /// joiner (👩🏽‍💻).

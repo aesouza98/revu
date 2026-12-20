@@ -5,7 +5,7 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::invisible::{VS15, VS16, ZWJ, is_emoji_base, is_skin_tone};
+use crate::invisible::{KEYCAP, VS15, VS16, ZWJ, is_keycap_base, is_pictograph, is_skin_tone};
 
 /// What a unit draws as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,8 +61,10 @@ pub(crate) fn units(text: &str, invisible: fn(char) -> bool) -> Vec<Unit> {
 /// One grapheme that holds a line break, a tab or a character shown as a
 /// token, split into units. What belongs to a well-formed emoji stays with
 /// it: a variation selector right after it, a skin tone, and a joiner with
-/// the emoji it joins. So does a zero-width mark after a visible character
-/// (an accent). Anything else that draws nothing becomes a token.
+/// the emoji it joins; a digit, `#` or `*` takes a selector only as a
+/// keycap (1️⃣), with the keycap mark right after. A zero-width mark after a
+/// visible character (an accent) stays with it too. Anything else that
+/// draws nothing becomes a token.
 fn split(
     text: &str,
     start: usize,
@@ -74,19 +76,23 @@ fn split(
     // Only units of this grapheme can be joined.
     let first = units.len();
     let mut after_joiner = false;
+    // Whether the character before was a selector that joined its emoji.
+    let mut after_selector = false;
     for (i, &(offset, c)) in chars.iter().enumerate() {
         let (at, end) = (start + offset, start + offset + c.len_utf8());
         let previous = i.checked_sub(1).map(|p| chars[p].1);
         let next = chars.get(i + 1).map(|&(_, c)| c);
         let joins_emoji = match c {
-            VS15 | VS16 => previous.is_some_and(is_emoji_base),
+            VS15 | VS16 => previous
+                .is_some_and(|p| is_pictograph(p) || (is_keycap_base(p) && next == Some(KEYCAP))),
             ZWJ => {
-                previous.is_some_and(|p| is_emoji_base(p) || is_skin_tone(p) || p == VS16)
-                    && next.is_some_and(is_emoji_base)
+                (previous.is_some_and(|p| is_pictograph(p) || is_skin_tone(p)) || after_selector)
+                    && next.is_some_and(is_pictograph)
             }
-            c => after_joiner || (is_skin_tone(c) && previous.is_some_and(is_emoji_base)),
+            c => after_joiner || (is_skin_tone(c) && previous.is_some_and(is_pictograph)),
         };
         after_joiner = c == ZWJ && joins_emoji;
+        after_selector = c == VS16 && joins_emoji;
         let kind = match c {
             '\n' => Some(Kind::Newline),
             '\t' => Some(Kind::Tab),
@@ -323,6 +329,21 @@ mod tests {
         assert_eq!(shown("a\u{200D}b"), ["a", "⟨U+200D⟩", "b"]);
         assert_eq!(shown("😀\u{200D}"), ["😀", "⟨U+200D⟩"]);
         assert_eq!(shown("😀\u{E0100}"), ["😀", "⟨U+E0100⟩"]);
+    }
+
+    #[test]
+    fn digits_take_a_selector_only_as_a_keycap() {
+        // A selector after any digit would let every number hide a mark.
+        assert_eq!(shown("7\u{FE0F}x"), ["7", "⟨U+FE0F⟩", "x"]);
+        assert_eq!(shown("2026\u{FE0E}"), ["2", "0", "2", "6", "⟨U+FE0E⟩"]);
+        assert_eq!(shown("#\u{FE0F}"), ["#", "⟨U+FE0F⟩"]);
+        assert_eq!(shown("1\u{FE0F}\u{20E3}"), ["1\u{FE0F}\u{20E3}"]);
+        // Nor does a digit take part in a joiner.
+        assert_eq!(shown("😀\u{200D}7"), ["😀", "⟨U+200D⟩", "7"]);
+        assert_eq!(
+            shown("7\u{FE0F}\u{200D}😀"),
+            ["7", "⟨U+FE0F⟩", "⟨U+200D⟩", "😀"]
+        );
     }
 
     #[test]
