@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/shared/kernel",
     "crates/shared/github",
+    "crates/shared/editor",
     "crates/pull-requests",
     "crates/review",
     "crates/app",
@@ -18,6 +19,7 @@ license = "MIT OR Apache-2.0"
 # internal modules
 revu-kernel = { path = "crates/shared/kernel" }
 revu-github = { path = "crates/shared/github" }
+revu-editor = { path = "crates/shared/editor" }
 revu-pull-requests = { path = "crates/pull-requests" }
 revu-review = { path = "crates/review" }
 
@@ -44,6 +46,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Display width of text, for wrapping; the version ratatui uses.
 unicode-width = "0.2"
+# Grapheme clusters, the units a cursor moves by; the version ratatui uses.
+unicode-segmentation = "1"
 url = "2"
 
 [workspace.lints.rust]
