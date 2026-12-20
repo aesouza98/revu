@@ -16,7 +16,8 @@ use super::format::{self, plain};
 
 use super::files;
 use super::{ACCENT, spinner};
-use crate::tui::state::{App, LoadState, PullRequestScreen, PullRequestTab};
+use crate::tui::app::{App, LoadState};
+use crate::tui::state::{PullRequestScreen, PullRequestTab};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen) {
     let [header, tabs, body] = Layout::vertical([
@@ -410,9 +411,9 @@ mod tests {
     use revu_pull_requests::domain::Comment;
 
     use super::*;
+    use crate::tui::app::{Screen, Status};
     use crate::tui::fixtures::{self, review};
     use crate::tui::msg::{Effect, Msg};
-    use crate::tui::state::{Screen, Status};
     use crate::tui::update::update;
     use crate::tui::view::{draw as draw_app, hostile};
 

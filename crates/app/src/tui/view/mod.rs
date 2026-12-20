@@ -15,7 +15,8 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 pub use files::DiffLayout;
 pub use pull_request::SummaryCache;
 
-use super::state::{App, PullRequestTab, Screen};
+use super::app::{App, Screen};
+use super::state::PullRequestTab;
 
 pub const ACCENT: Color = Color::Cyan;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -197,8 +198,8 @@ mod tests {
     };
 
     use super::*;
+    use crate::tui::app::Status;
     use crate::tui::msg::Msg;
-    use crate::tui::state::Status;
     use crate::tui::update::update;
 
     fn render(app: &App) -> String {

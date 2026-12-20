@@ -12,7 +12,8 @@ use unicode_width::UnicodeWidthStr;
 use super::format::{self, plain};
 use super::sort_menu::arrow;
 use super::{ACCENT, spinner};
-use crate::tui::state::{App, InboxTab, LoadState};
+use crate::tui::app::{App, LoadState};
+use crate::tui::state::InboxTab;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);

@@ -4,8 +4,9 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_pull_requests::domain::SortColumn;
 
+use super::app::{App, Screen, Status};
 use super::msg::{Effect, Msg};
-use super::state::{App, PullRequestScreen, PullRequestTab, Screen, Status};
+use super::state::{PullRequestScreen, PullRequestTab};
 
 const PAGE: isize = 10;
 
@@ -191,55 +192,14 @@ fn on_other_files_key(screen: &mut PullRequestScreen, code: KeyCode) {
 mod tests {
     use crossterm::event::KeyEvent;
     use revu_kernel::{PullRequestRef, WebUrl};
-    use revu_pull_requests::domain::{InboxFilter, InboxPage, InboxSort, PullRequestSummary};
+    use revu_pull_requests::domain::{InboxFilter, InboxSort};
 
     use super::*;
-    use crate::tui::fixtures;
-    use crate::tui::state::{LoadState, PullRequestTab};
-
-    fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
-        update(app, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
-    }
-
-    fn pr(number: u64) -> PullRequestSummary {
-        let id = PullRequestRef::new("o/r".parse().unwrap(), number).unwrap();
-        let url = WebUrl::pull_request("github.com", &id).unwrap();
-        PullRequestSummary {
-            id,
-            url,
-            title: format!("PR {number}"),
-            author: "octocat".into(),
-            is_draft: false,
-            // The same for all, so the default order is by number.
-            updated_at: "2026-12-01T10:00:00Z".parse().unwrap(),
-            additions: 1,
-            deletions: 1,
-            review_decision: None,
-            ci: None,
-        }
-    }
-
-    fn page(pull_requests: Vec<PullRequestSummary>) -> InboxPage {
-        InboxPage {
-            total_matches: pull_requests.len(),
-            pull_requests,
-            warnings: Vec::new(),
-        }
-    }
-
-    fn loaded_app(numbers: &[u64]) -> App {
-        let mut app = App::new();
-        app.start();
-        let items = numbers.iter().copied().map(pr).collect();
-        update(
-            &mut app,
-            Msg::InboxLoaded {
-                filter: InboxFilter::ReviewRequested,
-                result: Ok(page(items)),
-            },
-        );
-        app
-    }
+    use crate::tui::app::LoadState;
+    use crate::tui::fixtures::{
+        self, files_app, loaded, loaded_app, loaded_inbox_with, open_pr, page, pr, pr_screen, press,
+    };
+    use crate::tui::state::PullRequestTab;
 
     #[test]
     fn startup_loads_only_the_first_tab() {
@@ -418,31 +378,6 @@ mod tests {
             Msg::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
         );
         assert!(app.should_quit);
-    }
-
-    fn open_pr(numbers: &[u64]) -> App {
-        let mut app = loaded_app(numbers);
-        press(&mut app, KeyCode::Enter);
-        app
-    }
-
-    fn pr_screen(app: &mut App) -> &mut PullRequestScreen {
-        match &mut app.screen {
-            Screen::PullRequest(screen) => screen,
-            Screen::Inbox => panic!("no pull request open"),
-        }
-    }
-
-    fn loaded(app: &mut App, number: u64, result: Result<u64, &str>) {
-        update(
-            app,
-            Msg::PullRequestLoaded {
-                id: fixtures::id(number),
-                result: result
-                    .map(|n| Box::new(fixtures::pull_request(n)))
-                    .map_err(str::to_owned),
-            },
-        );
     }
 
     #[test]
@@ -658,35 +593,6 @@ mod tests {
         );
         assert_eq!(numbers(&app, 1), [7, 6, 5]);
         assert_eq!(numbers(&app, 0), [2, 1]);
-    }
-
-    /// The inbox with one row whose id matches `fixtures::id(number)`.
-    fn loaded_inbox_with(number: u64) -> App {
-        let mut app = App::new();
-        app.start();
-        update(
-            &mut app,
-            Msg::InboxLoaded {
-                filter: InboxFilter::ReviewRequested,
-                result: Ok(page(vec![fixtures::summary(number)])),
-            },
-        );
-        app
-    }
-
-    /// PR #42 open on its Files tab, loaded with three files.
-    fn files_app() -> App {
-        let mut app = loaded_inbox_with(42);
-        press(&mut app, KeyCode::Enter);
-        update(
-            &mut app,
-            Msg::PullRequestLoaded {
-                id: fixtures::id(42),
-                result: Ok(Box::new(fixtures::with_files(42))),
-            },
-        );
-        press(&mut app, KeyCode::Char('2'));
-        app
     }
 
     #[test]

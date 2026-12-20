@@ -1,12 +1,20 @@
-//! Test data shared by the reducer and view tests.
+//! Test data shared by the reducer and view tests, and helpers that drive
+//! the app the way a user would.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use jiff::{SignedDuration, Timestamp};
 use revu_kernel::{CommitSha, DiffSide, LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{
-    Association, ChangedFile, CiStatus, Comment, FileDiff, FileStatus, Incomplete, PatchBudget,
-    PullRequest, PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewComment,
-    ReviewDecision, ReviewState, ReviewThread,
+    Association, ChangedFile, CiStatus, Comment, FileDiff, FileStatus, InboxFilter, InboxPage,
+    Incomplete, PatchBudget, PullRequest, PullRequestDetails, PullRequestState, PullRequestSummary,
+    Review, ReviewComment, ReviewDecision, ReviewState, ReviewThread,
 };
+
+use super::app::{App, Screen};
+use super::msg::{Effect, Msg};
+use super::state::PullRequestScreen;
+use super::update::update;
 
 pub fn id(number: u64) -> PullRequestRef {
     PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap()
@@ -196,4 +204,104 @@ pub fn with_comments(number: u64) -> PullRequest {
         inline(4, None, "cy", "Stale remark", path, None),
     ]);
     pr
+}
+
+// --- Driving the app, for the reducer tests ---
+
+pub fn press(app: &mut App, code: KeyCode) -> Vec<Effect> {
+    update(app, Msg::Key(KeyEvent::new(code, KeyModifiers::NONE)))
+}
+
+pub fn pr(number: u64) -> PullRequestSummary {
+    let id = PullRequestRef::new("o/r".parse().unwrap(), number).unwrap();
+    let url = WebUrl::pull_request("github.com", &id).unwrap();
+    PullRequestSummary {
+        id,
+        url,
+        title: format!("PR {number}"),
+        author: "octocat".into(),
+        is_draft: false,
+        // The same for all, so the default order is by number.
+        updated_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+        additions: 1,
+        deletions: 1,
+        review_decision: None,
+        ci: None,
+    }
+}
+
+pub fn page(pull_requests: Vec<PullRequestSummary>) -> InboxPage {
+    InboxPage {
+        total_matches: pull_requests.len(),
+        pull_requests,
+        warnings: Vec::new(),
+    }
+}
+
+pub fn loaded_app(numbers: &[u64]) -> App {
+    let mut app = App::new();
+    app.start();
+    let items = numbers.iter().copied().map(pr).collect();
+    update(
+        &mut app,
+        Msg::InboxLoaded {
+            filter: InboxFilter::ReviewRequested,
+            result: Ok(page(items)),
+        },
+    );
+    app
+}
+
+pub fn open_pr(numbers: &[u64]) -> App {
+    let mut app = loaded_app(numbers);
+    press(&mut app, KeyCode::Enter);
+    app
+}
+
+pub fn pr_screen(app: &mut App) -> &mut PullRequestScreen {
+    match &mut app.screen {
+        Screen::PullRequest(screen) => screen,
+        Screen::Inbox => panic!("no pull request open"),
+    }
+}
+
+pub fn loaded(app: &mut App, number: u64, result: Result<u64, &str>) {
+    update(
+        app,
+        Msg::PullRequestLoaded {
+            id: id(number),
+            result: result
+                .map(|n| Box::new(pull_request(n)))
+                .map_err(str::to_owned),
+        },
+    );
+}
+
+/// The inbox with one row whose id matches `id(number)`.
+pub fn loaded_inbox_with(number: u64) -> App {
+    let mut app = App::new();
+    app.start();
+    update(
+        &mut app,
+        Msg::InboxLoaded {
+            filter: InboxFilter::ReviewRequested,
+            result: Ok(page(vec![summary(number)])),
+        },
+    );
+    app
+}
+
+/// PR #42 open on its Files tab, loaded with three files.
+pub fn files_app() -> App {
+    let mut app = loaded_inbox_with(42);
+    press(&mut app, KeyCode::Enter);
+    update(
+        &mut app,
+        Msg::PullRequestLoaded {
+            id: id(42),
+            result: Ok(Box::new(with_files(42))),
+        },
+    );
+    press(&mut app, KeyCode::Char('2'));
+    app
 }

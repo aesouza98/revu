@@ -1,10 +1,12 @@
 //! The terminal UI, built on the Elm architecture:
 //!
-//! - [`state`]: everything on screen, as plain data;
+//! - [`app`]: the state every screen shares, and which one is shown;
+//! - [`state`]: each screen's state, as plain data;
 //! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested;
 //! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
 //! - [`view`]: draws the state.
 
+mod app;
 mod effects;
 #[cfg(test)]
 mod fixtures;
@@ -22,9 +24,9 @@ use revu_kernel::{PullRequestRef, WebUrl};
 use tokio::sync::mpsc;
 
 use crate::bootstrap::Services;
+use app::App;
 use effects::EffectRunner;
 use msg::Msg;
-use state::App;
 
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);

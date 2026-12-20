@@ -595,9 +595,10 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
 
+    use crate::tui::app::{App, Screen};
     use crate::tui::fixtures;
     use crate::tui::msg::Msg;
-    use crate::tui::state::{App, PullRequestScreen, PullRequestTab, Screen};
+    use crate::tui::state::{PullRequestScreen, PullRequestTab};
     use crate::tui::update::update;
     use crate::tui::view::draw;
 
