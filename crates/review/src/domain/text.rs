@@ -5,15 +5,16 @@ use std::fmt;
 /// GitHub's limit for a comment or review body, in characters.
 pub const MAX_COMMENT_CHARS: usize = 65_536;
 
-/// Text that can be posted: not blank, and within [`MAX_COMMENT_CHARS`].
-/// Kept as typed (Markdown, leading spaces and all); only checked.
+/// Text that can be posted: something visible, and within
+/// [`MAX_COMMENT_CHARS`]. Kept as typed (Markdown, leading spaces and all);
+/// only checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentText(String);
 
 /// Why a text can't be posted.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TextError {
-    #[error("the text is empty")]
+    #[error("the text has nothing visible")]
     Blank,
     #[error("the text is {chars} characters long; GitHub takes at most {max}")]
     TooLong { chars: usize, max: usize },
@@ -22,7 +23,9 @@ pub enum TextError {
 impl CommentText {
     pub fn parse(text: impl Into<String>) -> Result<Self, TextError> {
         let text = text.into();
-        if text.trim().is_empty() {
+        // Hidden characters (zero-width, bidi) count as blank: posted alone,
+        // they'd show as an empty comment under the user's name.
+        if revu_kernel::text::visible(&text).all(char::is_whitespace) {
             return Err(TextError::Blank);
         }
         let chars = text.chars().count();
@@ -58,13 +61,26 @@ mod tests {
 
     #[test]
     fn blank_text_is_refused() {
-        for blank in ["", " ", "\n\t \n"] {
+        for blank in [
+            "",
+            " ",
+            "\n\t \n",
+            "\u{200B}",
+            "\u{202E}",
+            " \u{2066}\u{200D}\n\u{FEFF}",
+        ] {
             assert_eq!(
                 CommentText::parse(blank),
                 Err(TextError::Blank),
                 "{blank:?}"
             );
         }
+    }
+
+    #[test]
+    fn hidden_characters_beside_visible_text_are_kept() {
+        let text = CommentText::parse("ok\u{200B}").unwrap();
+        assert_eq!(text.as_str(), "ok\u{200B}");
     }
 
     #[test]
