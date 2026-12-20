@@ -4,13 +4,18 @@
 //! as marked `⟨U+XXXX⟩` tokens, while emoji built with joiners and
 //! variation selectors (❤️, 👩🏽‍💻) are drawn whole.
 //!
-//! Being built in steps: this part decides what each piece of the text
-//! draws as ([`is_invisible`]) and how lines wrap. The editor and its view
-//! follow.
+//! Being built in steps:
+//! - [`Editor`]: the text, the cursor and undo; changed with [`Action`]s
+//!   or [`Editor::insert_str`] for pastes;
+//! - [`is_invisible`]: the default test for characters drawn as tokens.
+//!
+//! The view that draws it comes next.
 
+mod action;
+mod editor;
 mod invisible;
-// Used by the editor, which comes next; until then only by its tests.
-#[allow(dead_code)]
 mod layout;
 
+pub use action::Action;
+pub use editor::Editor;
 pub use invisible::is_invisible;
