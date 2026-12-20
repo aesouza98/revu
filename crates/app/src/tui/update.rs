@@ -253,6 +253,35 @@ mod tests {
     }
 
     #[test]
+    fn starting_on_a_pull_request_loads_the_list_behind_it() {
+        let mut app = App::new();
+        let (id, url) = (pr(7).id, pr(7).url);
+        assert_eq!(
+            app.open(id.clone(), url.clone()),
+            [Effect::LoadPullRequest(id.clone())]
+        );
+        assert_eq!(
+            app.start(),
+            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
+        );
+        assert!(matches!(&app.screen, Screen::PullRequest(s) if s.id == id));
+        assert_eq!(press(&mut app, KeyCode::Char('o')), [Effect::OpenUrl(url)]);
+
+        // The list arriving doesn't take over; `q` goes back to it.
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(1)])),
+            },
+        );
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox) && !app.should_quit);
+        assert_eq!(app.inbox.active().load, LoadState::Loaded);
+    }
+
+    #[test]
     fn with_favourites_revu_opens_on_them_and_the_numbers_follow() {
         let mut filters = vec![InboxFilter::Favourites];
         filters.extend(InboxFilter::ALL);

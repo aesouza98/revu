@@ -28,6 +28,14 @@
 cargo run --release
 ```
 
+To open one pull request straight away, name it or paste its link. It can be closed or merged, too; `q` goes
+to the list:
+
+```sh
+cargo run --release -- 'owner/repo#123'
+cargo run --release -- https://github.com/owner/repo/pull/123
+```
+
 ## Configuration (optional)
 
 `revu` runs without a config file. To add a *Favourites* tab, the first one, with the open pull requests

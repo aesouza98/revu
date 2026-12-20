@@ -46,6 +46,14 @@ impl App {
     pub fn start(&mut self) -> Vec<Effect> {
         self.inbox.activate(0)
     }
+
+    /// Show a pull request that was named rather than picked from the
+    /// inbox. Its title is unknown until it loads.
+    pub fn open(&mut self, id: PullRequestRef, url: WebUrl) -> Vec<Effect> {
+        let (screen, effect) = PullRequestScreen::new(id, url, String::new());
+        self.screen = Screen::PullRequest(Box::new(screen));
+        vec![effect]
+    }
 }
 
 /// What fills the screen.
@@ -55,12 +63,13 @@ pub enum Screen {
     PullRequest(Box<PullRequestScreen>),
 }
 
-/// One pull request, opened from the inbox.
+/// One pull request, opened from the inbox or the command line.
 #[derive(Debug)]
 pub struct PullRequestScreen {
     pub id: PullRequestRef,
     pub url: WebUrl,
-    /// The title from the inbox, shown until the pull request loads.
+    /// The title from the inbox, shown until the pull request loads; empty
+    /// when it wasn't opened from there.
     pub title: String,
     /// The last load; kept while a reload is in flight.
     pub pull_request: Option<Box<PullRequest>>,
@@ -80,10 +89,18 @@ pub struct PullRequestScreen {
 impl PullRequestScreen {
     /// Open the pull request behind an inbox row and start loading it.
     pub fn open(summary: &PullRequestSummary) -> (Self, Effect) {
+        Self::new(
+            summary.id.clone(),
+            summary.url.clone(),
+            summary.title.clone(),
+        )
+    }
+
+    fn new(id: PullRequestRef, url: WebUrl, title: String) -> (Self, Effect) {
         let screen = Self {
-            id: summary.id.clone(),
-            url: summary.url.clone(),
-            title: summary.title.clone(),
+            id,
+            url,
+            title,
             pull_request: None,
             load: LoadState::Loading,
             tab: PullRequestTab::Summary,

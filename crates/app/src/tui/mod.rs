@@ -18,6 +18,7 @@ use std::time::Duration;
 use crossterm::event::{Event, EventStream, KeyEventKind};
 use futures::StreamExt;
 use ratatui::DefaultTerminal;
+use revu_kernel::{PullRequestRef, WebUrl};
 use tokio::sync::mpsc;
 
 use crate::bootstrap::Services;
@@ -28,17 +29,29 @@ use state::App;
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);
 
-pub async fn run(services: Services) -> anyhow::Result<()> {
+/// Run the UI until the user quits. It starts on `pull_request` if given,
+/// with the list loading behind it, else on the list.
+pub async fn run(
+    services: Services,
+    pull_request: Option<(PullRequestRef, WebUrl)>,
+) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
-    let result = event_loop(&mut terminal, services).await;
+    let result = event_loop(&mut terminal, services, pull_request).await;
     ratatui::restore();
     result
 }
 
-async fn event_loop(terminal: &mut DefaultTerminal, services: Services) -> anyhow::Result<()> {
+async fn event_loop(
+    terminal: &mut DefaultTerminal,
+    services: Services,
+    pull_request: Option<(PullRequestRef, WebUrl)>,
+) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut app = App::with_filters(services.inbox.filters());
     let runner = EffectRunner::new(services, tx);
+    if let Some((id, url)) = pull_request {
+        runner.run_all(app.open(id, url));
+    }
     runner.run_all(app.start());
 
     let mut events = EventStream::new();
