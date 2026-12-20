@@ -1,8 +1,7 @@
-mod files;
+pub(crate) mod files;
 pub mod format;
 #[cfg(test)]
 pub mod hostile;
-mod pull_request;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -11,11 +10,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 pub use files::DiffLayout;
-pub use pull_request::SummaryCache;
 
 use super::app::{App, Screen};
 use super::inbox;
-use super::state::PullRequestTab;
+use super::pull_request::{self, PullRequestTab};
 
 pub const ACCENT: Color = Color::Cyan;
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -51,29 +49,13 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
             Line::from(format!(" {}", format::plain(&status.text))).red()
         }
         Some(status) => Line::from(format!(" {}", format::plain(&status.text))),
-        None => match app.screen {
-            Screen::Inbox => hints(inbox::HINTS),
+        None => hints(match app.screen {
+            Screen::Inbox => inbox::HINTS,
             Screen::PullRequest(ref screen) => match screen.tab {
-                PullRequestTab::Summary => hints(&[
-                    ("j/k", "scroll"),
-                    ("Tab", "files"),
-                    ("o", "open in browser"),
-                    ("r", "refresh"),
-                    ("?", "help"),
-                    ("q", "back"),
-                ]),
-                PullRequestTab::Files => hints(&[
-                    ("j/k", "line"),
-                    ("n/p", "file"),
-                    ("f", "file list"),
-                    ("c", "comments"),
-                    ("Tab", "summary"),
-                    ("o", "open in browser"),
-                    ("?", "help"),
-                    ("q", "back"),
-                ]),
+                PullRequestTab::Summary => pull_request::SUMMARY_HINTS,
+                PullRequestTab::Files => pull_request::FILES_HINTS,
             },
-        },
+        }),
     };
     frame.render_widget(Paragraph::new(line), left);
     frame.render_widget(Paragraph::new(version).dark_gray().right_aligned(), right);
@@ -94,40 +76,12 @@ fn hints(pairs: &[(&str, &str)]) -> Line<'static> {
     Line::from(spans)
 }
 
-const SUMMARY_HELP: &[(&str, &str)] = &[
-    ("j / k, ↓ / ↑", "scroll"),
-    ("PgDn / PgUp, Space", "scroll a page"),
-    ("g / G", "top / bottom"),
-    ("Tab, 1 2", "switch tabs"),
-    ("o", "open the pull request in the browser"),
-    ("r", "refresh"),
-    ("?", "this help"),
-    ("q, Esc", "back to the inbox"),
-    ("Ctrl+C", "quit"),
-];
-
-const FILES_HELP: &[(&str, &str)] = &[
-    ("j / k, ↓ / ↑", "move the line cursor"),
-    ("Ctrl+d / Ctrl+u", "half a page down / up"),
-    ("PgDn / PgUp, Space", "a page down / up"),
-    ("g / G", "first / last line"),
-    ("n / p, ] / [", "next / previous file"),
-    ("f", "show or hide the file list"),
-    ("c", "show or hide comments"),
-    ("Tab, 1 2", "switch tabs"),
-    ("o", "open the pull request in the browser"),
-    ("r", "refresh"),
-    ("?", "this help"),
-    ("q, Esc", "back to the inbox"),
-    ("Ctrl+C", "quit"),
-];
-
 fn help(app: &App) -> &'static [(&'static str, &'static str)] {
     match app.screen {
         Screen::Inbox => inbox::HELP,
         Screen::PullRequest(ref screen) => match screen.tab {
-            PullRequestTab::Summary => SUMMARY_HELP,
-            PullRequestTab::Files => FILES_HELP,
+            PullRequestTab::Summary => pull_request::SUMMARY_HELP,
+            PullRequestTab::Files => pull_request::FILES_HELP,
         },
     }
 }

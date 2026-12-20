@@ -2,7 +2,8 @@
 //!
 //! - [`app`]: the state every screen shares, and which one is shown;
 //! - [`inbox`]: the PR list's state, keys and drawing;
-//! - [`state`]: the pull request screen's state, as plain data;
+//! - [`pull_request`]: an opened pull request's state, keys and drawing;
+//! - [`state`]: the Files tab's state, as plain data;
 //! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested;
 //! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
 //! - [`view`]: draws the state.
@@ -13,6 +14,7 @@ mod effects;
 mod fixtures;
 mod inbox;
 mod msg;
+mod pull_request;
 mod state;
 mod update;
 mod view;

@@ -5,7 +5,7 @@ use revu_pull_requests::domain::SortColumn;
 
 use crate::tui::app::{App, Screen};
 use crate::tui::msg::Effect;
-use crate::tui::state::PullRequestScreen;
+use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::update::PAGE;
 
 pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {

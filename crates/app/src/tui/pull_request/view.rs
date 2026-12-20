@@ -1,0 +1,154 @@
+//! The pull request screen's frame: its header, the tabs, and the message
+//! shown until it loads. Each tab draws itself (`summary`, `files`).
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
+
+use super::{PullRequestScreen, PullRequestTab, summary};
+use crate::tui::app::{App, LoadState};
+use crate::tui::view::files;
+use crate::tui::view::format::plain;
+use crate::tui::view::{ACCENT, spinner};
+
+pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen) {
+    let [header, tabs, body] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+    ])
+    .areas(area);
+    draw_header(frame, header, screen);
+    draw_tabs(frame, tabs, screen);
+
+    let name = match screen.tab {
+        PullRequestTab::Summary => "Summary",
+        PullRequestTab::Files => "Files",
+    };
+    let refreshing = match (&screen.load, &screen.pull_request) {
+        (LoadState::Loading, Some(_)) => Some(format!("{} refreshing", spinner(app))),
+        _ => None,
+    };
+    let title = match &refreshing {
+        Some(refreshing) => format!(" {name} {refreshing} "),
+        None => format!(" {name} "),
+    };
+    let block = Block::bordered()
+        .title(title)
+        .border_style(Style::new().dark_gray());
+    let Some(pr) = &screen.pull_request else {
+        screen.max_scroll.set(0);
+        let paragraph = Paragraph::new(waiting(screen, app)).wrap(Wrap { trim: false });
+        frame.render_widget(paragraph.block(block), body);
+        return;
+    };
+    match screen.tab {
+        PullRequestTab::Summary => summary::draw_summary(frame, body, block, screen, pr),
+        PullRequestTab::Files => files::draw(frame, body, screen, pr, refreshing),
+    }
+}
+
+fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
+    let selected = match screen.tab {
+        PullRequestTab::Summary => 0,
+        PullRequestTab::Files => 1,
+    };
+    let files = screen.pull_request.as_ref().map_or(String::new(), |pr| {
+        // "+" when GitHub has files this list doesn't.
+        let more = if pr.incomplete.files.any() { "+" } else { "" };
+        format!(" ({}{more})", files::thousands(pr.files.len()))
+    });
+    let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
+        .select(selected)
+        .style(Style::new().dark_gray())
+        .highlight_style(Style::new().fg(ACCENT).bold().underlined())
+        .divider("·");
+    frame.render_widget(tabs, area);
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
+    let [brand, rest] = Layout::horizontal([Constraint::Length(7), Constraint::Min(1)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(" revu ").style(Style::new().fg(Color::Black).bg(ACCENT).bold()),
+        brand,
+    );
+    let title = screen
+        .pull_request
+        .as_ref()
+        .map_or(screen.title.as_str(), |pr| pr.details.title.as_str());
+    let line = Line::from(vec![
+        Span::raw(" › ").dark_gray(),
+        Span::raw(screen.id.to_string()).fg(ACCENT),
+        Span::raw("  "),
+        Span::raw(plain(title)).bold(),
+    ]);
+    frame.render_widget(Paragraph::new(line), rest);
+}
+
+fn waiting(screen: &PullRequestScreen, app: &App) -> Line<'static> {
+    match &screen.load {
+        LoadState::Failed(error) => Line::from(vec![
+            Span::raw(format!(
+                " Could not load the pull request: {}. ",
+                plain(error)
+            ))
+            .red(),
+            Span::raw("Press r to retry, q to go back.").dark_gray(),
+        ]),
+        _ => Line::from(format!(" {} Loading the pull request…", spinner(app))),
+    }
+}
+
+/// The Summary's keys in the status bar.
+pub const SUMMARY_HINTS: &[(&str, &str)] = &[
+    ("j/k", "scroll"),
+    ("Tab", "files"),
+    ("o", "open in browser"),
+    ("r", "refresh"),
+    ("?", "help"),
+    ("q", "back"),
+];
+
+/// The Files tab's keys in the status bar.
+pub const FILES_HINTS: &[(&str, &str)] = &[
+    ("j/k", "line"),
+    ("n/p", "file"),
+    ("f", "file list"),
+    ("c", "comments"),
+    ("Tab", "summary"),
+    ("o", "open in browser"),
+    ("?", "help"),
+    ("q", "back"),
+];
+
+/// Every key of the Summary, for the help popup.
+pub const SUMMARY_HELP: &[(&str, &str)] = &[
+    ("j / k, ↓ / ↑", "scroll"),
+    ("PgDn / PgUp, Space", "scroll a page"),
+    ("g / G", "top / bottom"),
+    ("Tab, 1 2", "switch tabs"),
+    ("o", "open the pull request in the browser"),
+    ("r", "refresh"),
+    ("?", "this help"),
+    ("q, Esc", "back to the inbox"),
+    ("Ctrl+C", "quit"),
+];
+
+/// Every key of the Files tab, for the help popup.
+pub const FILES_HELP: &[(&str, &str)] = &[
+    ("j / k, ↓ / ↑", "move the line cursor"),
+    ("Ctrl+d / Ctrl+u", "half a page down / up"),
+    ("PgDn / PgUp, Space", "a page down / up"),
+    ("g / G", "first / last line"),
+    ("n / p, ] / [", "next / previous file"),
+    ("f", "show or hide the file list"),
+    ("c", "show or hide comments"),
+    ("Tab, 1 2", "switch tabs"),
+    ("o", "open the pull request in the browser"),
+    ("r", "refresh"),
+    ("?", "this help"),
+    ("q, Esc", "back to the inbox"),
+    ("Ctrl+C", "quit"),
+];

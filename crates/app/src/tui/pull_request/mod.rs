@@ -1,0 +1,134 @@
+//! An opened pull request: its header, tabs, and what each tab shows.
+
+mod summary;
+mod update;
+mod view;
+
+use std::cell::{Cell, RefCell};
+
+use revu_kernel::{PullRequestRef, WebUrl};
+use revu_pull_requests::domain::{ChangedFile, PullRequest, PullRequestSummary};
+
+use super::app::LoadState;
+use super::msg::Effect;
+use super::state::FilesTab;
+use summary::SummaryCache;
+
+pub(crate) use summary::association;
+pub(crate) use update::on_key;
+pub use view::{FILES_HELP, FILES_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
+
+/// One pull request, opened from the inbox or the command line.
+#[derive(Debug)]
+pub struct PullRequestScreen {
+    pub id: PullRequestRef,
+    pub url: WebUrl,
+    /// The title from the inbox, shown until the pull request loads; empty
+    /// when it wasn't opened from there.
+    pub title: String,
+    /// The last load; kept while a reload is in flight.
+    pub pull_request: Option<Box<PullRequest>>,
+    pub load: LoadState,
+    pub tab: PullRequestTab,
+    pub files: FilesTab,
+    /// First row shown.
+    pub scroll: usize,
+    /// How far the content can scroll, set by the view each time it draws:
+    /// only the view knows how lines wrap at the current width.
+    pub max_scroll: Cell<usize>,
+    /// The view's laid-out Summary, kept between draws; cleared when a new
+    /// load arrives.
+    pub summary: RefCell<Option<SummaryCache>>,
+}
+
+impl PullRequestScreen {
+    /// Open the pull request behind an inbox row and start loading it.
+    pub fn open(summary: &PullRequestSummary) -> (Self, Effect) {
+        Self::new(
+            summary.id.clone(),
+            summary.url.clone(),
+            summary.title.clone(),
+        )
+    }
+
+    pub(crate) fn new(id: PullRequestRef, url: WebUrl, title: String) -> (Self, Effect) {
+        let screen = Self {
+            id,
+            url,
+            title,
+            pull_request: None,
+            load: LoadState::Loading,
+            tab: PullRequestTab::Summary,
+            files: FilesTab::default(),
+            scroll: 0,
+            max_scroll: Cell::new(0),
+            summary: RefCell::new(None),
+        };
+        let effect = Effect::LoadPullRequest(screen.id.clone());
+        (screen, effect)
+    }
+
+    pub fn reload(&mut self) -> Vec<Effect> {
+        if self.load == LoadState::Loading {
+            return Vec::new();
+        }
+        self.load = LoadState::Loading;
+        vec![Effect::LoadPullRequest(self.id.clone())]
+    }
+
+    /// Take a load's result. A failed reload keeps what is shown and
+    /// returns the error, for the status bar.
+    pub fn receive(&mut self, result: Result<Box<PullRequest>, String>) -> Option<String> {
+        match result {
+            Ok(pull_request) => {
+                let shown = self.selected_file().map(|f| f.path.clone());
+                self.pull_request = Some(pull_request);
+                *self.summary.get_mut() = None;
+                *self.files.layout.get_mut() = None;
+                // A refresh can change the files: stay on the same file if
+                // it is still there, otherwise within the list, at its top.
+                let files = self.changed_files();
+                match shown.and_then(|path| files.iter().position(|f| f.path == path)) {
+                    Some(index) => self.files.selected = index,
+                    None => {
+                        self.files.selected =
+                            self.files.selected.min(files.len().saturating_sub(1));
+                        self.files.cursor = 0;
+                    }
+                }
+                self.files.cursor = self.files.cursor.min(self.diff_rows().saturating_sub(1));
+                self.load = LoadState::Loaded;
+                None
+            }
+            Err(error) => {
+                self.load = LoadState::Failed(error.clone());
+                self.pull_request.is_some().then_some(error)
+            }
+        }
+    }
+
+    pub fn scroll_by(&mut self, delta: isize) {
+        self.scroll = self
+            .scroll
+            .saturating_add_signed(delta)
+            .min(self.max_scroll.get());
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.scroll = self.max_scroll.get();
+    }
+
+    pub fn changed_files(&self) -> &[ChangedFile] {
+        self.pull_request.as_ref().map_or(&[], |pr| &pr.files)
+    }
+
+    pub fn selected_file(&self) -> Option<&ChangedFile> {
+        self.changed_files().get(self.files.selected)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestTab {
+    Summary,
+    Files,
+}

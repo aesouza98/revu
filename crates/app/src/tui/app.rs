@@ -5,7 +5,7 @@ use revu_pull_requests::domain::InboxFilter;
 
 use super::inbox::Inbox;
 use super::msg::Effect;
-use super::state::PullRequestScreen;
+use super::pull_request::PullRequestScreen;
 
 /// The whole UI state.
 #[derive(Debug)]

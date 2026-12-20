@@ -1,0 +1,102 @@
+//! The pull request screen's keys: tabs, and the Summary's own.
+
+use crossterm::event::{KeyCode, KeyEvent};
+
+use super::{PullRequestScreen, PullRequestTab};
+use crate::tui::msg::Effect;
+use crate::tui::update::PAGE;
+
+pub(crate) fn on_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effect> {
+    match key.code {
+        KeyCode::Char('r') => return screen.reload(),
+        KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
+        KeyCode::Char('1') => screen.tab = PullRequestTab::Summary,
+        KeyCode::Char('2') => screen.tab = PullRequestTab::Files,
+        KeyCode::Tab | KeyCode::BackTab => {
+            screen.tab = match screen.tab {
+                PullRequestTab::Summary => PullRequestTab::Files,
+                PullRequestTab::Files => PullRequestTab::Summary,
+            };
+        }
+        _ => match screen.tab {
+            PullRequestTab::Summary => on_summary_key(screen, key.code),
+            PullRequestTab::Files => crate::tui::update::on_files_key(screen, key),
+        },
+    }
+    Vec::new()
+}
+
+fn on_summary_key(screen: &mut PullRequestScreen, code: KeyCode) {
+    match code {
+        KeyCode::Char('j') | KeyCode::Down => screen.scroll_by(1),
+        KeyCode::Char('k') | KeyCode::Up => screen.scroll_by(-1),
+        KeyCode::PageDown | KeyCode::Char(' ') => screen.scroll_by(PAGE),
+        KeyCode::PageUp => screen.scroll_by(-PAGE),
+        KeyCode::Char('g') | KeyCode::Home => screen.scroll = 0,
+        KeyCode::Char('G') | KeyCode::End => screen.scroll_to_end(),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tui::app::Screen;
+    use revu_kernel::WebUrl;
+
+    use crate::tui::fixtures::{open_pr, pr_screen, press};
+
+    use super::*;
+
+    #[test]
+    fn q_and_esc_go_back_to_the_inbox_as_it_was() {
+        for key in [KeyCode::Char('q'), KeyCode::Esc] {
+            let mut app = open_pr(&[1, 2]);
+            press(&mut app, key);
+            assert!(matches!(app.screen, Screen::Inbox));
+            assert!(!app.should_quit);
+            assert_eq!(app.inbox.active().items().len(), 2);
+        }
+    }
+
+    #[test]
+    fn scrolling_stays_within_the_content() {
+        let mut app = open_pr(&[1]);
+        pr_screen(&mut app).max_scroll.set(15);
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(pr_screen(&mut app).scroll, 0);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(pr_screen(&mut app).scroll, 11);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(pr_screen(&mut app).scroll, 15);
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(pr_screen(&mut app).scroll, 0);
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(pr_screen(&mut app).scroll, 15);
+    }
+
+    #[test]
+    fn o_opens_the_open_pull_request() {
+        let mut app = open_pr(&[7]);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('o')),
+            [Effect::OpenUrl(
+                WebUrl::parse("https://github.com/o/r/pull/7", "github.com").unwrap()
+            )]
+        );
+    }
+
+    #[test]
+    fn tabs_switch_with_tab_and_numbers() {
+        let mut app = open_pr(&[1]);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Files);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Files);
+        press(&mut app, KeyCode::Char('1'));
+        assert_eq!(pr_screen(&mut app).tab, PullRequestTab::Summary);
+    }
+}

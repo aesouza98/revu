@@ -13,7 +13,7 @@ use revu_pull_requests::domain::{
 
 use super::app::{App, Screen};
 use super::msg::{Effect, Msg};
-use super::state::PullRequestScreen;
+use super::pull_request::PullRequestScreen;
 use super::update::update;
 
 pub fn id(number: u64) -> PullRequestRef {
