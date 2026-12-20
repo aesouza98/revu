@@ -83,5 +83,5 @@ Decisions:
 - [ ] persist drafts to disk (a new `DraftStore` port + file adapter)
 - [ ] direct Claude Messages API adapter (raw HTTP)
 - [ ] caching / ETags, background refresh of the inbox
-- [ ] CLI arg `revu owner/repo#123` to jump straight to a PR
+- [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [ ] release builds (prebuilt binaries, install instructions)

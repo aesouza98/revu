@@ -4,15 +4,24 @@
 //! into the feature services ([`bootstrap`]) and runs the TUI ([`tui`]).
 
 mod bootstrap;
+mod cli;
 mod config;
 mod logging;
 mod tui;
+
+use cli::Command;
+use revu_github::WEB_HOST;
+use revu_kernel::WebUrl;
 
 const HELP: &str = "\
 revu: review GitHub pull requests from your terminal
 
 USAGE:
-    revu [OPTIONS]
+    revu [OPTIONS] [PULL_REQUEST]
+
+PULL_REQUEST:
+    Open this one straight away, as owner/repo#123 or its GitHub link.
+    Without it, revu starts on the list.
 
 OPTIONS:
     -h, --help       Print this help
@@ -38,14 +47,21 @@ LOGS:
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    if let Some(arg) = std::env::args().nth(1) {
-        match arg.as_str() {
-            "-h" | "--help" => print!("{HELP}"),
-            "-V" | "--version" => println!("revu {}", env!("CARGO_PKG_VERSION")),
-            other => anyhow::bail!("unknown argument `{other}` (see `revu --help`)"),
+    let pull_request = match cli::parse(std::env::args().skip(1))? {
+        Command::Help => {
+            print!("{HELP}");
+            return Ok(());
         }
-        return Ok(());
-    }
+        Command::Version => {
+            println!("revu {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Command::Run(pull_request) => pull_request,
+    };
+    // Built before the UI takes over the terminal, so an error is readable.
+    let pull_request = pull_request
+        .map(|id| WebUrl::pull_request(WEB_HOST, &id).map(|url| (id, url)))
+        .transpose()?;
 
     match logging::init() {
         Ok(path) => tracing::info!(log = %path.display(), "revu starting"),
@@ -54,5 +70,5 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = config::load()?;
     let services = bootstrap::wire(config).await?;
-    tui::run(services).await
+    tui::run(services, pull_request).await
 }
