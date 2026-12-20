@@ -3,8 +3,8 @@
 use jiff::{SignedDuration, Timestamp};
 use revu_kernel::{CommitSha, DiffSide, LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{
-    Association, ChangedFile, Comment, FileDiff, FileStatus, Incomplete, PatchBudget, PullRequest,
-    PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewComment,
+    Association, ChangedFile, CiStatus, Comment, FileDiff, FileStatus, Incomplete, PatchBudget,
+    PullRequest, PullRequestDetails, PullRequestState, PullRequestSummary, Review, ReviewComment,
     ReviewDecision, ReviewState, ReviewThread,
 };
 
@@ -60,6 +60,7 @@ pub fn pull_request(number: u64) -> PullRequest {
             head_branch: "rate-limit".into(),
             head_sha: CommitSha::new("0123456789abcdef").unwrap(),
             review_decision: Some(ReviewDecision::ReviewRequired),
+            ci: Some(CiStatus::Passed),
             created_at: hours_ago(72),
             updated_at: hours_ago(2),
         },

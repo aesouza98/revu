@@ -8,7 +8,7 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 use revu_pull_requests::domain::{
-    Association, Gap, PullRequest, PullRequestState, Remark, ReviewDecision, ReviewState,
+    Association, CiStatus, Gap, PullRequest, PullRequestState, Remark, ReviewDecision, ReviewState,
     ReviewerVerdict, Verdict,
 };
 
@@ -266,7 +266,21 @@ fn status_line(pr: &PullRequest) -> Line<'static> {
         Some(ReviewDecision::ReviewRequired) => Span::raw("● review required").yellow(),
         None => Span::raw("no review required").dark_gray(),
     };
-    Line::from(vec![Span::raw(" "), state, Span::raw(" · "), decision])
+    // Every check, not only the required ones, so it never says "ready".
+    let ci = match pr.details.ci {
+        Some(CiStatus::Passed) => Span::raw("✓ CI passed").green(),
+        Some(CiStatus::Failed) => Span::raw("✗ CI failed").red(),
+        Some(CiStatus::Running) => Span::raw("● CI running").yellow(),
+        None => Span::raw("no CI status").dark_gray(),
+    };
+    Line::from(vec![
+        Span::raw(" "),
+        state,
+        Span::raw(" · "),
+        decision,
+        Span::raw(" · "),
+        ci,
+    ])
 }
 
 fn verdict_line(verdict: &ReviewerVerdict, now: Timestamp) -> Line<'static> {
@@ -443,7 +457,7 @@ mod tests {
             &[
                 "› acme/api#42  Add per-token rate limiting",
                 " Summary ",
-                "Open · ● review required",
+                "Open · ● review required · ✓ CI passed",
                 "octocat (first-time contributor) · rate-limit → main · head 0123456",
                 "opened 3d ago · updated 2h ago · 2 files · +180 −22 · 0 inline threads",
                 "✓ approved",
@@ -498,6 +512,18 @@ mod tests {
     }
 
     #[test]
+    fn summary_shows_failed_and_running_ci() {
+        for (ci, text) in [
+            (CiStatus::Failed, "· ✗ CI failed"),
+            (CiStatus::Running, "· ● CI running"),
+        ] {
+            let mut pr = fixtures::pull_request(42);
+            pr.details.ci = Some(ci);
+            assert_shows(&app_with(Some(pr)), &[text]);
+        }
+    }
+
+    #[test]
     fn empty_pull_request_says_so() {
         let mut pr = fixtures::pull_request(42);
         pr.details.body = " \n".into();
@@ -505,10 +531,11 @@ mod tests {
         pr.conversation.clear();
         pr.details.is_draft = true;
         pr.details.review_decision = None;
+        pr.details.ci = None;
         assert_shows(
             &app_with(Some(pr)),
             &[
-                "Draft · no review required",
+                "Draft · no review required · no CI status",
                 "No reviews yet.",
                 "No description.",
                 "Conversation (0)",

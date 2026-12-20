@@ -11,10 +11,9 @@ use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{GithubPullRequests, review_decision, to_domain_error};
+use super::{Commits, GithubPullRequests, latest_ci, review_decision, to_domain_error};
 use crate::domain::{
-    CiStatus, DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError,
-    PullRequestSummary,
+    DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError, PullRequestSummary,
 };
 use crate::port::outbound::PullRequestFinder;
 
@@ -383,25 +382,8 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         additions: node.additions,
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
-        ci: latest_rollup(node.commits).and_then(|state| ci_status(&state)),
+        ci: latest_ci(node.commits),
     })
-}
-
-/// The rollup state of the head commit, if it has checks or statuses.
-fn latest_rollup(commits: Option<Commits>) -> Option<String> {
-    let commit = commits?.nodes.into_iter().flatten().last()?.commit;
-    Some(commit.status_check_rollup?.state)
-}
-
-/// GitHub's `StatusState`; an unknown state shows as no CI rather than a
-/// guess.
-fn ci_status(state: &str) -> Option<CiStatus> {
-    match state {
-        "SUCCESS" => Some(CiStatus::Passed),
-        "FAILURE" | "ERROR" => Some(CiStatus::Failed),
-        "PENDING" | "EXPECTED" => Some(CiStatus::Running),
-        _ => None,
-    }
 }
 
 // --- GitHub payloads (private to this adapter) ---
@@ -473,27 +455,6 @@ struct PrNode {
 }
 
 #[derive(Deserialize)]
-struct Commits {
-    nodes: Vec<Option<CommitNode>>,
-}
-
-#[derive(Deserialize)]
-struct CommitNode {
-    commit: Commit,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Commit {
-    status_check_rollup: Option<StatusCheckRollup>,
-}
-
-#[derive(Deserialize)]
-struct StatusCheckRollup {
-    state: String,
-}
-
-#[derive(Deserialize)]
 struct Actor {
     login: String,
 }
@@ -507,7 +468,7 @@ struct Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ReviewDecision;
+    use crate::domain::{CiStatus, ReviewDecision};
 
     fn node() -> Value {
         json!({

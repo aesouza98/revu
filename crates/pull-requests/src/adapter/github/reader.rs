@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{GithubPullRequests, review_decision, to_domain_error};
+use super::{Commits, GithubPullRequests, latest_ci, review_decision, to_domain_error};
 use crate::domain::{
     Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, Gap, PatchBudget,
     PullRequestDetails, PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,
@@ -27,6 +27,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       title body state isDraft createdAt updatedAt reviewDecision
       baseRefName headRefName headRefOid authorAssociation
       author { login }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
 }";
@@ -185,6 +186,7 @@ fn details_from(
         head_branch: node.head_ref_name,
         head_sha: CommitSha::new(node.head_ref_oid).map_err(|e| provider(e.to_string()))?,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
+        ci: latest_ci(node.commits),
         created_at: node.created_at,
         updated_at: node.updated_at,
     })
@@ -311,6 +313,10 @@ struct DetailsNode {
     head_ref_oid: String,
     author_association: String,
     author: Option<User>,
+    /// Optional so that a pull request whose commits can't be read still
+    /// opens, without a CI status.
+    #[serde(default)]
+    commits: Option<Commits>,
 }
 
 #[derive(Deserialize)]
@@ -364,7 +370,7 @@ struct ReviewCommentDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{PullRequestError, ReviewDecision};
+    use crate::domain::{CiStatus, PullRequestError, ReviewDecision};
 
     fn id() -> PullRequestRef {
         PullRequestRef::new("o/r".parse().unwrap(), 7).unwrap()
@@ -383,7 +389,10 @@ mod tests {
             "headRefName": "--output=x",
             "headRefOid": "0123456789abcdef0123456789abcdef01234567",
             "authorAssociation": "FIRST_TIME_CONTRIBUTOR",
-            "author": { "login": "octocat" }
+            "author": { "login": "octocat" },
+            "commits": { "nodes": [
+                { "commit": { "statusCheckRollup": { "state": "FAILURE" } } }
+            ] }
         })
     }
 
@@ -402,6 +411,7 @@ mod tests {
         assert_eq!(pr.author_association, Association::FirstTimeContributor);
         assert_eq!((pr.state, pr.is_draft), (PullRequestState::Open, true));
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
+        assert_eq!(pr.ci, Some(CiStatus::Failed));
         assert_eq!(
             pr.head_branch, "--output=x",
             "kept as text; never a git argument"
@@ -411,6 +421,17 @@ mod tests {
             "0123456789abcdef0123456789abcdef01234567"
         );
         assert_eq!(pr.updated_at.to_string(), "2026-12-01T10:00:00Z");
+    }
+
+    #[test]
+    fn details_without_readable_ci_still_open() {
+        let mut no_checks = details_node();
+        no_checks["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = Value::Null;
+        let mut unreadable = details_node();
+        unreadable["commits"] = Value::Null;
+        for node in [no_checks, unreadable] {
+            assert_eq!(details(node).unwrap().ci, None);
+        }
     }
 
     #[test]

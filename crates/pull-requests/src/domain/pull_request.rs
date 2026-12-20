@@ -6,7 +6,7 @@ use revu_kernel::{CommitSha, PullRequestRef, WebUrl};
 use super::discussion::{
     Association, Comment, Review, ReviewState, ReviewThread, ReviewerVerdict, verdicts,
 };
-use super::model::ReviewDecision;
+use super::model::{CiStatus, ReviewDecision};
 use super::patch::{Patch, PatchError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub struct PullRequestDetails {
     /// GitHub's overall review status, which counts only approvals from
     /// people with write access. `None` when unknown or not required.
     pub review_decision: Option<ReviewDecision>,
+    /// `None` when the head commit has no checks or statuses, or they can't
+    /// be read. Every check, not just required ones: see [`CiStatus`].
+    pub ci: Option<CiStatus>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -309,6 +312,7 @@ mod tests {
                 head_branch: "limits".into(),
                 head_sha: CommitSha::new("abc1234").unwrap(),
                 review_decision: Some(ReviewDecision::Approved),
+                ci: None,
                 created_at: at,
                 updated_at: at,
             },
