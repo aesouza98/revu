@@ -2,7 +2,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::{PullRequestScreen, PullRequestTab};
+use super::{PullRequestScreen, PullRequestTab, files};
 use crate::tui::msg::Effect;
 use crate::tui::update::PAGE;
 
@@ -20,7 +20,7 @@ pub(crate) fn on_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effec
         }
         _ => match screen.tab {
             PullRequestTab::Summary => on_summary_key(screen, key.code),
-            PullRequestTab::Files => crate::tui::update::on_files_key(screen, key),
+            PullRequestTab::Files => files::on_key(screen, key),
         },
     }
     Vec::new()

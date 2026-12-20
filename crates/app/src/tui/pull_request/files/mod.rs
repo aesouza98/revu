@@ -1,11 +1,17 @@
 //! The Files tab: its state, and how the cursor and the view move.
 
+mod update;
+mod view;
+
 use std::cell::{Cell, RefCell};
 
 use revu_pull_requests::domain::FileDiff;
 
-use super::pull_request::PullRequestScreen;
-use super::view::DiffLayout;
+use super::PullRequestScreen;
+
+pub(super) use update::on_key;
+use view::DiffLayout;
+pub(super) use view::{draw, thousands};
 
 /// The Files tab: a file list and the selected file's diff.
 #[derive(Debug)]

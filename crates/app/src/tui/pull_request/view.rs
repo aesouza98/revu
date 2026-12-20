@@ -7,9 +7,8 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 
-use super::{PullRequestScreen, PullRequestTab, summary};
+use super::{PullRequestScreen, PullRequestTab, files, summary};
 use crate::tui::app::{App, LoadState};
-use crate::tui::view::files;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, spinner};
 

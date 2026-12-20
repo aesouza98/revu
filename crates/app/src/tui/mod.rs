@@ -1,12 +1,11 @@
 //! The terminal UI, built on the Elm architecture:
 //!
 //! - [`app`]: the state every screen shares, and which one is shown;
-//! - [`inbox`]: the PR list's state, keys and drawing;
-//! - [`pull_request`]: an opened pull request's state, keys and drawing;
-//! - [`state`]: the Files tab's state, as plain data;
-//! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested;
+//! - [`inbox`] and [`pull_request`]: each screen's state, keys and drawing;
+//! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested; it handles
+//!   the keys every screen shares and hands the rest to the screen shown;
 //! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
-//! - [`view`]: draws the state.
+//! - [`view`]: draws the screen shown, the status bar and the help popup.
 
 mod app;
 mod effects;
@@ -15,7 +14,6 @@ mod fixtures;
 mod inbox;
 mod msg;
 mod pull_request;
-mod state;
 mod update;
 mod view;
 

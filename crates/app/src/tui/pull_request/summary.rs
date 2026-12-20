@@ -269,7 +269,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-pub(crate) fn association(association: Association) -> &'static str {
+pub(super) fn association(association: Association) -> &'static str {
     match association {
         Association::Owner => "owner",
         Association::Member => "member",

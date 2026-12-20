@@ -1,5 +1,6 @@
 //! An opened pull request: its header, tabs, and what each tab shows.
 
+mod files;
 mod summary;
 mod update;
 mod view;
@@ -11,10 +12,9 @@ use revu_pull_requests::domain::{ChangedFile, PullRequest, PullRequestSummary};
 
 use super::app::LoadState;
 use super::msg::Effect;
-use super::state::FilesTab;
+use files::FilesTab;
 use summary::SummaryCache;
 
-pub(crate) use summary::association;
 pub(crate) use update::on_key;
 pub use view::{FILES_HELP, FILES_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
 

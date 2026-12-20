@@ -22,10 +22,11 @@ use std::collections::{HashMap, HashSet};
 use jiff::Timestamp;
 use revu_kernel::DiffSide;
 
-use super::ACCENT;
-use super::format::{self, plain, plain_start, quote, wrap};
-use crate::tui::pull_request::{PullRequestScreen, association};
-use crate::tui::state::FilesTab;
+use super::FilesTab;
+use crate::tui::pull_request::PullRequestScreen;
+use crate::tui::pull_request::summary::association;
+use crate::tui::view::ACCENT;
+use crate::tui::view::format::{self, plain, plain_start, quote, wrap};
 
 const CURSOR: Style = Style::new().bg(Color::DarkGray);
 

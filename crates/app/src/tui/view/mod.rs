@@ -1,4 +1,7 @@
-pub(crate) mod files;
+//! What every screen shares when it draws: the status bar, the help popup,
+//! the spinner, and the filters for other people's text (`format`). Each
+//! screen draws itself (`inbox`, `pull_request`).
+
 pub mod format;
 #[cfg(test)]
 pub mod hostile;
@@ -8,8 +11,6 @@ use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
-
-pub use files::DiffLayout;
 
 use super::app::{App, Screen};
 use super::inbox;
