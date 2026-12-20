@@ -21,6 +21,9 @@ pub enum KernelError {
     /// Holds an excerpt of the rejected input.
     #[error("invalid organization name {0} (letters, digits and single hyphens, at most 39)")]
     InvalidOrgName(String),
+    /// Holds an excerpt of the rejected input.
+    #[error("invalid pull request {0} (expected owner/name#number)")]
+    InvalidPullRequestRef(String),
     #[error("pull request numbers start at 1")]
     InvalidPullRequestNumber,
     /// Holds an excerpt of the rejected input.
@@ -165,6 +168,21 @@ impl PullRequestRef {
 
     pub fn number(&self) -> u64 {
         self.number
+    }
+}
+
+/// `owner/name#number`, as [`fmt::Display`] writes it.
+impl FromStr for PullRequestRef {
+    type Err = KernelError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let invalid = || KernelError::InvalidPullRequestRef(excerpt(s));
+        let (repo, number) = s.split_once('#').ok_or_else(invalid)?;
+        // `u64` would also take a leading `+`.
+        if !number.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        Self::new(repo.parse()?, number.parse().map_err(|_| invalid())?)
     }
 }
 
@@ -409,6 +427,29 @@ mod tests {
             PullRequestRef::new("o/r".parse().unwrap(), 0),
             Err(KernelError::InvalidPullRequestNumber)
         );
+    }
+
+    #[test]
+    fn parses_pull_request_refs() {
+        let pr: PullRequestRef = "acme/api#42".parse().unwrap();
+        assert_eq!((pr.to_string().as_str(), pr.number()), ("acme/api#42", 42));
+
+        for bad in [
+            "acme/api",
+            "acme/api#",
+            "acme/api#+1",
+            "acme/api#-1",
+            "acme/api#1x",
+            "acme/api#1#2",
+            "acme/api# 1",
+            "acme/api#99999999999999999999",
+            "acme/api#0",
+            "api#1",
+            "acme/api/x#1",
+            "#1",
+        ] {
+            assert!(bad.parse::<PullRequestRef>().is_err(), "{bad}");
+        }
     }
 
     #[test]
