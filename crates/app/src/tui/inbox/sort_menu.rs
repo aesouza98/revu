@@ -7,8 +7,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use revu_pull_requests::domain::{InboxSort, SortColumn, SortDirection};
 
-use super::{ACCENT, centered};
-use crate::tui::state::SortMenu;
+use super::SortMenu;
+use crate::tui::view::{ACCENT, centered};
 
 pub fn draw(frame: &mut Frame, menu: SortMenu, sort: InboxSort) {
     let lines: Vec<Line> = SortColumn::ALL

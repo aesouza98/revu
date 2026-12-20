@@ -3,8 +3,9 @@
 use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::InboxFilter;
 
+use super::inbox::Inbox;
 use super::msg::Effect;
-use super::state::{Inbox, PullRequestScreen};
+use super::state::PullRequestScreen;
 
 /// The whole UI state.
 #[derive(Debug)]

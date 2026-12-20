@@ -1,0 +1,554 @@
+use jiff::Timestamp;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use revu_pull_requests::domain::{
+    CiStatus, InboxFilter, PullRequestSummary, ReviewDecision, SortColumn,
+};
+use unicode_width::UnicodeWidthStr;
+
+use super::InboxTab;
+use super::sort_menu::arrow;
+use crate::tui::app::{App, LoadState};
+use crate::tui::view::format::{self, plain};
+use crate::tui::view::{ACCENT, spinner};
+
+pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
+    let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    draw_header(frame, header, app);
+    draw_list(frame, list, app);
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let [brand, tabs] = Layout::horizontal([Constraint::Length(7), Constraint::Min(1)]).areas(area);
+    frame.render_widget(
+        Paragraph::new(" revu ").style(Style::new().fg(Color::Black).bg(ACCENT).bold()),
+        brand,
+    );
+
+    // `all_counts`: every tab shows its count, or only the active one.
+    let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
+        app.inbox
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let count = match tab.load {
+                    _ if !all_counts && i != app.inbox.active => String::new(),
+                    LoadState::Loaded if tab.page.is_complete() => {
+                        format!(" ({})", tab.items().len())
+                    }
+                    LoadState::Loaded => format!(" ({}+)", tab.items().len()),
+                    _ => String::new(),
+                };
+                format!("{} {}{count}", i + 1, label(tab.filter))
+            })
+            .collect()
+    };
+    // Each title is padded by a space on both sides, between dividers.
+    let width = |titles: &[String]| -> usize {
+        titles.iter().map(|t| t.width() + 2).sum::<usize>() + titles.len().saturating_sub(1)
+    };
+    // The fullest titles that fit: five tabs with "(50+)" need 100
+    // columns even with short labels, so at 80 only the active tab says
+    // how many it has.
+    let fits = |titles: &Vec<String>| width(titles) <= usize::from(tabs.width);
+    let titles = [
+        titles_with(InboxFilter::label, true),
+        titles_with(short_label, true),
+    ]
+    .into_iter()
+    .find(fits)
+    .unwrap_or_else(|| titles_with(short_label, false));
+    let tabs_widget = Tabs::new(titles)
+        .select(app.inbox.active)
+        .style(Style::new().dark_gray())
+        .highlight_style(Style::new().fg(ACCENT).bold().underlined())
+        .divider("·");
+    frame.render_widget(tabs_widget, tabs);
+}
+
+/// A filter's name for a narrow tab bar: four tabs with counts such as
+/// `(50+)` fit in 80 columns.
+fn short_label(filter: InboxFilter) -> &'static str {
+    match filter {
+        InboxFilter::ReviewRequested => "Requested",
+        other => other.label(),
+    }
+}
+
+fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
+    let tab = app.inbox.active();
+    let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
+    let title = if refreshing {
+        format!(" {} {} refreshing ", tab.filter.label(), spinner(app))
+    } else {
+        format!(" {} ", tab.filter.label())
+    };
+    let mut block = Block::bordered()
+        .title(title)
+        .border_style(Style::new().dark_gray());
+    if let Some(note) = completeness_note(tab) {
+        block = block.title_bottom(note);
+    }
+
+    if tab.items().is_empty() {
+        let message = empty_message(tab, app);
+        frame.render_widget(
+            Paragraph::new(message)
+                .wrap(Wrap { trim: true })
+                .block(block),
+            area,
+        );
+        return;
+    }
+
+    let now = Timestamp::now();
+    let rows = tab.items().iter().map(|pr| row(pr, now));
+    let widths = [
+        Constraint::Max(28),
+        Constraint::Min(24),
+        Constraint::Max(16),
+        Constraint::Length(13),
+        Constraint::Length(9),
+        Constraint::Length(12),
+        Constraint::Length(5),
+    ];
+    let sort = app.inbox.sort;
+    let title = |column: SortColumn| {
+        if column == sort.column {
+            format!("{} {}", column.label(), arrow(sort.direction))
+        } else {
+            column.label().to_string()
+        }
+    };
+    // CI can't be sorted by: see `CiStatus`.
+    let header = Row::new([
+        title(SortColumn::PullRequest),
+        title(SortColumn::Title),
+        title(SortColumn::Author),
+        title(SortColumn::Changes),
+        "CI".to_string(),
+        title(SortColumn::Review),
+        title(SortColumn::Age),
+    ])
+    .style(Style::new().dark_gray().add_modifier(Modifier::BOLD));
+    let table = Table::new(rows, widths)
+        .header(header)
+        .block(block)
+        .column_spacing(2)
+        .row_highlight_style(Style::new().bg(Color::DarkGray).bold())
+        .highlight_symbol("▌");
+    let mut state = TableState::default().with_selected(Some(tab.selected));
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+/// Says when the list doesn't show every match, and why.
+fn completeness_note(tab: &InboxTab) -> Option<Line<'static>> {
+    if tab.load != LoadState::Loaded {
+        return None;
+    }
+    if let Some(warning) = tab.page.warnings.first() {
+        let more = match tab.page.warnings.len() {
+            1 => String::new(),
+            n => format!(" (+{} more)", n - 1),
+        };
+        let warning = plain(warning);
+        return Some(Line::from(format!(" ⚠ Some results are hidden: {warning}{more} ")).yellow());
+    }
+    (!tab.page.is_complete()).then(|| {
+        Line::from(format!(
+            " Showing {} of {} matches; narrow the search on GitHub to see the rest ",
+            tab.items().len(),
+            tab.page.total_matches
+        ))
+        .dark_gray()
+    })
+}
+
+fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
+    match &tab.load {
+        LoadState::NotLoaded | LoadState::Loading => {
+            Line::from(format!(" {} Loading pull requests…", spinner(app)))
+        }
+        LoadState::Failed(error) => Line::from(vec![
+            Span::raw(format!(" Could not load pull requests: {}. ", plain(error))).red(),
+            Span::raw("Press r to retry.").dark_gray(),
+        ]),
+        LoadState::Loaded => {
+            Line::from(" Nothing here: no open pull requests match this filter.").dark_gray()
+        }
+    }
+}
+
+fn row(pr: &PullRequestSummary, now: Timestamp) -> Row<'static> {
+    let id = Cell::from(pr.id.to_string()).style(Style::new().fg(ACCENT));
+    let title = if pr.is_draft {
+        Cell::from(Line::from(vec![
+            Span::raw("[draft] ").dark_gray(),
+            Span::raw(plain(&pr.title)).dark_gray(),
+        ]))
+    } else {
+        Cell::from(plain(&pr.title))
+    };
+    let changes = Cell::from(Line::from(vec![
+        Span::raw(format!("+{}", pr.additions)).green(),
+        Span::raw(" "),
+        Span::raw(format!("−{}", pr.deletions)).red(),
+    ]));
+    Row::new([
+        id,
+        title,
+        Cell::from(plain(&pr.author)),
+        changes,
+        ci_cell(pr.ci),
+        review_cell(pr.review_decision),
+        Cell::from(format::age(pr.updated_at, now)).style(Style::new().dark_gray()),
+    ])
+}
+
+fn ci_cell(ci: Option<CiStatus>) -> Cell<'static> {
+    match ci {
+        Some(CiStatus::Passed) => Cell::from("✓ passed").green(),
+        Some(CiStatus::Failed) => Cell::from("✗ failed").red(),
+        Some(CiStatus::Running) => Cell::from("● running").yellow(),
+        None => Cell::from("–").dark_gray(),
+    }
+}
+
+fn review_cell(decision: Option<ReviewDecision>) -> Cell<'static> {
+    match decision {
+        Some(ReviewDecision::Approved) => Cell::from("✓ approved").green(),
+        Some(ReviewDecision::ChangesRequested) => Cell::from("✗ changes").red(),
+        Some(ReviewDecision::ReviewRequired) => Cell::from("● pending").yellow(),
+        None => Cell::from("–").dark_gray(),
+    }
+}
+
+/// The keys in the status bar.
+pub const HINTS: &[(&str, &str)] = &[
+    ("j/k", "move"),
+    ("Enter", "open"),
+    ("Tab", "filter"),
+    ("s", "sort"),
+    ("o", "open in browser"),
+    ("r", "refresh"),
+    ("?", "help"),
+    ("q", "quit"),
+];
+
+/// Every key, for the help popup.
+pub const HELP: &[(&str, &str)] = &[
+    ("j / k, ↓ / ↑", "move the selection"),
+    ("PgDn / PgUp", "move a page"),
+    ("g / G", "first / last"),
+    ("Enter", "open the pull request"),
+    ("Tab / Shift+Tab", "next / previous filter"),
+    ("1 2 3 …", "jump to a filter by its number"),
+    ("s", "sort by a column, or reverse it"),
+    ("o", "open the pull request in the browser"),
+    ("r", "refresh this filter"),
+    ("?", "this help"),
+    ("q, Esc, Ctrl+C", "quit"),
+];
+
+#[cfg(test)]
+mod tests {
+    use jiff::{SignedDuration, Timestamp};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use revu_kernel::{PullRequestRef, WebUrl};
+    use revu_pull_requests::domain::{
+        CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision, SortColumn,
+    };
+
+    use crate::tui::app::{App, Status};
+    use crate::tui::msg::Msg;
+    use crate::tui::update::update;
+    use crate::tui::view::{draw, hostile};
+
+    fn render(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn pr(
+        number: u64,
+        title: &str,
+        decision: Option<ReviewDecision>,
+        is_draft: bool,
+    ) -> PullRequestSummary {
+        let id = PullRequestRef::new("acme/api".parse().unwrap(), number).unwrap();
+        let url = WebUrl::pull_request("github.com", &id).unwrap();
+        PullRequestSummary {
+            id,
+            url,
+            title: title.into(),
+            author: "octocat".into(),
+            is_draft,
+            updated_at: Timestamp::now() - SignedDuration::from_hours(3),
+            additions: 120,
+            deletions: 7,
+            review_decision: decision,
+            ci: (!is_draft).then_some(CiStatus::Failed),
+        }
+    }
+
+    #[test]
+    fn inbox_shows_tabs_rows_and_hints() {
+        let mut app = App::new();
+        app.start();
+        let items = vec![
+            pr(
+                42,
+                "Add rate limiting",
+                Some(ReviewDecision::ChangesRequested),
+                false,
+            ),
+            pr(7, "Spike: new cache", None, true),
+        ];
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(InboxPage {
+                    total_matches: items.len(),
+                    pull_requests: items,
+                    warnings: vec![],
+                }),
+            },
+        );
+
+        let screen = render(&app);
+        for expected in [
+            " revu ",
+            "1 Review requested (2)",
+            "2 Involved",
+            "4 My repos",
+            "acme/api#42",
+            "Add rate limiting",
+            "octocat",
+            "+120 −7",
+            "✗ failed",
+            "✗ changes",
+            "3h",
+            "[draft] Spike: new cache",
+            "j/k move",
+            "revu v0.1.0",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected:?} in:\n{screen}"
+            );
+        }
+    }
+
+    fn load(app: &mut App, page: InboxPage) {
+        update(
+            app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page),
+            },
+        );
+    }
+
+    #[test]
+    fn the_sort_menu_and_header_show_the_sort() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![pr(1, "One", None, false)],
+                total_matches: 1,
+                warnings: vec![],
+            },
+        );
+        assert!(render(&app).contains("Age ▲"));
+
+        app.inbox.open_sort_menu();
+        let screen = render(&app);
+        for expected in [
+            "Sort by",
+            " 1   Pull request",
+            " 6 ▲ Age",
+            "Age          oldest first",
+            "Review       changes requested first",
+            "Enter or 1–6 · again reverses · Esc",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected:?} in:\n{screen}"
+            );
+        }
+        // CI can't be sorted by: see `CiStatus`.
+        assert!(!screen.contains(" 7 "), "{screen}");
+
+        app.inbox.sort_by(SortColumn::Changes);
+        app.inbox.sort_by(SortColumn::Changes);
+        let screen = render(&app);
+        assert!(!screen.contains("Sort by"), "{screen}");
+        assert!(screen.contains("Changes ▼"), "{screen}");
+        assert!(!screen.contains("Age ▲"), "{screen}");
+
+        app.inbox.open_sort_menu();
+        let screen = render(&app);
+        assert!(
+            screen.contains(" 4 ▼ Changes      smallest first"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(" 6   Age          youngest first"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn incomplete_lists_say_so() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![pr(1, "One", None, false)],
+                total_matches: 120,
+                warnings: vec![],
+            },
+        );
+        let screen = render(&app);
+        assert!(screen.contains("1 Review requested (1+)"), "{screen}");
+        assert!(screen.contains("Showing 1 of 120 matches"), "{screen}");
+    }
+
+    #[test]
+    fn hidden_results_are_explained() {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![],
+                total_matches: 2,
+                warnings: vec!["Resource protected by SAML".into(), "other".into()],
+            },
+        );
+        let screen = render(&app);
+        assert!(
+            screen.contains("⚠ Some results are hidden: Resource protected by SAML (+1 more)"),
+            "{screen}"
+        );
+    }
+
+    /// Every piece of other people's text on the inbox screen: title,
+    /// author, GitHub warnings, load errors and the status line.
+    #[test]
+    fn untrusted_text_cannot_inject_terminal_sequences() {
+        let mut app = App::new();
+        app.start();
+        let mut item = pr(1, &hostile::text("«ti»"), None, false);
+        item.author = hostile::text("«au»");
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![item],
+                total_matches: 1,
+                warnings: vec![hostile::text("«wa»")],
+            },
+        );
+        app.status = Some(Status::error(hostile::text("«st»")));
+        hostile::assert_safe(&render_buffer(&app), &["«ti»", "«au»", "«wa»", "«st»"]);
+
+        // A failed load on a tab that has nothing to show yet.
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Err(hostile::text("«er»")),
+            },
+        );
+        hostile::assert_safe(&render_buffer(&app), &["«er»"]);
+    }
+
+    fn render_buffer(app: &App) -> ratatui::buffer::Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, app)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    #[test]
+    fn failed_tab_explains_and_offers_retry() {
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Err("rate limited".into()),
+            },
+        );
+        let screen = render(&app);
+        assert!(
+            screen.contains("Could not load pull requests: rate limited"),
+            "{screen}"
+        );
+        assert!(screen.contains("Press r to retry"), "{screen}");
+    }
+
+    /// The tab bar's row, `width` columns wide, with every tab showing
+    /// "(50+)", the widest a count gets.
+    fn full_tab_bar(filters: Vec<InboxFilter>, width: u16) -> String {
+        let mut app = App::with_filters(filters.clone());
+        app.start();
+        for filter in filters {
+            update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter,
+                    result: Ok(InboxPage {
+                        total_matches: 1_000,
+                        pull_requests: (1..=50).map(|n| pr(n, "A", None, false)).collect(),
+                        warnings: vec![],
+                    }),
+                },
+            );
+        }
+        let mut terminal = Terminal::new(TestBackend::new(width, 12)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..width).map(|x| buffer[(x, 0)].symbol()).collect()
+    }
+
+    #[test]
+    fn every_filter_tab_fits_in_80_columns() {
+        let tabs = full_tab_bar(InboxFilter::ALL.to_vec(), 80);
+        assert!(tabs.contains("1 Requested (50+)"), "{tabs:?}");
+        assert!(tabs.contains("4 My repos (50+)"), "{tabs:?}");
+        // With room, the full labels.
+        let wide = full_tab_bar(InboxFilter::ALL.to_vec(), 120);
+        assert!(wide.contains("1 Review requested (50+)"), "{wide:?}");
+    }
+
+    #[test]
+    fn five_tabs_fit_in_80_columns_with_the_active_count() {
+        let mut filters = vec![InboxFilter::Favourites];
+        filters.extend(InboxFilter::ALL);
+        let tabs = full_tab_bar(filters, 80);
+        assert!(tabs.contains("1 Favourites (50+)"), "{tabs:?}");
+        assert!(tabs.contains("5 My repos"), "{tabs:?}");
+        assert!(!tabs.contains("My repos ("), "{tabs:?}");
+    }
+}
