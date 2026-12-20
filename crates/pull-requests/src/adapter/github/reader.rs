@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use super::{Commits, GithubPullRequests, latest_ci, review_decision, to_domain_error};
 use crate::domain::{
-    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, Gap, PatchBudget,
-    PullRequestDetails, PullRequestError, PullRequestState, Review, ReviewComment, ReviewState,
+    Association, ChangedFile, Comment, DELETED_ACCOUNT, FileDiff, FileStatus, Gap, MergeQueueEntry,
+    MergeQueueState, PatchBudget, PullRequestDetails, PullRequestError, PullRequestState, Review,
+    ReviewComment, ReviewState,
 };
 use crate::port::outbound::{Loaded, PullRequestReader};
 
@@ -28,6 +29,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       baseRefName headRefName headRefOid authorAssociation
       author { login }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      mergeQueueEntry { position state }
     }
   }
 }";
@@ -187,9 +189,27 @@ fn details_from(
         head_sha: CommitSha::new(node.head_ref_oid).map_err(|e| provider(e.to_string()))?,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
         ci: latest_ci(node.commits),
+        merge_queue: node.merge_queue_entry.map(merge_queue_from),
         created_at: node.created_at,
         updated_at: node.updated_at,
     })
+}
+
+/// GitHub's `MergeQueueEntry`. An unknown state keeps the entry: that the
+/// pull request is in the queue is still true.
+fn merge_queue_from(dto: MergeQueueEntryDto) -> MergeQueueEntry {
+    let state = match dto.state.as_str() {
+        "QUEUED" => Some(MergeQueueState::Queued),
+        "AWAITING_CHECKS" => Some(MergeQueueState::AwaitingChecks),
+        "MERGEABLE" => Some(MergeQueueState::Mergeable),
+        "UNMERGEABLE" => Some(MergeQueueState::Unmergeable),
+        "LOCKED" => Some(MergeQueueState::Locked),
+        _ => None,
+    };
+    MergeQueueEntry {
+        position: dto.position,
+        state,
+    }
 }
 
 fn file_from(dto: FileDto, budget: &mut PatchBudget) -> Option<ChangedFile> {
@@ -317,6 +337,15 @@ struct DetailsNode {
     /// opens, without a CI status.
     #[serde(default)]
     commits: Option<Commits>,
+    /// Null when not in a queue, or when the token can't read it.
+    #[serde(default)]
+    merge_queue_entry: Option<MergeQueueEntryDto>,
+}
+
+#[derive(Deserialize)]
+struct MergeQueueEntryDto {
+    position: u32,
+    state: String,
 }
 
 #[derive(Deserialize)]
@@ -431,6 +460,39 @@ mod tests {
         unreadable["commits"] = Value::Null;
         for node in [no_checks, unreadable] {
             assert_eq!(details(node).unwrap().ci, None);
+        }
+    }
+
+    #[test]
+    fn maps_the_merge_queue_entry() {
+        let entry = |state: &str| {
+            let mut node = details_node();
+            node["mergeQueueEntry"] = json!({ "position": 2, "state": state });
+            details(node).unwrap().merge_queue
+        };
+        for (state, expected) in [
+            ("QUEUED", Some(MergeQueueState::Queued)),
+            ("AWAITING_CHECKS", Some(MergeQueueState::AwaitingChecks)),
+            ("MERGEABLE", Some(MergeQueueState::Mergeable)),
+            ("UNMERGEABLE", Some(MergeQueueState::Unmergeable)),
+            ("LOCKED", Some(MergeQueueState::Locked)),
+            ("SOMETHING_NEW", None),
+        ] {
+            let expected = MergeQueueEntry {
+                position: 2,
+                state: expected,
+            };
+            assert_eq!(entry(state), Some(expected), "{state}");
+        }
+    }
+
+    #[test]
+    fn not_in_a_merge_queue() {
+        let absent = details_node();
+        let mut null = details_node();
+        null["mergeQueueEntry"] = Value::Null;
+        for node in [absent, null] {
+            assert_eq!(details(node).unwrap().merge_queue, None);
         }
     }
 

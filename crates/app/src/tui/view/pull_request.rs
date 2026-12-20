@@ -8,8 +8,8 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Tabs, Wrap};
 use revu_pull_requests::domain::{
-    Association, CiStatus, Gap, PullRequest, PullRequestState, Remark, ReviewDecision, ReviewState,
-    ReviewerVerdict, Verdict,
+    Association, CiStatus, Gap, MergeQueueEntry, MergeQueueState, PullRequest, PullRequestState,
+    Remark, ReviewDecision, ReviewState, ReviewerVerdict, Verdict,
 };
 
 use super::format::{self, plain};
@@ -273,14 +273,24 @@ fn status_line(pr: &PullRequest) -> Line<'static> {
         Some(CiStatus::Running) => Span::raw("● CI running").yellow(),
         None => Span::raw("no CI status").dark_gray(),
     };
-    Line::from(vec![
-        Span::raw(" "),
-        state,
-        Span::raw(" · "),
-        decision,
-        Span::raw(" · "),
-        ci,
-    ])
+    let mut spans = vec![Span::raw(" "), state];
+    if let Some(entry) = pr.details.merge_queue {
+        spans.extend([Span::raw(" · "), merge_queue(entry)]);
+    }
+    spans.extend([Span::raw(" · "), decision, Span::raw(" · "), ci]);
+    Line::from(spans)
+}
+
+fn merge_queue(entry: MergeQueueEntry) -> Span<'static> {
+    let (label, color) = match entry.state {
+        Some(MergeQueueState::Queued) => (": waiting", Color::Yellow),
+        Some(MergeQueueState::AwaitingChecks) => (": checks running", Color::Yellow),
+        Some(MergeQueueState::Mergeable) => (": ready to merge", Color::Green),
+        Some(MergeQueueState::Unmergeable) => (": can't merge", Color::Red),
+        Some(MergeQueueState::Locked) => (": locked", Color::Yellow),
+        None => ("", Color::Yellow),
+    };
+    Span::raw(format!("in merge queue #{}{label}", entry.position)).fg(color)
 }
 
 fn verdict_line(verdict: &ReviewerVerdict, now: Timestamp) -> Line<'static> {
@@ -474,6 +484,7 @@ mod tests {
             ],
         );
         assert!(!screen(&app).contains("may not count"));
+        assert!(!screen(&app).contains("merge queue"));
     }
 
     #[test]
@@ -520,6 +531,23 @@ mod tests {
             let mut pr = fixtures::pull_request(42);
             pr.details.ci = Some(ci);
             assert_shows(&app_with(Some(pr)), &[text]);
+        }
+    }
+
+    #[test]
+    fn summary_shows_the_merge_queue() {
+        for (state, text) in [
+            (Some(MergeQueueState::Queued), "#2: waiting"),
+            (Some(MergeQueueState::AwaitingChecks), "#2: checks running"),
+            (Some(MergeQueueState::Mergeable), "#2: ready to merge"),
+            (Some(MergeQueueState::Unmergeable), "#2: can't merge"),
+            (Some(MergeQueueState::Locked), "#2: locked"),
+            (None, "#2"),
+        ] {
+            let mut pr = fixtures::pull_request(42);
+            pr.details.merge_queue = Some(MergeQueueEntry { position: 2, state });
+            let line = format!("Open · in merge queue {text} · ● review required · ✓ CI passed");
+            assert_shows(&app_with(Some(pr)), &[&line]);
         }
     }
 

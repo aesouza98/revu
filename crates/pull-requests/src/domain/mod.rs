@@ -20,6 +20,6 @@ pub use model::{
 pub use patch::{DiffLine, Hunk, LineKind, MAX_PATCH_LINES, Patch, PatchError, Problem};
 pub use pull_request::{
     ChangedFile, FileDiff, FileStatus, Gap, Incomplete, MAX_PULL_REQUEST_PATCH_BYTES,
-    MAX_PULL_REQUEST_PATCH_LINES, PatchBudget, PullRequest, PullRequestDetails, PullRequestState,
-    Remark,
+    MAX_PULL_REQUEST_PATCH_LINES, MergeQueueEntry, MergeQueueState, PatchBudget, PullRequest,
+    PullRequestDetails, PullRequestState, Remark,
 };
