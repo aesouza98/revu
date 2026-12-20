@@ -18,6 +18,15 @@ pub struct DraftComment {
     pub body: CommentText,
 }
 
+/// Why a draft can't be started.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DraftError {
+    /// GitHub takes only a full hash as a review's commit, and comparing an
+    /// abbreviated one with the head would see a change that isn't there.
+    #[error("a review needs the commit's full lowercase hash, not {0:?}")]
+    AbbreviatedCommit(String),
+}
+
 /// One pull request's review while it's written: its inline comments, in
 /// the order they were added, and the commit they were written against.
 ///
@@ -34,14 +43,23 @@ pub struct ReviewDraft {
 
 impl ReviewDraft {
     /// An empty draft for `pull_request`, written against `commit` (its
-    /// head when the review starts).
-    pub fn new(pull_request: PullRequestRef, commit: CommitSha) -> Self {
-        Self {
+    /// head when the review starts), which must be a full lowercase hash
+    /// (SHA-1 or SHA-256), as GitHub gives it.
+    pub fn new(pull_request: PullRequestRef, commit: CommitSha) -> Result<Self, DraftError> {
+        let sha = commit.as_str();
+        let full = matches!(sha.len(), 40 | 64)
+            && sha
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !full {
+            return Err(DraftError::AbbreviatedCommit(sha.to_owned()));
+        }
+        Ok(Self {
             pull_request,
             commit,
             comments: Vec::new(),
             next_id: 0,
-        }
+        })
     }
 
     pub fn pull_request(&self) -> &PullRequestRef {
@@ -133,11 +151,18 @@ mod tests {
 
     use super::*;
 
+    const HEAD: &str = "abc1234def5678abc1234def5678abc1234def56";
+
+    fn pr() -> PullRequestRef {
+        PullRequestRef::new("acme/api".parse().unwrap(), 7).unwrap()
+    }
+
+    fn sha(s: &str) -> CommitSha {
+        CommitSha::new(s).unwrap()
+    }
+
     fn draft() -> ReviewDraft {
-        ReviewDraft::new(
-            PullRequestRef::new("acme/api".parse().unwrap(), 7).unwrap(),
-            CommitSha::new("abc1234").unwrap(),
-        )
+        ReviewDraft::new(pr(), sha(HEAD)).unwrap()
     }
 
     fn on(path: &str, line: u32) -> LineAnchor {
@@ -185,8 +210,21 @@ mod tests {
     #[test]
     fn a_draft_knows_when_the_pull_request_moved_on() {
         let draft = draft();
-        assert!(!draft.is_behind(&CommitSha::new("abc1234").unwrap()));
-        assert!(draft.is_behind(&CommitSha::new("def5678").unwrap()));
+        assert!(!draft.is_behind(&sha(HEAD)));
+        assert!(draft.is_behind(&sha(&HEAD.replace("a", "b"))));
+    }
+
+    #[test]
+    fn a_draft_needs_the_full_lowercase_hash() {
+        for wrong in ["abc1234", &HEAD[..39], &HEAD.to_uppercase()] {
+            assert_eq!(
+                ReviewDraft::new(pr(), sha(wrong)),
+                Err(DraftError::AbbreviatedCommit(wrong.to_owned())),
+                "{wrong}"
+            );
+        }
+        let sha256 = "0123456789abcdef".repeat(4);
+        assert!(ReviewDraft::new(pr(), sha(&sha256)).is_ok());
     }
 
     #[test]
@@ -232,7 +270,7 @@ mod tests {
         draft.add(on("src/b.rs", 9), text("two"));
         let review = draft.prepare(Verdict::Comment, Some(text("body"))).unwrap();
         assert_eq!(review.pull_request(), draft.pull_request());
-        assert_eq!(review.commit().as_str(), "abc1234");
+        assert_eq!(review.commit().as_str(), HEAD);
         assert_eq!(review.verdict(), Verdict::Comment);
         assert_eq!(review.body().map(CommentText::as_str), Some("body"));
         let sent: Vec<(String, u32, &str)> = review
