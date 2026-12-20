@@ -118,6 +118,7 @@ mod tests {
                 head_branch: "topic".into(),
                 head_sha: CommitSha::new("abc1234").unwrap(),
                 review_decision: None,
+                ci: None,
                 created_at: at(),
                 updated_at: at(),
             })

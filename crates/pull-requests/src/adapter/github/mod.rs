@@ -5,8 +5,9 @@ mod finder;
 mod reader;
 
 use revu_github::{GithubClient, GithubError};
+use serde::Deserialize;
 
-use crate::domain::{PullRequestError, ReviewDecision};
+use crate::domain::{CiStatus, PullRequestError, ReviewDecision};
 
 #[derive(Debug, Clone)]
 pub struct GithubPullRequests {
@@ -39,4 +40,43 @@ fn review_decision(value: &str) -> Option<ReviewDecision> {
         "REVIEW_REQUIRED" => Some(ReviewDecision::ReviewRequired),
         _ => None,
     }
+}
+
+/// The CI status of the head commit, from `commits(last: 1)`; `None` if it
+/// has no checks or statuses, or they can't be read.
+fn latest_ci(commits: Option<Commits>) -> Option<CiStatus> {
+    let commit = commits?.nodes.into_iter().flatten().last()?.commit;
+    ci_status(&commit.status_check_rollup?.state)
+}
+
+/// GitHub's `StatusState`; an unknown state shows as no CI rather than a
+/// guess.
+fn ci_status(state: &str) -> Option<CiStatus> {
+    match state {
+        "SUCCESS" => Some(CiStatus::Passed),
+        "FAILURE" | "ERROR" => Some(CiStatus::Failed),
+        "PENDING" | "EXPECTED" => Some(CiStatus::Running),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct Commits {
+    nodes: Vec<Option<CommitNode>>,
+}
+
+#[derive(Deserialize)]
+struct CommitNode {
+    commit: Commit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Commit {
+    status_check_rollup: Option<StatusCheckRollup>,
+}
+
+#[derive(Deserialize)]
+struct StatusCheckRollup {
+    state: String,
 }

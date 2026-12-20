@@ -28,6 +28,7 @@ clean, plus something runnable or demonstrable.
 - [x] adapter: REST details / files / comments / reviews
 - [x] TUI: PR screen with *Summary* + *Files* tabs, file list, colored diff with line cursor,
       existing inline comments shown under their lines, open in browser
+- [x] CI status on the *Summary*, next to the review status (same rollup as the inbox column)
 - [x] *My repos* inbox filter: open PRs in repos I own or collaborate on
 - [x] config file (`~/.config/revu/config.toml`) and the *Favourites* inbox filter: repos and organizations
 - **Demo:** browse any PR's description and full diff in the terminal
