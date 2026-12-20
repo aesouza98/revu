@@ -285,3 +285,29 @@ Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing.
 other people. Views pass them through `format::plain` (the kernel's `text::plain`) before drawing, and
 sorting compares them the same way (`text::visible`), so a hidden character can't move a row. Each screen's tests render it with
 `view::hostile::text(marker)` in every such field, each with its own marker, and call `hostile::assert_safe` with those markers: it fails if a hostile character is drawn or a marker is missing.
+
+### Where the code lives
+
+The TUI follows the Elm architecture: `update(&mut App, Msg) -> Vec<Effect>` changes the state and
+returns what to do, `effects.rs` does it through the inbound ports, and `view` draws the state. The
+code is split **by screen**, each one a module holding its own state, keys, drawing and tests:
+
+```
+crates/app/src/tui/
+├── mod.rs          the event loop
+├── msg.rs          Msg and Effect
+├── effects.rs      runs effects, reports back as messages
+├── app.rs          App, Screen, Status, LoadState: what every screen shares
+├── update.rs       messages, and the keys every screen shares (Ctrl+C, ?, help);
+│                   the rest go to the screen shown
+├── view/           what every screen draws with: status bar, help popup, spinner,
+│                   `format` (untrusted text) and `hostile` (its test helper)
+├── inbox/          the PR list (main page): mod.rs (state) · update.rs · view.rs · sort_menu.rs
+└── pull_request/   an opened PR: mod.rs (state) · update.rs · view.rs (header, tabs)
+    ├── summary.rs  the Summary tab
+    └── files/      the Files tab: mod.rs (state, cursor) · update.rs · view.rs
+```
+
+A new screen or tab gets its own module the same way, with its status-bar hints and help text.
+Screens share only `app.rs`, `msg.rs` and `view/`; keep the rest `pub(super)` or `pub(crate)`.
+These are modules of the `app` crate, so their boundaries are kept by visibility, not by Cargo.
