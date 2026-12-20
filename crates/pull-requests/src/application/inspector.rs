@@ -119,6 +119,7 @@ mod tests {
                 head_sha: CommitSha::new("abc1234").unwrap(),
                 review_decision: None,
                 ci: None,
+                merge_queue: None,
                 created_at: at(),
                 updated_at: at(),
             })

@@ -177,7 +177,7 @@ Rules:
 | Need | Endpoint |
 |---|---|
 | Inbox | GraphQL `search(type: ISSUE)` with `is:pr is:open …`, plus the head commit's `statusCheckRollup` for the CI column; *My repos* = a search with `user:@me` (repos I own; listing them is several times slower) plus `viewer.repositories(affiliations: [COLLABORATOR])` with each one's open `pullRequests` (the 50 most recently pushed), in parallel; *Favourites* = one search with a `repo:`/`org:` qualifier per favourite, plus a lookup of each name (`repository`, `repositoryOwner`), as search ignores names it doesn't know |
-| Details | GraphQL `repository{pullRequest(number)}`: the only API with `reviewDecision`; plus the head commit's `statusCheckRollup` for the CI status on the Summary |
+| Details | GraphQL `repository{pullRequest(number)}`: the only API with `reviewDecision`; plus the head commit's `statusCheckRollup` for the CI status on the Summary, and `mergeQueueEntry` (the queue's own checks aren't in that rollup) |
 | Files + patches | `GET /repos/{o}/{r}/pulls/{n}/files` (up to GitHub's cap of 3,000) |
 | Inline comments | `GET /repos/{o}/{r}/pulls/{n}/comments` (up to 1,000) |
 | Conversation | `GET /repos/{o}/{r}/issues/{n}/comments` (up to 1,000) |

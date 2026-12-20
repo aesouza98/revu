@@ -61,6 +61,7 @@ pub fn pull_request(number: u64) -> PullRequest {
             head_sha: CommitSha::new("0123456789abcdef").unwrap(),
             review_decision: Some(ReviewDecision::ReviewRequired),
             ci: Some(CiStatus::Passed),
+            merge_queue: None,
             created_at: hours_ago(72),
             updated_at: hours_ago(2),
         },

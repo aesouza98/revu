@@ -41,8 +41,30 @@ pub struct PullRequestDetails {
     /// `None` when the head commit has no checks or statuses, or they can't
     /// be read. Every check, not just required ones: see [`CiStatus`].
     pub ci: Option<CiStatus>,
+    /// `None` when it isn't in a merge queue, or that can't be read.
+    pub merge_queue: Option<MergeQueueEntry>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// A pull request's place in its base branch's merge queue. GitHub still
+/// counts the pull request as open while it waits there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergeQueueEntry {
+    pub position: u32,
+    /// `None` when GitHub reports a state revu doesn't know.
+    pub state: Option<MergeQueueState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeQueueState {
+    Queued,
+    /// The queue's own checks are running. They run on a temporary merge
+    /// commit, so [`PullRequestDetails::ci`] doesn't include them.
+    AwaitingChecks,
+    Mergeable,
+    Unmergeable,
+    Locked,
 }
 
 /// One entry of the conversation.
@@ -313,6 +335,7 @@ mod tests {
                 head_sha: CommitSha::new("abc1234").unwrap(),
                 review_decision: Some(ReviewDecision::Approved),
                 ci: None,
+                merge_queue: None,
                 created_at: at,
                 updated_at: at,
             },
