@@ -8,7 +8,7 @@ use crate::{Action, Editor};
 ///
 /// | Keys | Action |
 /// |---|---|
-/// | a character, `Tab` | insert it |
+/// | a character, `Tab` | insert it (also with `Ctrl+Alt`: that's how Windows reports `AltGr`) |
 /// | `Enter` | line break |
 /// | `Backspace` / `Delete` | delete a character |
 /// | `Ctrl+Backspace`, `Alt+Backspace`, `Ctrl+W` | delete the word before |
@@ -29,6 +29,9 @@ pub fn action(key: KeyEvent) -> Option<Action> {
     let alt = key.modifiers.contains(KeyModifiers::ALT);
     let word = ctrl || alt;
     let action = match key.code {
+        // Windows reports AltGr as Ctrl+Alt: on many layouts it types @ { } [ ] \ | ~ €.
+        // No shortcut uses both.
+        KeyCode::Char(c) if ctrl && alt => Action::Insert(c),
         KeyCode::Char('z') if ctrl => Action::Undo,
         KeyCode::Char('Z' | 'y') if ctrl => Action::Redo,
         KeyCode::Char('w') if ctrl => Action::DeleteWordBefore,
@@ -98,6 +101,25 @@ mod tests {
         assert_eq!(editor.text(), "hello \nX");
         editor.handle_key(key(KeyCode::Char('z'), KeyModifiers::CONTROL));
         assert_eq!(editor.text(), "hello \n");
+    }
+
+    #[test]
+    fn altgr_characters_are_typed() {
+        let mut editor = Editor::new();
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for c in ['@', '{', '}', '\\', '|', '~', '€'] {
+            assert!(editor.handle_key(key(KeyCode::Char(c), altgr)));
+        }
+        assert_eq!(editor.text(), "@{}\\|~€");
+        // The shortcuts still act.
+        assert_eq!(
+            action(key(KeyCode::Char('w'), KeyModifiers::CONTROL)),
+            Some(Action::DeleteWordBefore)
+        );
+        assert_eq!(
+            action(key(KeyCode::Char('b'), KeyModifiers::ALT)),
+            Some(Action::WordLeft)
+        );
     }
 
     #[test]
