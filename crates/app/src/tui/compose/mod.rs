@@ -1,6 +1,10 @@
 //! The compose window: writing a comment, and posting it once.
 //!
-//! Its own keys (`Ctrl+S`, `Esc`) are checked before the editor sees a key,
+//! `Esc` closes the window and keeps the comment, so the pull request can be
+//! read (or checked, after no clear answer from GitHub) and `C` brings the
+//! comment back; `Ctrl+D` discards it.
+//!
+//! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
 //! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
 //! pasted line break can't act as a key. Hidden characters are drawn as
 //! `⟨U+XXXX⟩` and posted only after a second `Ctrl+S`: what you see is what
@@ -23,6 +27,8 @@ pub use view::draw;
 pub struct Compose {
     pub target: PullRequestRef,
     pub editor: Editor,
+    /// Shown over the pull request. Closed, it keeps the comment until `C`.
+    pub open: bool,
     /// Sent, and waiting for GitHub's answer: nothing can be edited or sent.
     pub posting: bool,
     /// An earlier attempt got no clear answer, so it may be on GitHub.
@@ -59,7 +65,10 @@ enum Ask {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
     Stay,
-    Close,
+    /// Close the window, keeping the comment.
+    Hide,
+    /// Close the window and drop the comment.
+    Discard,
     Post(Effect),
 }
 
@@ -72,6 +81,7 @@ impl Compose {
             editor: Editor::new()
                 .with_invisible(revu_kernel::text::is_hidden)
                 .with_max_chars(MAX_COMMENT_CHARS),
+            open: true,
             posting: false,
             uncertain: false,
             notice: None,
@@ -94,11 +104,20 @@ impl Compose {
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
             KeyCode::Esc => {
+                self.confirmed.clear();
+                return if self.has_text() {
+                    self.open = false;
+                    Next::Hide
+                } else {
+                    Next::Discard
+                };
+            }
+            KeyCode::Char('d') if ctrl => {
                 if !self.has_text() || armed == Some(Ask::Discard) {
-                    return Next::Close;
+                    return Next::Discard;
                 }
                 self.confirmed.clear();
-                self.ask(Ask::Discard, "Esc again to discard this comment.".into());
+                self.ask(Ask::Discard, "Ctrl+D again to discard this comment.".into());
                 return Next::Stay;
             }
             _ => {}
@@ -156,8 +175,8 @@ impl Compose {
         if self.uncertain && !self.confirmed.contains(&Ask::PostAgain) {
             self.ask(
                 Ask::PostAgain,
-                "It may already be posted: check the conversation, just refreshed. \
-                 Ctrl+S again to post it anyway."
+                "It may already be posted: Esc to check the conversation (C brings \
+                 this back), or Ctrl+S again to post it anyway."
                     .into(),
             );
             return Next::Stay;
@@ -199,9 +218,17 @@ impl Compose {
     /// again. After no clear answer, sending again first asks.
     pub fn failed(&mut self, error: &PostError) {
         self.posting = false;
-        self.uncertain |= error.may_have_posted();
+        let text = if error.may_have_posted() {
+            self.uncertain = true;
+            format!(
+                "{error}. Esc closes this window to check the conversation (just \
+                 refreshed); C brings your text back."
+            )
+        } else {
+            format!("Not posted: {error}")
+        };
         self.notice = Some(Notice {
-            text: format!("Not posted: {error}"),
+            text,
             kind: NoticeKind::Error,
         });
     }
@@ -218,6 +245,10 @@ mod tests {
 
     fn ctrl_s() -> KeyEvent {
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
+    }
+
+    fn ctrl_d() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
     }
 
     fn typed(text: &str) -> Compose {
@@ -254,6 +285,7 @@ mod tests {
         assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
         assert_eq!(compose.on_key(key(KeyCode::Char('x'))), Next::Stay);
         assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Stay);
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
         compose.paste("more");
         assert_eq!(compose.editor.text(), "LGTM");
     }
@@ -269,17 +301,30 @@ mod tests {
     }
 
     #[test]
-    fn esc_asks_before_losing_text() {
+    fn esc_closes_and_keeps_the_text() {
         assert_eq!(
             Compose::new(fixtures::id(7)).on_key(key(KeyCode::Esc)),
-            Next::Close
+            Next::Discard,
+            "an empty window has nothing to keep"
         );
         let mut compose = typed("half a thought");
-        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Stay);
+        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Hide);
+        assert!(!compose.open);
+        assert_eq!(compose.editor.text(), "half a thought");
+    }
+
+    #[test]
+    fn ctrl_d_asks_before_discarding() {
+        assert_eq!(
+            Compose::new(fixtures::id(7)).on_key(ctrl_d()),
+            Next::Discard
+        );
+        let mut compose = typed("half a thought");
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
         // Any other key takes the question back.
         compose.on_key(key(KeyCode::Left));
-        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Stay);
-        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Close);
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
+        assert_eq!(compose.on_key(ctrl_d()), Next::Discard);
     }
 
     #[test]

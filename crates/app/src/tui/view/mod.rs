@@ -32,7 +32,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
     }
     if let Screen::PullRequest(screen) = &app.screen
-        && let Some(window) = &screen.compose
+        && let Some(window) = screen.compose.as_ref().filter(|c| c.open)
     {
         compose::draw(frame, body, app, window);
     }

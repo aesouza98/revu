@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{App, Screen, Status};
+use super::app::{App, Confirm, Screen, Status};
 use super::compose::Next;
 use super::msg::{Effect, Msg};
 use super::{inbox, pull_request};
@@ -22,7 +22,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             // Only the compose window takes text; elsewhere a paste does
             // nothing, rather than acting as a run of keys.
             if let Screen::PullRequest(screen) = &mut app.screen
-                && let Some(compose) = &mut screen.compose
+                && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
             {
                 compose.paste(&text);
             }
@@ -51,12 +51,12 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
 }
 
 fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
-    let quit_armed = std::mem::take(&mut app.quit_armed);
+    let armed = app.armed.take();
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-        if quit_armed || !app.has_unsent() {
+        if armed == Some(Confirm::Quit) || !app.has_unsent() {
             app.should_quit = true;
         } else {
-            app.quit_armed = true;
+            app.armed = Some(Confirm::Quit);
             app.status = Some(Status::error(
                 "Your comment isn't posted: Ctrl+C again to quit and lose it.",
             ));
@@ -70,11 +70,17 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     app.status = None;
     // The compose window takes every key: its own first, then the editor's.
     if let Screen::PullRequest(screen) = &mut app.screen
-        && let Some(compose) = &mut screen.compose
+        && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
     {
         return match compose.on_key(key) {
             Next::Stay => Vec::new(),
-            Next::Close => {
+            Next::Hide => {
+                app.status = Some(Status::info(
+                    "Comment kept, not posted: C to go back to it.",
+                ));
+                Vec::new()
+            }
+            Next::Discard => {
                 screen.compose = None;
                 Vec::new()
             }
@@ -93,7 +99,17 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         Screen::Inbox => inbox::on_key(app, key),
         Screen::PullRequest(screen) => match key.code {
             KeyCode::Char('q') | KeyCode::Esc => {
-                app.screen = Screen::Inbox;
+                // A kept comment belongs to this pull request: leaving
+                // drops it, so that asks first.
+                if armed == Some(Confirm::Leave) || !app.has_unsent() {
+                    app.screen = Screen::Inbox;
+                } else {
+                    app.armed = Some(Confirm::Leave);
+                    app.status = Some(Status::error(
+                        "Your comment isn't posted: q again to leave and lose it, \
+                         or C to go back to it.",
+                    ));
+                }
                 Vec::new()
             }
             _ => pull_request::on_key(screen, key),
@@ -371,9 +387,60 @@ mod tests {
             [Effect::LoadPullRequest(fixtures::id(42))]
         );
         assert_eq!(text(&mut app), "LGTM");
-        // Sending again asks first.
+
+        // Close the window to check the conversation: the keys are the
+        // pull request's again, and the comment is kept.
+        press(&mut app, KeyCode::Esc);
+        loaded(&mut app, 42, Ok(42));
+        pr_screen(&mut app).max_scroll.set(10);
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(pr_screen(&mut app).scroll, 1);
+        update(&mut app, Msg::Paste("ignored".into()));
+
+        // C brings it back as it was, and sending again still asks first.
+        press(&mut app, KeyCode::Char('C'));
+        assert_eq!(text(&mut app), "LGTM");
+        let compose = pr_screen(&mut app).compose.as_ref().unwrap();
+        assert!(compose.open && compose.uncertain);
+        assert!(
+            compose
+                .notice
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("no clear answer")
+        );
         assert_eq!(ctrl(&mut app, 's'), []);
         assert_eq!(ctrl(&mut app, 's').len(), 1);
+    }
+
+    #[test]
+    fn leaving_the_pull_request_with_a_kept_comment_asks_first() {
+        let mut app = composing("half");
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        assert!(app.status.as_ref().unwrap().text.contains("q again"));
+        // Another key takes the question back.
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox));
+    }
+
+    #[test]
+    fn ctrl_d_discards_and_c_then_starts_afresh() {
+        let mut app = composing("half");
+        ctrl(&mut app, 'd');
+        ctrl(&mut app, 'd');
+        assert!(pr_screen(&mut app).compose.is_none());
+        press(&mut app, KeyCode::Char('C'));
+        assert_eq!(text(&mut app), "");
+        // Nothing kept: q leaves at once.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox));
     }
 
     #[test]

@@ -129,7 +129,10 @@ pub const SUMMARY_HELP: &[(&str, &str)] = &[
     ("PgDn / PgUp, Space", "scroll a page"),
     ("g / G", "top / bottom"),
     ("Tab, 1 2", "switch tabs"),
-    ("C", "comment on the conversation"),
+    (
+        "C",
+        "comment on the conversation, or go back to a kept comment",
+    ),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),
     ("?", "this help"),
@@ -147,7 +150,10 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("f", "show or hide the file list"),
     ("c", "show or hide comments"),
     ("Tab, 1 2", "switch tabs"),
-    ("C", "comment on the conversation"),
+    (
+        "C",
+        "comment on the conversation, or go back to a kept comment",
+    ),
     ("o", "open the pull request in the browser"),
     ("r", "refresh"),
     ("?", "this help"),

@@ -17,9 +17,18 @@ pub struct App {
     pub status: Option<Status>,
     pub spinner: usize,
     pub should_quit: bool,
-    /// Ctrl+C asked whether to quit with a comment unsent: a second one
-    /// quits.
-    pub quit_armed: bool,
+    /// A question about losing an unsent comment: the same key again goes
+    /// ahead, any other key takes it back.
+    pub armed: Option<Confirm>,
+}
+
+/// What a key asked to confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// Ctrl+C: quit.
+    Quit,
+    /// q or Esc: leave the pull request.
+    Leave,
 }
 
 impl App {
@@ -39,7 +48,7 @@ impl App {
             status: None,
             spinner: 0,
             should_quit: false,
-            quit_armed: false,
+            armed: None,
         }
     }
 
@@ -48,7 +57,8 @@ impl App {
         self.inbox.activate(0)
     }
 
-    /// Whether quitting now would lose a comment being written.
+    /// Whether quitting or leaving now would lose a comment being written,
+    /// shown or kept.
     pub fn has_unsent(&self) -> bool {
         matches!(&self.screen, Screen::PullRequest(screen)
             if screen.compose.as_ref().is_some_and(|c| c.has_text()))

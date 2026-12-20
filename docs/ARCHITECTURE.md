@@ -279,7 +279,7 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` submit as comment · `C` conversation comment |
 | Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` inline comment · `d` delete draft comment · `h` hide or show comments · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |
-| Compose modal | `Ctrl+S` post (asks first about hidden characters, or after no clear answer from GitHub) · `Esc` cancel (asks first if there is text) · every other key edits; a paste is text |
+| Compose modal | `Ctrl+S` post (asks first about hidden characters, or after no clear answer from GitHub) · `Esc` close, keeping the comment for `C` · `Ctrl+D` discard (asks first if there is text) · every other key edits; a paste is text. Leaving the pull request with a kept comment asks first |
 
 Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing.
 

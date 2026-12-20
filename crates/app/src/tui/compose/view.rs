@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use revu_editor::EditorView;
 
 use super::{Compose, NoticeKind};
@@ -21,7 +21,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     let keys = if compose.posting {
         format!(" {} posting… ", spinner(app))
     } else {
-        format!(" Ctrl+S post to {} · Esc cancel ", compose.target)
+        format!(
+            " Ctrl+S post to {} · Esc close (kept) · Ctrl+D discard ",
+            compose.target
+        )
     };
     let block = Block::bordered()
         .title(format!(" Comment on {} ", compose.target).bold())
@@ -31,7 +34,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     frame.render_widget(Clear, window);
     frame.render_widget(block, window);
 
-    let [text, notice] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+    // Two lines: GitHub's answer and the questions can be long.
+    let [text, notice] = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(inner);
     let mut editor = EditorView::new(&compose.editor)
         .placeholder("Write a comment. Markdown works.", Style::new().dark_gray());
     if compose.posting {
@@ -57,7 +61,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
             .yellow(),
         },
     };
-    frame.render_widget(Paragraph::new(line), notice);
+    frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), notice);
 }
 
 #[cfg(test)]

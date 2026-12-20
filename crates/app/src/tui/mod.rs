@@ -54,7 +54,11 @@ pub async fn run(
         let _ = execute!(stdout(), DisableBracketedPaste);
         restore_hook(info);
     }));
-    execute!(stdout(), EnableBracketedPaste)?;
+    // Without it a paste arrives as keys: text in the compose window, keys
+    // elsewhere. Better that than stopping revu with raw mode still on.
+    if let Err(error) = execute!(stdout(), EnableBracketedPaste) {
+        tracing::warn!(%error, "could not turn on bracketed paste");
+    }
     let result = event_loop(&mut terminal, services, pull_request).await;
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
