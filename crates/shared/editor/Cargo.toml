@@ -9,7 +9,14 @@ license.workspace = true
 # It must not depend on any revu crate.
 publish = false
 
+[features]
+default = ["crossterm"]
+# `Editor::handle_key`, for crossterm key events.
+crossterm = ["dep:crossterm"]
+
 [dependencies]
+crossterm = { workspace = true, optional = true }
+ratatui-core.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
