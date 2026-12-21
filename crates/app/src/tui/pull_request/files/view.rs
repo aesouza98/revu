@@ -20,9 +20,10 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use std::collections::{HashMap, HashSet};
 
 use jiff::Timestamp;
-use revu_kernel::DiffSide;
+use revu_kernel::{CommitSha, DiffSide, LineAnchor};
+use revu_review::domain::{DraftComment, ReviewDraft};
 
-use super::FilesTab;
+use super::{FilesTab, line_at};
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::pull_request::summary::association;
 use crate::tui::view::ACCENT;
@@ -46,6 +47,7 @@ pub fn draw(
     screen: &PullRequestScreen,
     pr: &PullRequest,
     refreshing: Option<String>,
+    draft: Option<&ReviewDraft>,
 ) {
     let files = &screen.files;
     let notes = Notes {
@@ -67,9 +69,9 @@ pub fn draw(
         let [list, diff] =
             Layout::horizontal([Constraint::Length(width), Constraint::Min(1)]).areas(area);
         draw_list(frame, list, files, pr, &notes);
-        draw_diff(frame, diff, files, file, pr, &Notes::default());
+        draw_diff(frame, diff, files, file, pr, draft, &Notes::default());
     } else {
-        draw_diff(frame, area, files, file, pr, &notes);
+        draw_diff(frame, area, files, file, pr, draft, &notes);
     }
 }
 
@@ -195,6 +197,7 @@ fn draw_diff(
     files: &FilesTab,
     file: &ChangedFile,
     pr: &PullRequest,
+    draft: Option<&ReviewDraft>,
     notes: &Notes,
 ) {
     let files_count = pr.files.len();
@@ -219,7 +222,19 @@ fn draw_diff(
     let key = (files.selected, inner.width, files.show_comments);
     if cache.as_ref().is_none_or(|layout| layout.key != key) {
         let threads: Vec<&ReviewThread> = pr.threads_in(&file.path).collect();
-        *cache = Some(DiffLayout::new(key, file, &threads, Timestamp::now()));
+        let drafts = Drafts {
+            comments: draft.map_or(Vec::new(), |d| d.comments_in(&file.path).collect()),
+            behind: draft
+                .filter(|d| d.is_behind(&pr.details.head_sha))
+                .map(ReviewDraft::commit),
+        };
+        *cache = Some(DiffLayout::new(
+            key,
+            file,
+            &threads,
+            &drafts,
+            Timestamp::now(),
+        ));
     }
     let Some(layout) = cache.as_ref() else {
         return;
@@ -290,9 +305,17 @@ enum DiffRow {
     Text(Line<'static>),
 }
 
+/// Your drafts on the selected file.
+struct Drafts<'a> {
+    comments: Vec<&'a DraftComment>,
+    /// The commit they were written on, when the pull request has moved on
+    /// since: their lines may have moved, so they're listed, not placed.
+    behind: Option<&'a CommitSha>,
+}
+
 /// The selected file's diff with its comments, laid out for one width.
 /// Kept between draws, built again when the file, the width or the comment
-/// toggle change, or a refresh arrives.
+/// toggle change, a draft is saved, or a refresh arrives.
 #[derive(Debug)]
 pub struct DiffLayout {
     key: (usize, u16, bool),
@@ -309,6 +332,7 @@ impl DiffLayout {
         key: (usize, u16, bool),
         file: &ChangedFile,
         threads: &[&ReviewThread],
+        drafts: &Drafts<'_>,
         now: Timestamp,
     ) -> Self {
         let (_, width, show_comments) = key;
@@ -333,6 +357,18 @@ impl DiffLayout {
             .flat_map(|p| p.hunks.iter().flat_map(|h| &h.lines))
             .flat_map(sides)
             .collect();
+        // Your drafts under their line too, shown even when others'
+        // comments are hidden; on an older commit, listed first.
+        let mut drafts_placed: HashMap<(DiffSide, u32), Vec<&DraftComment>> = HashMap::new();
+        let mut drafts_elsewhere = Vec::new();
+        for &draft in &drafts.comments {
+            let key = (draft.anchor.side, draft.anchor.line);
+            if drafts.behind.is_none() && lines.contains(&key) {
+                drafts_placed.entry(key).or_default().push(draft);
+            } else {
+                drafts_elsewhere.push(draft);
+            }
+        }
         let mut elsewhere = Vec::new();
         for &thread in threads {
             match &thread.anchor {
@@ -352,6 +388,7 @@ impl DiffLayout {
             layout.rows.push(DiffRow::Text(
                 Line::from(" Press o to see it on GitHub.").dark_gray(),
             ));
+            layout.drafts_elsewhere(&drafts_elsewhere, drafts.behind, width);
             if show_comments && !elsewhere.is_empty() {
                 layout.rows.push(DiffRow::Text(Line::default()));
                 layout.comments(&elsewhere, "  ", width, now);
@@ -359,6 +396,7 @@ impl DiffLayout {
             return layout;
         };
 
+        layout.drafts_elsewhere(&drafts_elsewhere, drafts.behind, width);
         if show_comments && !elsewhere.is_empty() {
             layout.rows.push(DiffRow::Text(
                 Line::from(format!(
@@ -384,12 +422,12 @@ impl DiffLayout {
                 layout
                     .rows
                     .push(DiffRow::Line(h, l, plain_start(&line.text, columns).into()));
-                if !show_comments {
-                    continue;
-                }
                 for key in sides(line) {
-                    if let Some(threads) = placed.remove(&key) {
+                    if show_comments && let Some(threads) = placed.remove(&key) {
                         layout.comments(&threads, &indent, width, now);
+                    }
+                    if let Some(drafts) = drafts_placed.remove(&key) {
+                        layout.drafts(&drafts, &indent, width, false);
                     }
                 }
             }
@@ -420,6 +458,54 @@ impl DiffLayout {
                     self.rows
                         .extend(quote(indent, &text, width).into_iter().map(DiffRow::Text));
                 }
+            }
+        }
+    }
+
+    /// Drafts that can't sit under their line, before the diff.
+    fn drafts_elsewhere(
+        &mut self,
+        drafts: &[&DraftComment],
+        behind: Option<&CommitSha>,
+        width: usize,
+    ) {
+        if drafts.is_empty() {
+            return;
+        }
+        let what = count(drafts.len(), "draft", "drafts");
+        let note = match behind {
+            Some(commit) => format!(
+                " Your {what}, written on commit {}: newer commits came since, so they \
+                 aren't placed on this diff. They're kept, and go with your review on that commit.",
+                commit.short()
+            ),
+            None => format!(" Your {what}, not on a line of this diff:"),
+        };
+        for row in wrap(&note, width.saturating_sub(1).max(1)) {
+            self.rows.push(DiffRow::Text(Line::from(row).yellow()));
+        }
+        self.drafts(drafts, "  ", width, true);
+        self.rows.push(DiffRow::Text(Line::default()));
+    }
+
+    /// Each draft: a header of revu's, then its text as it will be sent,
+    /// hidden characters drawn as `⟨U+XXXX⟩`, as the editor showed them.
+    fn drafts(&mut self, drafts: &[&DraftComment], indent: &str, width: usize, with_line: bool) {
+        for draft in drafts {
+            let label = if with_line {
+                format!("your draft on {} · not sent yet", line_label(&draft.anchor))
+            } else {
+                "your draft · not sent yet".to_owned()
+            };
+            self.rows.push(DiffRow::Text(Line::from(vec![
+                Span::raw(indent.to_owned()),
+                Span::raw(label).yellow().bold(),
+            ])));
+            let text = revu_editor::reveal(draft.body.as_str(), revu_kernel::text::is_hidden);
+            for line in text.lines() {
+                let line = line.replace('\t', "    ");
+                self.rows
+                    .extend(quote(indent, &line, width).into_iter().map(DiffRow::Text));
             }
         }
     }
@@ -475,6 +561,14 @@ fn sides(line: &DiffLine) -> Vec<(DiffSide, u32)> {
     }
 }
 
+/// "line 12", or "old line 12" for a removed line.
+fn line_label(anchor: &LineAnchor) -> String {
+    match anchor.side {
+        DiffSide::Right => format!("line {}", anchor.line),
+        DiffSide::Left => format!("old line {}", anchor.line),
+    }
+}
+
 fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -506,23 +600,6 @@ fn follow(top: usize, cursor: usize, height: usize) -> usize {
     } else {
         top
     }
-}
-
-/// The line at cursor `index`, which counts each hunk's header and lines
-/// as [`PullRequestScreen::diff_rows`] does; `None` on a header.
-fn line_at(patch: &Patch, index: usize) -> Option<&DiffLine> {
-    let mut index = index;
-    for hunk in &patch.hunks {
-        if index == 0 {
-            return None;
-        }
-        index -= 1;
-        if let Some(line) = hunk.lines.get(index) {
-            return Some(line);
-        }
-        index -= hunk.lines.len();
-    }
-    None
 }
 
 /// Columns for line numbers: enough for the largest one in the patch.
@@ -1084,5 +1161,103 @@ mod tests {
         assert!(shown.contains("safe();evil();"), "{shown}");
         assert!(shown.contains("worse();"), "{shown}");
         assert!(shown.contains("fn a()hidden_section"), "{shown}");
+    }
+
+    /// `app` with your draft on `side` `line` of src/limits.rs, written on
+    /// `commit`.
+    fn with_draft(app: &mut App, commit: &str, side: revu_kernel::DiffSide, line: u32, body: &str) {
+        use revu_review::domain::{CommentText, ReviewDraft};
+
+        let id = fixtures::id(42);
+        let draft = app.drafts.entry(id.clone()).or_insert_with(|| {
+            ReviewDraft::new(id, revu_kernel::CommitSha::new(commit).unwrap()).unwrap()
+        });
+        let anchor = revu_kernel::LineAnchor {
+            path: "src/limits.rs".into(),
+            line,
+            side,
+        };
+        draft.add(anchor, CommentText::parse(body).unwrap());
+    }
+
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// Rows of a screen tall enough for a draft under its line.
+    fn tall_rows(app: &App) -> Vec<String> {
+        let buffer = buffer(app, 110, 40);
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drafts_sit_under_their_line_after_the_threads() {
+        use revu_kernel::DiffSide::{Left, Right};
+
+        let mut app = app_with(fixtures::with_comments(42));
+        with_draft(&mut app, HEAD, Right, 13, "Use a const?");
+        with_draft(&mut app, HEAD, Left, 13, "Gone, good.");
+        let rows = tall_rows(&app);
+        assert!(rows[1].contains("2 Files (3, 2 drafts)"), "{}", rows[1]);
+        assert!(
+            row_after(&rows, "│ Was this used anywhere?").contains("your draft · not sent yet")
+        );
+        let draft = row_after(&rows, "│ Was this used anywhere?");
+        assert!(row_after(&rows, &draft).contains("│ Gone, good."));
+        assert!(row_after(&rows, "│ Gone, good.").contains("+         new();"));
+        let draft = row_after(&rows, "│ The old one leaked.");
+        assert!(draft.contains("your draft · not sent yet"), "{draft}");
+        let next = rows
+            .iter()
+            .position(|r| r.contains("│ The old one leaked."))
+            .unwrap()
+            + 2;
+        assert!(rows[next].contains("│ Use a const?"), "{}", rows[next]);
+        assert!(row_after(&rows, "│ Use a const?").contains("+         more();"));
+
+        // Hiding others' comments keeps yours.
+        screen_mut(&mut app).files.show_comments = false;
+        let rows = tall_rows(&app);
+        assert!(row_after(&rows, "+         new();").contains("your draft · not sent yet"));
+    }
+
+    #[test]
+    fn drafts_on_an_older_commit_are_listed_not_placed() {
+        let mut app = app_with(fixtures::with_files(42));
+        with_draft(
+            &mut app,
+            "fedcba9876543210fedcba9876543210fedcba98",
+            revu_kernel::DiffSide::Right,
+            13,
+            "Use a const?",
+        );
+        let rows = tall_rows(&app);
+        let shown = rows.join("\n");
+        assert!(
+            shown.contains("Your 1 draft, written on commit fedcba9"),
+            "{shown}"
+        );
+        assert!(row_after(&rows, "your draft on line 13").contains("│ Use a const?"));
+        assert!(row_after(&rows, "+         new();").contains("+         more();"));
+    }
+
+    #[test]
+    fn a_draft_shows_its_hidden_characters() {
+        use crate::tui::view::hostile;
+
+        let mut app = app_with(fixtures::with_files(42));
+        with_draft(
+            &mut app,
+            HEAD,
+            revu_kernel::DiffSide::Right,
+            13,
+            &hostile::text("«dr»"),
+        );
+        let buffer = buffer(&app, 160, 30);
+        hostile::assert_safe(&buffer, &["«dr»", "⟨U+202E⟩", "⟨U+001B⟩]52"]);
     }
 }

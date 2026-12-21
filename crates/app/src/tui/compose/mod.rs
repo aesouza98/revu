@@ -1,8 +1,12 @@
-//! The compose window: writing a comment, and posting it once.
+//! The compose window: writing a comment, and posting it once, or saving it
+//! as a draft on a line of the diff.
 //!
-//! `Esc` closes the window and keeps the comment, so the pull request can be
-//! read (or checked, after no clear answer from GitHub) and `C` brings the
-//! comment back; `Ctrl+D` discards it.
+//! A comment on the conversation: `Esc` closes the window and keeps the
+//! comment, so the pull request can be read (or checked, after no clear
+//! answer from GitHub) and `C` brings the comment back; `Ctrl+D` discards it.
+//!
+//! A draft on a line: `Ctrl+S` saves it, and nothing is sent. `Esc` closes
+//! the window, asking first if that would drop text.
 //!
 //! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
 //! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
@@ -14,7 +18,7 @@ mod view;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_editor::Editor;
-use revu_kernel::PullRequestRef;
+use revu_kernel::{CommitSha, LineAnchor, PullRequestRef};
 use revu_review::domain::{CommentText, MAX_COMMENT_CHARS, PostError, TextError};
 
 use super::msg::Effect;
@@ -26,6 +30,8 @@ pub use view::draw;
 #[derive(Debug)]
 pub struct Compose {
     pub target: PullRequestRef,
+    /// For a draft: the line it's on. `None` for the conversation.
+    pub line: Option<DraftLine>,
     pub editor: Editor,
     /// Shown over the pull request. Closed, it keeps the comment until `C`.
     pub open: bool,
@@ -38,6 +44,15 @@ pub struct Compose {
     armed: Option<Ask>,
     /// What this run of `Ctrl+S` presses has confirmed.
     confirmed: Vec<Ask>,
+}
+
+/// Where a draft goes: a line, on the diff of one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftLine {
+    /// The pull request's head when the window opened: the diff the line
+    /// was picked on.
+    pub commit: CommitSha,
+    pub anchor: LineAnchor,
 }
 
 /// A line under the editor.
@@ -58,6 +73,7 @@ pub enum NoticeKind {
 enum Ask {
     Discard,
     PostAgain,
+    /// Post, or save, hidden characters.
     PostHidden,
 }
 
@@ -70,12 +86,19 @@ pub enum Next {
     /// Close the window and drop the comment.
     Discard,
     Post(Effect),
+    /// Save the draft; nothing is sent.
+    Save {
+        line: DraftLine,
+        body: CommentText,
+    },
 }
 
 impl Compose {
+    /// A comment on the pull request's conversation.
     pub fn new(target: PullRequestRef) -> Self {
         Self {
             target,
+            line: None,
             // The kernel's list, so the editor shows exactly what the rest
             // of revu treats as hidden.
             editor: Editor::new()
@@ -87,6 +110,14 @@ impl Compose {
             notice: None,
             armed: None,
             confirmed: Vec::new(),
+        }
+    }
+
+    /// A draft on a line of the diff.
+    pub fn draft(target: PullRequestRef, line: DraftLine) -> Self {
+        Self {
+            line: Some(line),
+            ..Self::new(target)
         }
     }
 
@@ -103,6 +134,14 @@ impl Compose {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
+            KeyCode::Esc if self.line.is_some() => {
+                if !self.has_text() || armed == Some(Ask::Discard) {
+                    return Next::Discard;
+                }
+                self.confirmed.clear();
+                self.ask(Ask::Discard, "Esc again to drop this draft.".into());
+                return Next::Stay;
+            }
             KeyCode::Esc => {
                 self.confirmed.clear();
                 return if self.has_text() {
@@ -112,7 +151,7 @@ impl Compose {
                     Next::Discard
                 };
             }
-            KeyCode::Char('d') if ctrl => {
+            KeyCode::Char('d') if ctrl && self.line.is_none() => {
                 if !self.has_text() || armed == Some(Ask::Discard) {
                     return Next::Discard;
                 }
@@ -146,12 +185,13 @@ impl Compose {
         });
     }
 
-    /// `Ctrl+S`: post, unless something needs confirming first. Each such
-    /// question needs its own second `Ctrl+S`.
+    /// `Ctrl+S`: post, or save a draft, unless something needs confirming
+    /// first. Each such question needs its own second `Ctrl+S`.
     fn post(&mut self, armed: Option<Ask>) -> Next {
         if let Some(ask) = armed.filter(|&a| a != Ask::Discard) {
             self.confirmed.push(ask);
         }
+        let verb = if self.line.is_some() { "save" } else { "post" };
         let body = match CommentText::parse(self.editor.text()) {
             Ok(body) => body,
             Err(error) => {
@@ -159,10 +199,10 @@ impl Compose {
                 self.notice = Some(Notice {
                     text: match error {
                         TextError::Blank => {
-                            "Nothing to post: the comment has no visible text.".into()
+                            format!("Nothing to {verb}: the comment has no visible text.")
                         }
                         TextError::TooLong { chars, max } => format!(
-                            "Too long to post: {} characters, GitHub takes at most {}.",
+                            "Too long: {} characters, GitHub takes at most {}.",
                             thousands(chars),
                             thousands(max)
                         ),
@@ -192,18 +232,32 @@ impl Compose {
                 Ask::PostHidden,
                 format!(
                     "{what}, shown as ⟨U+…⟩, would be posted as they are. \
-                     Ctrl+S again to post anyway, or delete them."
+                     Ctrl+S again to {verb} anyway, or delete them."
                 ),
             );
             return Next::Stay;
         }
         self.confirmed.clear();
         self.notice = None;
+        if let Some(line) = &self.line {
+            return Next::Save {
+                line: line.clone(),
+                body,
+            };
+        }
         self.posting = true;
         Next::Post(Effect::PostComment {
             id: self.target.clone(),
             body,
         })
+    }
+
+    /// The draft couldn't be saved: say why, and keep the text.
+    pub fn refused(&mut self, why: String) {
+        self.notice = Some(Notice {
+            text: why,
+            kind: NoticeKind::Error,
+        });
     }
 
     fn ask(&mut self, ask: Ask, text: String) {

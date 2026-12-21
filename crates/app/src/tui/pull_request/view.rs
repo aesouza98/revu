@@ -20,7 +20,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen
     ])
     .areas(area);
     draw_header(frame, header, screen);
-    draw_tabs(frame, tabs, screen);
+    let draft = app.drafts.get(&screen.id);
+    draw_tabs(frame, tabs, screen, draft.map_or(0, |d| d.comments().len()));
 
     let name = match screen.tab {
         PullRequestTab::Summary => "Summary",
@@ -45,11 +46,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, screen: &PullRequestScreen
     };
     match screen.tab {
         PullRequestTab::Summary => summary::draw_summary(frame, body, block, screen, pr),
-        PullRequestTab::Files => files::draw(frame, body, screen, pr, refreshing),
+        PullRequestTab::Files => files::draw(frame, body, screen, pr, refreshing, draft),
     }
 }
 
-fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
+fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen, drafts: usize) {
     let selected = match screen.tab {
         PullRequestTab::Summary => 0,
         PullRequestTab::Files => 1,
@@ -57,7 +58,12 @@ fn draw_tabs(frame: &mut Frame, area: Rect, screen: &PullRequestScreen) {
     let files = screen.pull_request.as_ref().map_or(String::new(), |pr| {
         // "+" when GitHub has files this list doesn't.
         let more = if pr.incomplete.files.any() { "+" } else { "" };
-        format!(" ({}{more})", thousands(pr.files.len()))
+        let drafts = match drafts {
+            0 => String::new(),
+            1 => ", 1 draft".to_owned(),
+            n => format!(", {n} drafts"),
+        };
+        format!(" ({}{more}{drafts})", thousands(pr.files.len()))
     });
     let tabs = Tabs::new(["1 Summary".to_owned(), format!("2 Files{files}")])
         .select(selected)
@@ -116,9 +122,10 @@ pub const FILES_HINTS: &[(&str, &str)] = &[
     ("j/k", "line"),
     ("n/p", "file"),
     ("f", "file list"),
-    ("c", "comments"),
+    ("c", "draft"),
+    ("h", "comments"),
     ("Tab", "summary"),
-    ("o", "open in browser"),
+    ("o", "browser"),
     ("?", "help"),
     ("q", "back"),
 ];
@@ -145,7 +152,8 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("g / G", "first / last line"),
     ("n / p, ] / [", "next / previous file"),
     ("f", "show or hide the file list"),
-    ("c", "show or hide comments"),
+    ("c", "draft a comment on this line"),
+    ("h", "show or hide others' comments"),
     ("Tab, 1 2", "switch tabs"),
     ("C", "comment (or reopen the kept one)"),
     ("o", "open the pull request on GitHub"),

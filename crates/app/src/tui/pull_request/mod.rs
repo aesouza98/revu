@@ -1,5 +1,6 @@
 //! An opened pull request: its header, tabs, and what each tab shows.
 
+pub mod drafts;
 mod files;
 mod summary;
 mod update;
@@ -40,9 +41,12 @@ pub struct PullRequestScreen {
     /// The view's laid-out Summary, kept between draws; cleared when a new
     /// load arrives.
     pub summary: RefCell<Option<SummaryCache>>,
-    /// The comment being written, if the compose window is open. It takes
-    /// every key until it closes.
+    /// The comment on the conversation being written, open or kept (see
+    /// [`Compose::open`]). Open, it takes every key until it closes.
     pub compose: Option<Compose>,
+    /// The window writing a draft on a line, while it's open. It takes
+    /// every key until it closes.
+    pub draft_window: Option<Compose>,
 }
 
 impl PullRequestScreen {
@@ -68,9 +72,24 @@ impl PullRequestScreen {
             max_scroll: Cell::new(0),
             summary: RefCell::new(None),
             compose: None,
+            draft_window: None,
         };
         let effect = Effect::LoadPullRequest(screen.id.clone());
         (screen, effect)
+    }
+
+    /// The window that takes the keys, if one is open.
+    pub fn open_window(&self) -> Option<&Compose> {
+        self.draft_window
+            .as_ref()
+            .or(self.compose.as_ref().filter(|c| c.open))
+    }
+
+    pub fn open_window_mut(&mut self) -> Option<&mut Compose> {
+        match &mut self.draft_window {
+            Some(window) => Some(window),
+            None => self.compose.as_mut().filter(|c| c.open),
+        }
     }
 
     pub fn reload(&mut self) -> Vec<Effect> {

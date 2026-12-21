@@ -1,7 +1,10 @@
 //! The state every screen shares, and which screen is shown.
 
+use std::collections::HashMap;
+
 use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::InboxFilter;
+use revu_review::domain::ReviewDraft;
 
 use super::inbox::Inbox;
 use super::msg::Effect;
@@ -17,6 +20,10 @@ pub struct App {
     pub status: Option<Status>,
     pub spinner: usize,
     pub should_quit: bool,
+    /// Draft comments, per pull request: kept while revu runs, so leaving a
+    /// pull request keeps them. Never empty: a draft goes with its last
+    /// comment.
+    pub drafts: HashMap<PullRequestRef, ReviewDraft>,
     /// A question about losing an unsent comment: the same key again goes
     /// ahead, any other key takes it back.
     pub armed: Option<Confirm>,
@@ -27,6 +34,8 @@ pub struct App {
 pub enum Confirm {
     /// Ctrl+C: quit.
     Quit,
+    /// q or Esc on the list: quit.
+    QuitFromList,
     /// q or Esc: leave the pull request.
     Leave,
 }
@@ -48,6 +57,7 @@ impl App {
             status: None,
             spinner: 0,
             should_quit: false,
+            drafts: HashMap::new(),
             armed: None,
         }
     }
@@ -57,11 +67,33 @@ impl App {
         self.inbox.activate(0)
     }
 
-    /// Whether quitting or leaving now would lose a comment being written,
-    /// shown or kept.
-    pub fn has_unsent(&self) -> bool {
+    /// Whether leaving the pull request would lose a comment being
+    /// written, shown or kept. Drafts stay: they belong to the app.
+    pub fn has_kept_comment(&self) -> bool {
         matches!(&self.screen, Screen::PullRequest(screen)
-            if screen.compose.as_ref().is_some_and(|c| c.has_text()))
+            if [&screen.compose, &screen.draft_window]
+                .into_iter()
+                .flatten()
+                .any(|c| c.has_text()))
+    }
+
+    /// Draft comments on every pull request.
+    pub fn draft_count(&self) -> usize {
+        self.drafts.values().map(|d| d.comments().len()).sum()
+    }
+
+    /// What quitting now would lose, as the start of a sentence; `None`
+    /// when nothing would be.
+    pub fn unsent(&self) -> Option<String> {
+        let comment = self.has_kept_comment();
+        Some(match (comment, self.draft_count()) {
+            (false, 0) => return None,
+            (true, 0) => "Your comment isn't posted".to_owned(),
+            (false, 1) => "Your draft comment isn't sent".to_owned(),
+            (false, n) => format!("Your {n} draft comments aren't sent"),
+            (true, 1) => "Your comment and 1 draft comment aren't sent".to_owned(),
+            (true, n) => format!("Your comment and {n} draft comments aren't sent"),
+        })
     }
 
     /// Show a pull request that was named rather than picked from the
