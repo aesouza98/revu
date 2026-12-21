@@ -9,7 +9,7 @@ use revu_editor::{EditorView, reveal};
 use revu_review::domain::{ReviewDraft, Verdict};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Compose, NoticeKind, Purpose, ReviewContext};
+use super::{Compose, Look, NoticeKind, Purpose, ReviewContext};
 use crate::tui::app::App;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, centered, spinner};
@@ -34,8 +34,24 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
             Verdict::Comment => format!(" Review {target}: comment "),
         },
     };
+    let missing = compose
+        .unclear
+        .as_ref()
+        .is_some_and(|u| matches!(u.look, Look::Missing(_)));
     let keys = match &compose.purpose {
         _ if compose.posting => format!(" {} sending… ", spinner(app)),
+        // The notice that explains it goes at the first key typed: the keys
+        // stay.
+        Purpose::Review(_) if missing => {
+            " Ctrl+S look again, then send · Esc close (kept) ".to_owned()
+        }
+        _ if missing => " Ctrl+S look again, then post · Esc close (kept) ".to_owned(),
+        Purpose::Review(_) if compose.unclear.is_some() => {
+            " Ctrl+Y it arrived · Ctrl+S send again · Esc close (kept) ".to_owned()
+        }
+        _ if compose.unclear.is_some() => {
+            " Ctrl+Y it arrived · Ctrl+S post again · Esc close (kept) ".to_owned()
+        }
         Purpose::Draft(line) if line.editing.is_some() => {
             " Ctrl+S save changes (not sent yet) · Esc cancel ".to_owned()
         }
@@ -68,11 +84,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
         }
         _ => Vec::new(),
     };
-    // Two lines: GitHub's answer and the questions can be long.
+    // GitHub's answer and the questions can be long: as many rows as the
+    // notice wraps to, from two (so the window doesn't jump for a short
+    // one) to five.
+    let rows = compose.notice.as_ref().map_or(0, |n| {
+        wrapped_rows(&plain(&n.text), usize::from(inner.width))
+    });
     let [text, below, notice] = Layout::vertical([
         Constraint::Min(1),
         Constraint::Length(u16::try_from(sent.len()).unwrap_or(u16::MAX)),
-        Constraint::Length(2),
+        Constraint::Length(u16::try_from(rows.clamp(2, 5)).unwrap_or(5)),
     ])
     .areas(inner);
     let placeholder = match &compose.purpose {
@@ -109,6 +130,29 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
         },
     };
     frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), notice);
+}
+
+/// How many rows `text` takes wrapped at word breaks to `width` columns, as
+/// the notice's paragraph wraps it. A word wider than a row is cut.
+fn wrapped_rows(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    let mut rows = 1;
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let w = word.width();
+        let need = if used == 0 { w } else { used + 1 + w };
+        if need <= width {
+            used = need;
+        } else {
+            rows += 1;
+            used = w;
+            while used > width {
+                rows += 1;
+                used -= width;
+            }
+        }
+    }
+    rows
 }
 
 /// The review's verdict and commit, then each draft it sends: where, and
@@ -207,7 +251,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
-    use revu_review::domain::PostError;
+    use revu_review::domain::{Arrival, PostError, Seen};
 
     use super::*;
     use crate::tui::compose::ReviewContext;
@@ -262,8 +306,60 @@ mod tests {
     fn githubs_reason_is_cleaned() {
         let mut compose = Compose::new(fixtures::id(7));
         compose.paste("LGTM");
-        compose.failed(&PostError::Refused(hostile::text("«reason»")));
+        compose.failed(&PostError::Refused(hostile::text("«reason»")), Vec::new());
         hostile::assert_safe(&render(&compose), &["«reason»"]);
+    }
+
+    #[test]
+    fn what_a_look_found_is_shown_whole_and_cleaned() {
+        for arrival in [
+            Arrival::Found,
+            Arrival::NotFound(Seen::default()),
+            Arrival::Unchecked(
+                "rate limited; nothing was posted, try again in a few minutes".into(),
+            ),
+        ] {
+            let mut compose = review(Verdict::Approve, None);
+            // Typical reasons, one of them hostile: the same cleaning
+            // covers the whole notice.
+            let error = PostError::Unclear {
+                reason: hostile::text("«reason»"),
+                arrival: arrival.clone(),
+            };
+            compose.failed(&error, Vec::new());
+            // A narrow window: the notice takes the rows it needs.
+            let mut terminal = Terminal::new(TestBackend::new(60, 24)).unwrap();
+            terminal
+                .draw(|frame| draw(frame, frame.area(), &App::new(), &compose))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            hostile::assert_safe(&buffer, &["«reason»"]);
+            let keys = if matches!(arrival, Arrival::NotFound(_)) {
+                "Ctrl+S look again, then send"
+            } else {
+                "Ctrl+Y it arrived · Ctrl+S send again"
+            };
+            let wide = screen(&render(&compose));
+            assert!(wide.contains(keys), "{arrival:?}: {wide}");
+            let shown: String = screen(&buffer)
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '│')
+                .collect();
+            let last = match arrival {
+                Arrival::NotFound(_) => "onlyifitstillisn'tthere.",
+                Arrival::Found => "senditagainanyway.",
+                Arrival::Unchecked(_) => "Ctrl+Stwicetosenditagain.",
+            };
+            assert!(shown.contains(last), "{arrival:?}: {shown}");
+        }
+    }
+
+    #[test]
+    fn wrapped_rows_counts_word_wrapped_rows() {
+        assert_eq!(wrapped_rows("", 10), 1);
+        assert_eq!(wrapped_rows("aaaa bbbb", 9), 1);
+        assert_eq!(wrapped_rows("aaaa bbbb", 8), 2);
+        assert_eq!(wrapped_rows("aaaa bbbbbbbbbbbbbbbbbbbb", 8), 4);
     }
 
     #[test]

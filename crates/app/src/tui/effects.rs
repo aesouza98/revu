@@ -54,11 +54,11 @@ impl EffectRunner {
                     let _ = tx.send(Msg::PullRequestLoaded { id, result });
                 });
             }
-            Effect::PostComment { id, body } => {
+            Effect::PostComment { id, body, recheck } => {
                 let review = self.services.review.clone();
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
-                    let result = review.comment(id.clone(), body).await;
+                    let result = review.comment(id.clone(), body, recheck).await;
                     if let Err(error) = &result {
                         tracing::warn!(%id, %error, "posting a comment failed");
                     }
@@ -77,13 +77,13 @@ impl EffectRunner {
                     let _ = tx.send(Msg::SortSaved(result));
                 });
             }
-            Effect::SubmitReview(review) => {
+            Effect::SubmitReview { review, recheck } => {
                 let service = self.services.review.clone();
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let id = review.pull_request().clone();
-                    let (verdict, comments) = (review.verdict(), review.comments().len());
-                    let result = service.submit(review).await;
+                    let (verdict, comments) = (review.verdict(), review.comments().to_vec());
+                    let result = service.submit(review, recheck).await;
                     if let Err(error) = &result {
                         tracing::warn!(%id, %error, "sending a review failed");
                     }

@@ -13,7 +13,14 @@
 //! A review: like a comment on the conversation, `Esc` keeps the summary
 //! and `Ctrl+D` discards it; `a`, `x` or `s` brings it back.
 //!
-//! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
+//! After no clear answer from GitHub, the window says what a look at the
+//! pull request found, and the person decides: `Ctrl+Y` says it arrived
+//! (the window closes, and a review's drafts that went with it are
+//! cleared); `Ctrl+S` sends it again, asking first unless the look found it
+//! missing, and then looking once more first, since it may arrive late.
+//! Nothing is sent again on its own.
+//!
+//! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`, `Ctrl+Y`) are checked before the editor sees a key,
 //! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
 //! pasted line break can't act as a key. Hidden characters are drawn as
 //! `⟨U+XXXX⟩` and posted only after a second `Ctrl+S`: what you see is what
@@ -24,7 +31,9 @@ mod view;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_editor::Editor;
 use revu_kernel::{CommitSha, LineAnchor, PullRequestRef};
-use revu_review::domain::{CommentText, DraftId, MAX_COMMENT_CHARS, PostError, TextError, Verdict};
+use revu_review::domain::{
+    Arrival, CommentText, DraftId, MAX_COMMENT_CHARS, PostError, Seen, TextError, Verdict,
+};
 
 use super::msg::Effect;
 use super::view::format::thousands;
@@ -41,8 +50,8 @@ pub struct Compose {
     pub open: bool,
     /// Sent, and waiting for GitHub's answer: nothing can be edited or sent.
     pub posting: bool,
-    /// An earlier attempt got no clear answer, so it may be on GitHub.
-    pub uncertain: bool,
+    /// An earlier attempt got no clear answer, and it may be on GitHub.
+    pub unclear: Option<Unclear>,
     pub notice: Option<Notice>,
     /// The text as it was when the window opened: closing loses nothing
     /// while it's unchanged.
@@ -108,6 +117,27 @@ enum Ask {
     SendOlder,
 }
 
+/// After no clear answer: the attempt may be on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unclear {
+    pub look: Look,
+    /// The inline comments the attempt carried: the drafts `Ctrl+Y`
+    /// clears. Drafts added or changed since stay.
+    pub carried: Vec<(LineAnchor, CommentText)>,
+}
+
+/// What a look at the pull request found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Look {
+    /// There: `Ctrl+Y` takes it as arrived; sending again asks first.
+    Found,
+    /// Not there yet: `Ctrl+S` sends again, and the service looks once more
+    /// first against what was there before the first attempt.
+    Missing(Seen),
+    /// Couldn't tell: like found, but it only may be there.
+    Unsure,
+}
+
 /// What the screen does after a key.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
@@ -122,11 +152,17 @@ pub enum Next {
         line: DraftLine,
         body: CommentText,
     },
+    /// The attempt that got no clear answer arrived, says the person: close
+    /// the window and drop the text, and for a review the drafts it carried
+    /// ([`Unclear::carried`]).
+    Arrived(Vec<(LineAnchor, CommentText)>),
     /// Send the review, if the drafts make one GitHub takes. The screen
     /// checks, then marks the window [`Compose::posting`].
     Submit {
         verdict: Verdict,
         body: Option<CommentText>,
+        /// After a look found nothing: look again before sending.
+        recheck: Option<Seen>,
     },
 }
 
@@ -143,7 +179,7 @@ impl Compose {
                 .with_max_chars(MAX_COMMENT_CHARS),
             open: true,
             posting: false,
-            uncertain: false,
+            unclear: None,
             notice: None,
             original: String::new(),
             armed: None,
@@ -185,6 +221,13 @@ impl Compose {
         !self.editor.is_empty()
     }
 
+    /// Whether the window holds something to keep: text, or an unclear
+    /// answer. Dropping that answer would let a bare approval be sent again
+    /// without asking, and maybe twice.
+    pub fn keeps(&self) -> bool {
+        self.has_text() || self.unclear.is_some()
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Next {
         let armed = self.armed.take();
         if self.posting {
@@ -193,6 +236,16 @@ impl Compose {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
+            KeyCode::Char('y') if ctrl => {
+                // Not offered while the look found nothing.
+                if let Some(unclear) = self
+                    .unclear
+                    .take_if(|u| !matches!(u.look, Look::Missing(_)))
+                {
+                    return Next::Arrived(unclear.carried);
+                }
+                return Next::Stay;
+            }
             KeyCode::Esc if self.is_draft() => {
                 if !self.is_changed() || armed == Some(Ask::Discard) {
                     return Next::Discard;
@@ -208,7 +261,7 @@ impl Compose {
             }
             KeyCode::Esc => {
                 self.confirmed.clear();
-                return if self.has_text() {
+                return if self.keeps() {
                     self.open = false;
                     Next::Hide
                 } else {
@@ -216,7 +269,7 @@ impl Compose {
                 };
             }
             KeyCode::Char('d') if ctrl && !self.is_draft() => {
-                if !self.has_text() || armed == Some(Ask::Discard) {
+                if !self.keeps() || armed == Some(Ask::Discard) {
                     return Next::Discard;
                 }
                 self.confirmed.clear();
@@ -273,15 +326,26 @@ impl Compose {
                 return Next::Stay;
             }
         };
-        if self.uncertain && !self.confirmed.contains(&Ask::PostAgain) {
-            let text = match self.purpose {
-                Purpose::Review(_) => {
-                    "It may already be sent: Esc to check the pull request (a, x or s brings \
-                     this back), or Ctrl+S again to send it anyway."
+        if let Some(unclear) = &self.unclear
+            && !matches!(unclear.look, Look::Missing(_))
+            && !self.confirmed.contains(&Ask::PostAgain)
+        {
+            let text = match (unclear.look == Look::Found, &self.purpose) {
+                (true, Purpose::Review(_)) => {
+                    "It is already on the pull request: Ctrl+S again sends it a second time, \
+                     or Ctrl+Y if that one is it."
                 }
-                _ => {
+                (true, _) => {
+                    "It is already in the conversation: Ctrl+S again posts it a second time, \
+                     or Ctrl+Y if that one is it."
+                }
+                (false, Purpose::Review(_)) => {
+                    "It may already be sent: Esc to check the pull request (a, x or s brings \
+                     this back), Ctrl+Y if it's there, or Ctrl+S again to send it anyway."
+                }
+                (false, _) => {
                     "It may already be posted: Esc to check the conversation (C brings \
-                     this back), or Ctrl+S again to post it anyway."
+                     this back), Ctrl+Y if it's there, or Ctrl+S again to post it anyway."
                 }
             };
             self.ask(Ask::PostAgain, text.into());
@@ -320,10 +384,18 @@ impl Compose {
         }
         self.confirmed.clear();
         self.notice = None;
+        let recheck = match &self.unclear {
+            Some(Unclear {
+                look: Look::Missing(seen),
+                ..
+            }) => Some(seen.clone()),
+            _ => None,
+        };
         match (&self.purpose, body) {
             (Purpose::Review(context), body) => Next::Submit {
                 verdict: context.verdict,
                 body,
+                recheck,
             },
             (_, None) => unreachable!("only a review's summary may be empty"),
             (Purpose::Draft(line), Some(body)) => Next::Save {
@@ -335,6 +407,7 @@ impl Compose {
                 Next::Post(Effect::PostComment {
                     id: self.target.clone(),
                     body,
+                    recheck,
                 })
             }
         }
@@ -386,22 +459,82 @@ impl Compose {
     }
 
     /// GitHub didn't take it: say why, and let the text be edited or sent
-    /// again. After no clear answer, sending again first asks.
-    pub fn failed(&mut self, error: &PostError) {
+    /// again. After no clear answer, say what a look at the pull request
+    /// found, and let the person decide: `Ctrl+Y` if it arrived, `Ctrl+S`
+    /// to send again. `carried`: a review's inline comments.
+    pub fn failed(&mut self, error: &PostError, carried: Vec<(LineAnchor, CommentText)>) {
         self.posting = false;
-        let text = match (error.may_have_posted(), &self.purpose) {
-            (true, Purpose::Review(_)) => format!(
-                "{error}. Esc closes this window to check the pull request (just \
-                 refreshed); a, x or s brings your summary back."
-            ),
-            (true, _) => format!(
-                "{error}. Esc closes this window to check the conversation (just \
-                 refreshed); C brings your text back."
-            ),
-            (false, Purpose::Review(_)) => format!("Not sent: {error}"),
-            (false, _) => format!("Not posted: {error}"),
+        let review = matches!(self.purpose, Purpose::Review(_));
+        let (who, there, back) = if review {
+            ("Your review", "on the pull request", "a, x or s")
+        } else {
+            ("Your comment", "in the conversation", "C")
         };
-        self.uncertain |= error.may_have_posted();
+        let (send, again) = if review {
+            ("sends it again", "send it again")
+        } else {
+            ("posts it again", "post it again")
+        };
+        // What to do comes first and GitHub's reasons last: if the window
+        // is too small for all of it, a reason is what gets cut.
+        let (text, unclear) = match error {
+            // It may still arrive: GitHub can finish after revu gave up.
+            PostError::Unclear {
+                reason,
+                arrival: Arrival::NotFound(seen),
+            } => (
+                format!(
+                    "{who} isn't {there} yet: most likely it didn't arrive. Ctrl+S looks once \
+                     more, and {send} only if it still isn't there. (No clear answer from \
+                     GitHub: {reason}.)"
+                ),
+                Some(Look::Missing(seen.clone())),
+            ),
+            PostError::Unclear {
+                reason,
+                arrival: Arrival::Found,
+            } => (
+                format!(
+                    "{who} is {there}: a new one of yours, the same as this. Ctrl+Y: it \
+                     arrived, close this{}. Ctrl+S twice: {again} anyway. (No clear answer \
+                     from GitHub: {reason}.)",
+                    if review && !carried.is_empty() {
+                        " and clear the drafts it carried"
+                    } else {
+                        ""
+                    }
+                ),
+                Some(Look::Found),
+            ),
+            PostError::Unclear {
+                reason,
+                arrival: Arrival::Unchecked(why),
+            } => (
+                format!(
+                    "{who} may have arrived, and the pull request couldn't be checked. Esc to \
+                     look ({back} brings this back); Ctrl+Y if it's there; Ctrl+S twice to \
+                     {again}. (No clear answer from GitHub: {reason}. The check: {why}.)"
+                ),
+                Some(Look::Unsure),
+            ),
+            // Not looked at: the service looks after every unclear answer,
+            // so this is only a fallback.
+            PostError::Unknown(reason) => (
+                format!(
+                    "{who} may have arrived. Esc to look ({back} brings this back); Ctrl+Y if \
+                     it's there; Ctrl+S twice to {again}. (No clear answer from GitHub: \
+                     {reason}.)"
+                ),
+                Some(Look::Unsure),
+            ),
+            other if review => (format!("Not sent: {other}"), None),
+            other => (format!("Not posted: {other}"), None),
+        };
+        // A clear refusal after an unclear answer leaves that answer open:
+        // the first attempt may still be there.
+        if let Some(look) = unclear {
+            self.unclear = Some(Unclear { look, carried });
+        }
         self.notice = Some(Notice {
             text,
             kind: NoticeKind::Error,
@@ -416,6 +549,10 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
     }
 
     fn ctrl_s() -> KeyEvent {
@@ -435,11 +572,16 @@ mod tests {
     }
 
     fn posts(compose: &mut Compose, body: &str) {
+        posts_with(compose, body, None);
+    }
+
+    fn posts_with(compose: &mut Compose, body: &str, recheck: Option<Seen>) {
         assert_eq!(
             compose.on_key(ctrl_s()),
             Next::Post(Effect::PostComment {
                 id: fixtures::id(7),
                 body: CommentText::parse(body).unwrap(),
+                recheck,
             })
         );
         assert!(compose.posting);
@@ -543,8 +685,11 @@ mod tests {
     fn a_refusal_keeps_the_text_and_a_retry_is_one_key() {
         let mut compose = typed("LGTM");
         posts(&mut compose, "LGTM");
-        compose.failed(&PostError::Refused("Unprocessable Entity: locked".into()));
-        assert!(!compose.posting && !compose.uncertain);
+        compose.failed(
+            &PostError::Refused("Unprocessable Entity: locked".into()),
+            Vec::new(),
+        );
+        assert!(!compose.posting && compose.unclear.is_none());
         assert_eq!(compose.editor.text(), "LGTM");
         assert!(compose.notice.clone().unwrap().text.contains("locked"));
         posts(&mut compose, "LGTM");
@@ -556,12 +701,59 @@ mod tests {
         compose.paste("\u{200B}");
         compose.on_key(ctrl_s());
         posts(&mut compose, "LGTM\u{200B}");
-        compose.failed(&PostError::Unknown("timed out".into()));
-        assert!(compose.uncertain);
+        compose.failed(&PostError::Unknown("timed out".into()), Vec::new());
+        assert!(compose.unclear.is_some());
         // Each question needs its own second Ctrl+S.
         asks(&mut compose, "may already be posted");
         asks(&mut compose, "hidden");
         posts(&mut compose, "LGTM\u{200B}");
+    }
+
+    fn unclear(arrival: Arrival) -> PostError {
+        PostError::Unclear {
+            reason: "timed out".into(),
+            arrival,
+        }
+    }
+
+    #[test]
+    fn what_a_look_found_decides_what_ctrl_s_and_ctrl_y_do() {
+        // Found: Ctrl+S asks, Ctrl+Y says it arrived.
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        compose.failed(&unclear(Arrival::Found), Vec::new());
+        asks(&mut compose, "already in the conversation");
+        assert_eq!(compose.on_key(ctrl('y')), Next::Arrived(Vec::new()));
+
+        // Not found yet: nothing to ask, nothing to take as posted, and
+        // posting again looks once more first.
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        compose.failed(&unclear(Arrival::NotFound(Seen::default())), Vec::new());
+        assert_eq!(compose.on_key(ctrl('y')), Next::Stay);
+        posts_with(&mut compose, "LGTM", Some(Seen::default()));
+
+        // Couldn't look: like found, but it only may be there.
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        compose.failed(
+            &unclear(Arrival::Unchecked("rate limited".into())),
+            Vec::new(),
+        );
+        asks(&mut compose, "may already be posted");
+        posts(&mut compose, "LGTM");
+    }
+
+    #[test]
+    fn a_clear_refusal_after_an_unclear_answer_leaves_it_unclear() {
+        let mut compose = typed("LGTM");
+        posts(&mut compose, "LGTM");
+        compose.failed(&unclear(Arrival::Found), Vec::new());
+        asks(&mut compose, "already in the conversation");
+        posts(&mut compose, "LGTM");
+        compose.failed(&PostError::RateLimited, Vec::new());
+        assert!(compose.unclear.is_some(), "the first one is still there");
+        asks(&mut compose, "already in the conversation");
     }
 
     // --- A review's summary ---
@@ -584,7 +776,8 @@ mod tests {
             compose.on_key(ctrl_s()),
             Next::Submit {
                 verdict: Verdict::Approve,
-                body: None
+                body: None,
+                recheck: None,
             }
         );
         assert!(
@@ -617,7 +810,7 @@ mod tests {
         let older = "fedcba9876543210fedcba9876543210fedcba98";
         let mut compose = reviewing(Verdict::Approve, Some(older));
         compose.paste("ok\u{202E}");
-        compose.failed(&PostError::Unknown("timed out".into()));
+        compose.failed(&PostError::Unknown("timed out".into()), Vec::new());
         assert!(
             compose
                 .notice

@@ -84,7 +84,7 @@ impl App {
             if [&screen.compose, &screen.draft_window, &screen.review]
                 .into_iter()
                 .flatten()
-                .any(|c| c.has_text()))
+                .any(super::compose::Compose::keeps))
     }
 
     /// Draft comments on every pull request.

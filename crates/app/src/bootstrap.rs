@@ -34,9 +34,8 @@ pub async fn wire(config: Config) -> anyhow::Result<Services> {
         .await
         .context("could not connect to GitHub")?;
 
-    let review = Arc::new(ReviewService::new(Arc::new(GithubReviews::new(
-        github.clone(),
-    ))));
+    let reviews = Arc::new(GithubReviews::new(github.clone()));
+    let review = Arc::new(ReviewService::new(reviews.clone(), reviews));
     let pull_requests = Arc::new(GithubPullRequests::new(github));
     let inbox =
         Arc::new(PullRequestService::new(pull_requests.clone()).with_favourites(config.favourites));

@@ -83,6 +83,28 @@ pub fn remove(
     }
 }
 
+/// Delete the drafts a review carried, as they were when it was sent: a
+/// draft changed since keeps its change, which isn't on GitHub.
+pub fn remove_carried(
+    drafts: &mut HashMap<PullRequestRef, ReviewDraft>,
+    id: &PullRequestRef,
+    carried: &[(revu_kernel::LineAnchor, revu_review::domain::CommentText)],
+) -> usize {
+    let Some(draft) = drafts.get(id) else {
+        return 0;
+    };
+    let gone: Vec<_> = draft
+        .comments()
+        .iter()
+        .filter(|c| carried.iter().any(|(a, b)| *a == c.anchor && *b == c.body))
+        .map(|c| c.id)
+        .collect();
+    for comment in &gone {
+        remove(drafts, id, *comment);
+    }
+    gone.len()
+}
+
 /// `Ctrl+S` in the draft window: keep the draft. `Ok` says what happened,
 /// `Err` why it wasn't kept, with the text left in the window.
 pub fn save(

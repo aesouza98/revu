@@ -1,7 +1,12 @@
 //! GitHub implementation of the outbound ports, one file per port:
-//! `gateway` posts reviews and comments.
+//! `gateway` posts reviews and comments, `lookup` reads what you posted.
 
 mod gateway;
+mod lookup;
+
+use std::sync::Arc;
+
+use tokio::sync::OnceCell;
 
 use revu_github::{GithubClient, GithubError};
 use revu_kernel::PullRequestRef;
@@ -11,11 +16,16 @@ use crate::domain::PostError;
 #[derive(Debug, Clone)]
 pub struct GithubReviews {
     client: GithubClient,
+    /// The token's login, once asked.
+    viewer: Arc<OnceCell<String>>,
 }
 
 impl GithubReviews {
     pub fn new(client: GithubClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            viewer: Arc::new(OnceCell::new()),
+        }
     }
 }
 
