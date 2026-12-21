@@ -277,14 +277,14 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | Global | `?` help · `Ctrl+C` quit (with an unsent comment or drafts, a second `Ctrl+C`) · `o` open in browser · `r` reload |
 | Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `q` quit (with drafts, a second `q`) |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` submit as comment · `C` conversation comment |
-| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text) · `d` delete draft comment · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
+| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line, or edit its draft (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text or changes) · `d` delete the line's draft · `D` delete all of the PR's drafts (both ask first) · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |
 | Compose modal | `Ctrl+S` post (asks first about hidden characters, or after no clear answer from GitHub) · `Esc` close, keeping the comment for `C` · `Ctrl+D` discard (asks first if there is text) · every other key edits; a paste is text. Leaving the pull request with a kept comment asks first |
 
 Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing. Drafts sit under their line
 while the pull request's head is the commit they were written on; after a refresh brings newer commits,
 they're listed at the top of their file instead (their lines may have moved), and new drafts wait,
-since a review comments on one commit. Drafts on a file the list no longer has (deleted, renamed, or
+since a review comments on one commit, until `D` deletes the old ones (or step 5 sends them). Drafts on a file the list no longer has (deleted, renamed, or
 past GitHub's cap) are listed at the top of every file, so none is out of sight. Draft text is drawn with `revu_editor::reveal`, hidden
 characters as `⟨U+XXXX⟩`, as the editor showed it.
 
