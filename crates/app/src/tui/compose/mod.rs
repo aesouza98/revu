@@ -5,8 +5,9 @@
 //! comment, so the pull request can be read (or checked, after no clear
 //! answer from GitHub) and `C` brings the comment back; `Ctrl+D` discards it.
 //!
-//! A draft on a line: `Ctrl+S` saves it, and nothing is sent. `Esc` closes
-//! the window, asking first if that would drop text.
+//! A draft on a line, new or being edited: `Ctrl+S` saves it, and nothing
+//! is sent. `Esc` closes the window, asking first if that would drop text
+//! or changes.
 //!
 //! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
 //! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
@@ -19,7 +20,7 @@ mod view;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_editor::Editor;
 use revu_kernel::{CommitSha, LineAnchor, PullRequestRef};
-use revu_review::domain::{CommentText, MAX_COMMENT_CHARS, PostError, TextError};
+use revu_review::domain::{CommentText, DraftId, MAX_COMMENT_CHARS, PostError, TextError};
 
 use super::msg::Effect;
 use super::view::format::thousands;
@@ -40,6 +41,9 @@ pub struct Compose {
     /// An earlier attempt got no clear answer, so it may be on GitHub.
     pub uncertain: bool,
     pub notice: Option<Notice>,
+    /// The text as it was when the window opened: closing loses nothing
+    /// while it's unchanged.
+    original: String,
     /// What the last key asked to confirm: the same key again goes ahead.
     armed: Option<Ask>,
     /// What this run of `Ctrl+S` presses has confirmed.
@@ -53,6 +57,8 @@ pub struct DraftLine {
     /// was picked on.
     pub commit: CommitSha,
     pub anchor: LineAnchor,
+    /// The draft being edited; `None` for a new one.
+    pub editing: Option<DraftId>,
 }
 
 /// A line under the editor.
@@ -108,17 +114,27 @@ impl Compose {
             posting: false,
             uncertain: false,
             notice: None,
+            original: String::new(),
             armed: None,
             confirmed: Vec::new(),
         }
     }
 
-    /// A draft on a line of the diff.
-    pub fn draft(target: PullRequestRef, line: DraftLine) -> Self {
-        Self {
+    /// A draft on a line of the diff, new or (with [`DraftLine::editing`])
+    /// to edit, starting from `text`.
+    pub fn draft(target: PullRequestRef, line: DraftLine, text: &str) -> Self {
+        let mut compose = Self {
             line: Some(line),
             ..Self::new(target)
-        }
+        };
+        compose.editor.set_text(text);
+        compose.original = compose.editor.text().to_owned();
+        compose
+    }
+
+    /// Whether the text differs from what the window opened with.
+    pub fn is_changed(&self) -> bool {
+        self.editor.text() != self.original
     }
 
     /// Whether closing would lose something.
@@ -135,11 +151,16 @@ impl Compose {
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
             KeyCode::Esc if self.line.is_some() => {
-                if !self.has_text() || armed == Some(Ask::Discard) {
+                if !self.is_changed() || armed == Some(Ask::Discard) {
                     return Next::Discard;
                 }
                 self.confirmed.clear();
-                self.ask(Ask::Discard, "Esc again to drop this draft.".into());
+                let what = if self.original.is_empty() {
+                    "Esc again to drop this draft."
+                } else {
+                    "Esc again to drop your changes; the draft stays as it was."
+                };
+                self.ask(Ask::Discard, what.into());
                 return Next::Stay;
             }
             KeyCode::Esc => {
@@ -198,6 +219,11 @@ impl Compose {
                 self.confirmed.clear();
                 self.notice = Some(Notice {
                     text: match error {
+                        TextError::Blank if self.line.is_some() => {
+                            "Nothing to save: the comment has no visible text. To delete a \
+                             draft, d on its line."
+                                .into()
+                        }
                         TextError::Blank => {
                             format!("Nothing to {verb}: the comment has no visible text.")
                         }

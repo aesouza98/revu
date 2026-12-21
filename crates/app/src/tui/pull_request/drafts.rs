@@ -1,5 +1,6 @@
-//! Draft comments on lines of the diff: starting one, and saving it. Drafts
-//! are kept by the app, per pull request, and nothing here sends them.
+//! Draft comments on lines of the diff: writing, editing and deleting them.
+//! Drafts are kept by the app, per pull request, and nothing here sends
+//! them.
 //!
 //! A review holds comments on one commit, so every draft of a pull request
 //! is on the commit its first one was written on.
@@ -8,39 +9,78 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
 use revu_kernel::PullRequestRef;
-use revu_review::domain::{CommentText, ReviewDraft};
+use revu_review::domain::{CommentText, DraftComment, ReviewDraft};
 
 use super::PullRequestScreen;
 use crate::tui::compose::{Compose, DraftLine};
 
-/// `c`: open the draft window on the line under the cursor. `Err` says
-/// why not, for the status bar.
+/// `c`: open the draft window on the line under the cursor, with the
+/// line's draft if it has one. `Err` says why not, for the status bar.
 pub fn start(screen: &mut PullRequestScreen, draft: Option<&ReviewDraft>) -> Result<(), String> {
+    let (anchor, existing) = at_cursor(screen, draft)?;
+    let Some(pr) = &screen.pull_request else {
+        return Err("The pull request is still loading.".into());
+    };
+    let line = DraftLine {
+        commit: pr.details.head_sha.clone(),
+        anchor,
+        editing: existing.map(|c| c.id),
+    };
+    let text = existing.map_or("", |c| c.body.as_str());
+    screen.draft_window = Some(Compose::draft(screen.id.clone(), line, text));
+    Ok(())
+}
+
+/// The line under the cursor, and your draft on it if there is one. `Err`
+/// when there is no line, or when your drafts are on an older commit: then
+/// the lines on screen aren't the ones they were written on.
+fn at_cursor<'a>(
+    screen: &PullRequestScreen,
+    draft: Option<&'a ReviewDraft>,
+) -> Result<(revu_kernel::LineAnchor, Option<&'a DraftComment>), String> {
     let Some(pr) = &screen.pull_request else {
         return Err("The pull request is still loading.".into());
     };
     let anchor = screen.cursor_anchor()?;
-    let head = &pr.details.head_sha;
-    if let Some(draft) = draft {
-        if draft.is_behind(head) {
-            return Err(format!(
-                "Your drafts are on commit {}, and this diff is a newer one: a review \
-                 comments on one commit.",
-                draft.commit().short()
-            ));
-        }
-        if draft.comments().iter().any(|c| c.anchor == anchor) {
-            return Err("This line has your draft already.".into());
+    let Some(draft) = draft else {
+        return Ok((anchor, None));
+    };
+    if draft.is_behind(&pr.details.head_sha) {
+        return Err(format!(
+            "Your drafts are on commit {}, older than this diff: a review comments on one \
+             commit. D deletes them.",
+            draft.commit().short()
+        ));
+    }
+    let existing = draft.comments().iter().find(|c| c.anchor == anchor);
+    Ok((anchor, existing))
+}
+
+/// `d`: your draft on the cursor's line, to delete: its id and where it is,
+/// for the question. `Err` says why there's none.
+pub fn to_delete(
+    screen: &PullRequestScreen,
+    draft: Option<&ReviewDraft>,
+) -> Result<(revu_review::domain::DraftId, String), String> {
+    match at_cursor(screen, draft)? {
+        (anchor, Some(comment)) => Ok((comment.id, revu_kernel::text::plain(&anchor.to_string()))),
+        (_, None) => Err("No draft of yours on this line.".into()),
+    }
+}
+
+/// Delete one draft. A pull request left without drafts has no draft
+/// review at all, so the next draft starts on the head of that moment.
+pub fn remove(
+    drafts: &mut HashMap<PullRequestRef, ReviewDraft>,
+    id: &PullRequestRef,
+    comment: revu_review::domain::DraftId,
+) {
+    if let Some(draft) = drafts.get_mut(id) {
+        draft.remove(comment);
+        if draft.is_empty() {
+            drafts.remove(id);
         }
     }
-    screen.draft_window = Some(Compose::draft(
-        screen.id.clone(),
-        DraftLine {
-            commit: head.clone(),
-            anchor,
-        },
-    ));
-    Ok(())
 }
 
 /// `Ctrl+S` in the draft window: keep the draft. `Ok` says what happened,
@@ -51,6 +91,15 @@ pub fn save(
     line: DraftLine,
     body: CommentText,
 ) -> Result<String, String> {
+    let place = revu_kernel::text::plain(&line.anchor.to_string());
+    if let Some(editing) = line.editing {
+        let edited = drafts.get_mut(id).is_some_and(|d| d.edit(editing, body));
+        return if edited {
+            Ok(format!("Draft on {place} saved, not sent yet."))
+        } else {
+            Err("This draft was deleted meanwhile.".into())
+        };
+    }
     let draft = match drafts.entry(id.clone()) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => entry
@@ -67,12 +116,8 @@ pub fn save(
     if draft.comments().iter().any(|c| c.anchor == line.anchor) {
         return Err("This line has your draft already.".into());
     }
-    let saved = format!(
-        "Draft saved on {}, not sent yet.",
-        revu_kernel::text::plain(&line.anchor.to_string())
-    );
     draft.add(line.anchor, body);
-    Ok(saved)
+    Ok(format!("Draft saved on {place}, not sent yet."))
 }
 
 #[cfg(test)]
@@ -165,19 +210,108 @@ mod tests {
     }
 
     #[test]
-    fn a_line_takes_one_draft() {
+    fn c_on_a_line_with_a_draft_edits_it() {
         let mut app = saved(3, "one");
         press(&mut app, KeyCode::Char('c'));
+        let window = pr_screen(&mut app).draft_window.as_ref().unwrap();
+        assert_eq!(window.editor.text(), "one");
+        type_text(&mut app, " more");
+        assert_eq!(ctrl(&mut app, 's'), []);
+        let draft = &app.drafts[&fixtures::id(42)];
+        assert_eq!(draft.comments().len(), 1);
+        assert_eq!(draft.comments()[0].body.as_str(), "one more");
+        assert_eq!(
+            status(&app),
+            "Draft on src/limits.rs:13 saved, not sent yet."
+        );
+    }
+
+    #[test]
+    fn esc_asks_only_when_an_edit_changed_something() {
+        let mut app = saved(3, "one");
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Esc);
+        assert!(
+            pr_screen(&mut app).draft_window.is_none(),
+            "unchanged: closes"
+        );
+
+        press(&mut app, KeyCode::Char('c'));
+        type_text(&mut app, "!");
+        press(&mut app, KeyCode::Esc);
+        let notice = pr_screen(&mut app)
+            .draft_window
+            .as_ref()
+            .unwrap()
+            .notice
+            .clone();
+        assert!(notice.unwrap().text.contains("drop your changes"));
+        press(&mut app, KeyCode::Esc);
         assert!(pr_screen(&mut app).draft_window.is_none());
-        assert_eq!(status(&app), "This line has your draft already.");
-        // Another line is fine.
+        assert_eq!(
+            app.drafts[&fixtures::id(42)].comments()[0].body.as_str(),
+            "one"
+        );
+    }
+
+    #[test]
+    fn emptying_a_draft_points_to_d() {
+        let mut app = saved(3, "one");
+        press(&mut app, KeyCode::Char('c'));
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Backspace);
+        ctrl(&mut app, 's');
+        let notice = pr_screen(&mut app)
+            .draft_window
+            .as_ref()
+            .unwrap()
+            .notice
+            .clone();
+        assert!(notice.unwrap().text.contains("d on its line"));
+        assert_eq!(
+            app.drafts[&fixtures::id(42)].comments()[0].body.as_str(),
+            "one"
+        );
+    }
+
+    #[test]
+    fn d_deletes_the_lines_draft_after_asking() {
+        let mut app = saved(3, "one");
         press(&mut app, KeyCode::Char('j'));
         press(&mut app, KeyCode::Char('c'));
         type_text(&mut app, "two");
         ctrl(&mut app, 's');
-        assert_eq!(anchors(&app).len(), 2);
+
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(
+            status(&app),
+            "d again to delete your draft on src/limits.rs:14."
+        );
+        // Another key takes the question back.
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(
+            status(&app),
+            "d again to delete your draft on src/limits.rs:13."
+        );
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(status(&app), "Draft on src/limits.rs:13 deleted.");
+        assert_eq!(anchors(&app), [anchor(14, DiffSide::Right)]);
+
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(status(&app), "No draft of yours on this line.");
     }
 
+    #[test]
+    fn deleting_the_last_draft_leaves_nothing_to_lose() {
+        let mut app = saved(3, "one");
+        press(&mut app, KeyCode::Char('d'));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.drafts.is_empty(), "no empty draft review is kept");
+        ctrl(&mut app, 'c');
+        assert!(app.should_quit, "nothing to ask about");
+    }
     #[test]
     fn esc_asks_before_dropping_a_draft_being_written() {
         let mut app = on_row(3);
@@ -247,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn after_a_newer_commit_new_drafts_wait() {
+    fn after_a_newer_commit_new_drafts_wait_until_d_clears_the_old() {
         let mut app = saved(3, "nit");
         press(&mut app, KeyCode::Char('r'));
         let mut newer = fixtures::with_files(42);
@@ -268,7 +402,61 @@ mod tests {
             "{}",
             status(&app)
         );
+        assert!(status(&app).contains("D deletes them"), "{}", status(&app));
+        // d can't reach it: the line on screen isn't the one it's on.
+        press(&mut app, KeyCode::Char('d'));
+        assert!(
+            status(&app).contains("on commit 0123456"),
+            "{}",
+            status(&app)
+        );
         assert_eq!(anchors(&app).len(), 1, "the draft is kept");
+
+        press(&mut app, KeyCode::Char('D'));
+        assert_eq!(
+            status(&app),
+            "D again to delete your draft on this pull request."
+        );
+        press(&mut app, KeyCode::Char('D'));
+        assert!(app.drafts.is_empty());
+        // Now a draft starts on the new head.
+        press(&mut app, KeyCode::Char('c'));
+        type_text(&mut app, "fresh");
+        ctrl(&mut app, 's');
+        assert_eq!(
+            app.drafts[&fixtures::id(42)].commit().as_str(),
+            "fedcba9876543210fedcba9876543210fedcba98"
+        );
+    }
+
+    #[test]
+    fn capital_d_asks_and_names_how_many() {
+        let mut app = saved(3, "one");
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('c'));
+        type_text(&mut app, "two");
+        ctrl(&mut app, 's');
+        press(&mut app, KeyCode::Char('D'));
+        assert_eq!(
+            status(&app),
+            "D again to delete all 2 of your drafts on this pull request."
+        );
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('D'));
+        assert_eq!(anchors(&app).len(), 2, "taken back by j");
+        press(&mut app, KeyCode::Char('D'));
+        assert!(app.drafts.is_empty());
+        press(&mut app, KeyCode::Char('D'));
+        assert_eq!(status(&app), "No drafts of yours on this pull request.");
+    }
+
+    #[test]
+    fn ctrl_d_still_scrolls_half_a_page() {
+        let mut app = saved(3, "one");
+        pr_screen(&mut app).files.height.set(4);
+        ctrl(&mut app, 'd');
+        assert_eq!(anchors(&app).len(), 1);
+        assert_eq!(pr_screen(&mut app).files.cursor, 5);
     }
 
     #[test]
@@ -301,5 +489,9 @@ mod tests {
         type_text(&mut app, "nit");
         ctrl(&mut app, 's');
         assert!(shown(&app).contains("your draft · not sent yet"));
+        // And goes when deleted.
+        press(&mut app, KeyCode::Char('d'));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(!shown(&app).contains("your draft"));
     }
 }

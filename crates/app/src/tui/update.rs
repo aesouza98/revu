@@ -135,6 +135,47 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 }
                 Vec::new()
             }
+            KeyCode::Char('d')
+                if screen.tab == PullRequestTab::Files
+                    && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                match drafts::to_delete(screen, app.drafts.get(&screen.id)) {
+                    Ok((comment, place)) if armed == Some(Confirm::DeleteDraft) => {
+                        drafts::remove(&mut app.drafts, &screen.id, comment);
+                        *screen.files.layout.get_mut() = None;
+                        app.status = Some(Status::info(format!("Draft on {place} deleted.")));
+                    }
+                    Ok((_, place)) => {
+                        app.armed = Some(Confirm::DeleteDraft);
+                        app.status = Some(Status::error(format!(
+                            "d again to delete your draft on {place}."
+                        )));
+                    }
+                    Err(why) => app.status = Some(Status::error(why)),
+                }
+                Vec::new()
+            }
+            KeyCode::Char('D') if screen.tab == PullRequestTab::Files => {
+                let count = app.drafts.get(&screen.id).map_or(0, |d| d.comments().len());
+                if count == 0 {
+                    app.status = Some(Status::error("No drafts of yours on this pull request."));
+                } else if armed == Some(Confirm::DeleteAllDrafts) {
+                    app.drafts.remove(&screen.id);
+                    *screen.files.layout.get_mut() = None;
+                    app.status = Some(Status::info("Drafts deleted."));
+                } else {
+                    app.armed = Some(Confirm::DeleteAllDrafts);
+                    let what = if count == 1 {
+                        "your draft".to_owned()
+                    } else {
+                        format!("all {count} of your drafts")
+                    };
+                    app.status = Some(Status::error(format!(
+                        "D again to delete {what} on this pull request."
+                    )));
+                }
+                Vec::new()
+            }
             KeyCode::Char('q') | KeyCode::Esc => {
                 // A kept comment belongs to this pull request: leaving
                 // drops it, so that asks first. Drafts stay.

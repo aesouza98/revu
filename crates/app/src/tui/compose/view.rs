@@ -20,6 +20,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     // the comment goes. Both are validated: no free text there. A draft's
     // path comes from the pull request, so it is cleaned.
     let (title, keys) = match &compose.line {
+        Some(line) if line.editing.is_some() => (
+            format!(" Your draft on {} ", plain(&line.anchor.to_string())),
+            " Ctrl+S save changes (not sent yet) · Esc cancel ".to_owned(),
+        ),
         Some(line) => (
             format!(" Comment on {} ", plain(&line.anchor.to_string())),
             " Ctrl+S save draft (not sent yet) · Esc cancel ".to_owned(),
@@ -144,14 +148,45 @@ mod tests {
                 line: 13,
                 side: revu_kernel::DiffSide::Left,
             },
+            editing: None,
         };
-        let compose = Compose::draft(fixtures::id(7), line);
+        let compose = Compose::draft(fixtures::id(7), line, "");
         let buffer = render(&compose);
         hostile::assert_safe(&buffer, &["«path»"]);
         let shown = screen(&buffer);
         assert!(shown.contains(":13 (old)"), "{shown}");
         assert!(
             shown.contains("Ctrl+S save draft (not sent yet)"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn an_edit_window_says_it_edits_your_draft() {
+        use revu_review::domain::{CommentText, ReviewDraft};
+
+        let commit = revu_kernel::CommitSha::new("0123456789abcdef0123456789abcdef01234567");
+        let anchor = revu_kernel::LineAnchor {
+            path: "src/limits.rs".into(),
+            line: 13,
+            side: revu_kernel::DiffSide::Right,
+        };
+        let mut draft = ReviewDraft::new(fixtures::id(7), commit.clone().unwrap()).unwrap();
+        let id = draft.add(anchor.clone(), CommentText::parse("Use a const?").unwrap());
+        let line = crate::tui::compose::DraftLine {
+            commit: commit.unwrap(),
+            anchor,
+            editing: Some(id),
+        };
+        let shown = screen(&render(&Compose::draft(
+            fixtures::id(7),
+            line,
+            "Use a const?",
+        )));
+        assert!(shown.contains("Your draft on src/limits.rs:13"), "{shown}");
+        assert!(shown.contains("Use a const?"), "{shown}");
+        assert!(
+            shown.contains("Ctrl+S save changes (not sent yet)"),
             "{shown}"
         );
     }
