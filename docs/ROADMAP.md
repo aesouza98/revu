@@ -18,7 +18,8 @@ clean, plus something runnable or demonstrable.
 - [x] `app` crate: composition root, file logging, `--help` / `--version`
 - [x] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal, open in browser
 - [x] inbox CI column: the head commit's check rollup (passed / failed / running)
-- [x] sort menu (`s`): sort the inbox by any column but CI, either way; drafts stay last
+- [x] sort menu (`s`): sort the inbox by any column but CI, either way; drafts stay last;
+      `Ctrl+S` saves the sort as the default (`[pr_list]` in the config file)
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request
