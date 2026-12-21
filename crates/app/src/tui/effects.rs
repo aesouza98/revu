@@ -82,7 +82,7 @@ impl EffectRunner {
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     let id = review.pull_request().clone();
-                    let (verdict, comments) = (review.verdict(), review.comments().len());
+                    let (verdict, comments) = (review.verdict(), review.comments().to_vec());
                     let result = service.submit(review).await;
                     if let Err(error) = &result {
                         tracing::warn!(%id, %error, "sending a review failed");

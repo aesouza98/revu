@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use revu_review::domain::{PostError, Verdict};
+use revu_review::domain::{CommentText, PostError, Verdict};
 
 use super::app::{App, Confirm, Screen, Status};
 use super::compose::{Compose, Next, Purpose};
@@ -118,6 +118,31 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 Vec::new()
             }
             Next::Post(effect) => vec![effect],
+            Next::Arrived(carried) => {
+                let id = screen.id.clone();
+                if reviewing {
+                    let cleared = drafts::remove_carried(&mut app.drafts, &id, &carried);
+                    screen.review = None;
+                    *screen.files.layout.get_mut() = None;
+                    app.status = Some(Status::info(match cleared {
+                        0 => format!("Taken as sent: the review on {id} is closed."),
+                        1 => format!(
+                            "Taken as sent: the review on {id} is closed, and the draft it \
+                             carried is cleared."
+                        ),
+                        n => format!(
+                            "Taken as sent: the review on {id} is closed, and the {n} drafts \
+                             it carried are cleared."
+                        ),
+                    }));
+                } else {
+                    screen.compose = None;
+                    app.status = Some(Status::info(format!(
+                        "Taken as posted: the comment on {id} is closed."
+                    )));
+                }
+                screen.reload()
+            }
             Next::Save { line, body } => {
                 match drafts::save(&mut app.drafts, &screen.id, line, body) {
                     Ok(saved) => {
@@ -218,8 +243,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             KeyCode::Char('q') | KeyCode::Esc => {
                 // A kept comment belongs to this pull request: leaving
                 // drops it, so that asks first. Drafts stay.
-                let has_text = |w: &Option<Compose>| w.as_ref().is_some_and(|w| w.has_text());
-                let (comment, summary) = (has_text(&screen.compose), has_text(&screen.review));
+                let keeps = |w: &Option<Compose>| w.as_ref().is_some_and(Compose::keeps);
+                let (comment, summary) = (keeps(&screen.compose), keeps(&screen.review));
+                let bare = screen.review.as_ref().is_some_and(|w| !w.has_text());
                 if armed == Some(Confirm::Leave) || !(comment || summary) {
                     app.screen = Screen::Inbox;
                 } else {
@@ -228,6 +254,10 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                         (true, true) => {
                             "Your comment and review summary aren't sent: q again to leave and \
                              lose them, or C or a, x, s to go back to them."
+                        }
+                        (false, true) if bare => {
+                            "Your review got no clear answer from GitHub: q again to leave and \
+                             forget that, or a, x or s to go back to it."
                         }
                         (false, true) => {
                             "Your review summary isn't sent: q again to leave and lose it, or \
@@ -271,7 +301,7 @@ fn comment_posted(
         Err(error) => {
             let reload = error.may_have_posted();
             if let Some(compose) = &mut screen.compose {
-                compose.failed(&error);
+                compose.failed(&error, Vec::new());
             }
             if reload { screen.reload() } else { Vec::new() }
         }
@@ -287,7 +317,7 @@ fn review_submitted(
     app: &mut App,
     id: revu_kernel::PullRequestRef,
     verdict: Verdict,
-    comments: usize,
+    comments: Vec<(revu_kernel::LineAnchor, CommentText)>,
     result: Result<(), PostError>,
 ) -> Vec<Effect> {
     if result.is_ok() {
@@ -300,7 +330,7 @@ fn review_submitted(
     };
     let Some(screen) = shown else {
         app.status = Some(match &result {
-            Ok(()) => Status::info(review::sent(&id, verdict, comments)),
+            Ok(()) => Status::info(review::sent(&id, verdict, comments.len())),
             Err(error) => Status::error(format!("Review on {id} not sent: {error}")),
         });
         return Vec::new();
@@ -309,13 +339,13 @@ fn review_submitted(
         Ok(()) => {
             screen.review = None;
             *screen.files.layout.get_mut() = None;
-            app.status = Some(Status::info(review::sent(&id, verdict, comments)));
+            app.status = Some(Status::info(review::sent(&id, verdict, comments.len())));
             screen.reload()
         }
         Err(error) => {
             let reload = error.may_have_posted();
             if let Some(window) = &mut screen.review {
-                window.failed(&error);
+                window.failed(&error, comments);
             }
             if reload { screen.reload() } else { Vec::new() }
         }
@@ -578,6 +608,30 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_y_takes_a_comment_found_after_no_clear_answer_as_posted() {
+        let mut app = composing("LGTM");
+        ctrl(&mut app, 's');
+        answer(
+            &mut app,
+            Err(PostError::Unclear {
+                reason: "timed out".into(),
+                arrival: revu_review::domain::Arrival::Found,
+            }),
+        );
+        assert_eq!(text(&mut app), "LGTM", "nothing is decided for you");
+        loaded(&mut app, 42, Ok(42));
+        assert_eq!(
+            ctrl(&mut app, 'y'),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert!(pr_screen(&mut app).compose.is_none());
+        assert_eq!(
+            app.status.as_ref().unwrap().text,
+            "Taken as posted: the comment on acme/api#42 is closed."
+        );
+    }
+
+    #[test]
     fn no_clear_answer_reloads_to_check_and_keeps_the_text() {
         let mut app = composing("LGTM");
         ctrl(&mut app, 's');
@@ -600,14 +654,14 @@ mod tests {
         press(&mut app, KeyCode::Char('C'));
         assert_eq!(text(&mut app), "LGTM");
         let compose = pr_screen(&mut app).compose.as_ref().unwrap();
-        assert!(compose.open && compose.uncertain);
+        assert!(compose.open && compose.unclear.is_some());
         assert!(
             compose
                 .notice
                 .as_ref()
                 .unwrap()
                 .text
-                .contains("no clear answer")
+                .contains("No clear answer")
         );
         assert_eq!(ctrl(&mut app, 's'), []);
         assert_eq!(ctrl(&mut app, 's').len(), 1);

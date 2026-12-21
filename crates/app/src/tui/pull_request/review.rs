@@ -116,6 +116,8 @@ mod tests {
     use revu_kernel::CommitSha;
     use revu_review::domain::{PostError, ReviewSubmission, Verdict};
 
+    use revu_review::domain::Arrival;
+
     use crate::tui::app::{App, Screen};
     use crate::tui::fixtures::{self, files_app, pr_screen, press};
     use crate::tui::msg::{Effect, Msg};
@@ -156,16 +158,31 @@ mod tests {
         }
     }
 
+    /// GitHub's answer to the review just sent, with the drafts it carried:
+    /// all of them, as they are now.
     fn answer(app: &mut App, result: Result<(), PostError>) -> Vec<Effect> {
+        let comments = app.drafts.get(&fixtures::id(42)).map_or(Vec::new(), |d| {
+            d.comments()
+                .iter()
+                .map(|c| (c.anchor.clone(), c.body.clone()))
+                .collect()
+        });
         update(
             app,
             Msg::ReviewSubmitted {
                 id: fixtures::id(42),
                 verdict: Verdict::Approve,
-                comments: 1,
+                comments,
                 result,
             },
         )
+    }
+
+    fn unclear(arrival: Arrival) -> Result<(), PostError> {
+        Err(PostError::Unclear {
+            reason: "timed out".into(),
+            arrival,
+        })
     }
 
     fn notice(app: &mut App) -> String {
@@ -268,15 +285,117 @@ mod tests {
     }
 
     #[test]
-    fn no_clear_answer_keeps_everything_reloads_and_asks_before_sending_again() {
+    fn found_after_no_clear_answer_you_decide_and_ctrl_y_clears_what_it_carried() {
         let mut app = with_draft();
         press(&mut app, KeyCode::Char('a'));
         ctrl(&mut app, 's');
         assert_eq!(
-            answer(&mut app, Err(PostError::Unknown("timed out".into()))),
+            answer(&mut app, unclear(Arrival::Found)),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert_eq!(app.drafts.len(), 1, "nothing is decided for you");
+        assert!(
+            notice(&mut app).starts_with("Your review is on the pull request"),
+            "{}",
+            notice(&mut app)
+        );
+
+        // The reload it asked for arrives.
+        update(
+            &mut app,
+            Msg::PullRequestLoaded {
+                id: fixtures::id(42),
+                result: Ok(Box::new(fixtures::with_files(42))),
+            },
+        );
+
+        // A draft written after the attempt didn't go with it.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('c'));
+        type_text(&mut app, "later");
+        ctrl(&mut app, 's');
+        assert_eq!(app.drafts[&fixtures::id(42)].comments().len(), 2);
+
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(
+            ctrl(&mut app, 'y'),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert!(pr_screen(&mut app).review.is_none());
+        let left = app.drafts[&fixtures::id(42)].comments();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].body.as_str(), "later");
+        assert_eq!(
+            status(&app),
+            "Taken as sent: the review on acme/api#42 is closed, and the draft it carried is \
+             cleared."
+        );
+    }
+
+    #[test]
+    fn found_after_no_clear_answer_sending_again_asks_first() {
+        let mut app = with_draft();
+        press(&mut app, KeyCode::Char('a'));
+        ctrl(&mut app, 's');
+        answer(&mut app, unclear(Arrival::Found));
+        assert_eq!(ctrl(&mut app, 's'), []);
+        assert!(notice(&mut app).contains("sends it a second time"));
+        sent(ctrl(&mut app, 's'));
+    }
+
+    #[test]
+    fn not_found_after_no_clear_answer_one_ctrl_s_sends_it_again() {
+        let mut app = with_draft();
+        press(&mut app, KeyCode::Char('a'));
+        ctrl(&mut app, 's');
+        answer(&mut app, unclear(Arrival::NotFound));
+        assert!(
+            notice(&mut app).starts_with("Your review isn't on the pull request: it didn't arrive"),
+            "{}",
+            notice(&mut app)
+        );
+        assert_eq!(ctrl(&mut app, 'y'), [], "nothing to take as sent");
+        assert_eq!(app.drafts.len(), 1);
+        sent(ctrl(&mut app, 's'));
+    }
+
+    #[test]
+    fn a_bare_approval_with_an_unclear_answer_is_kept_and_still_asks() {
+        let mut app = with_draft();
+        press(&mut app, KeyCode::Char('a'));
+        ctrl(&mut app, 's');
+        answer(&mut app, unclear(Arrival::Found));
+        // No summary, but Esc keeps the window: dropping it would forget
+        // that the review may be on GitHub already.
+        press(&mut app, KeyCode::Esc);
+        assert!(pr_screen(&mut app).review.is_some());
+        press(&mut app, KeyCode::Char('a'));
+        assert_eq!(ctrl(&mut app, 's'), []);
+        assert!(notice(&mut app).contains("sends it a second time"));
+
+        // Leaving asks, and says what would be forgotten.
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::PullRequest(_)));
+        assert!(
+            status(&app).contains("no clear answer from GitHub"),
+            "{}",
+            status(&app)
+        );
+    }
+
+    #[test]
+    fn unchecked_after_no_clear_answer_keeps_everything_and_asks_before_sending_again() {
+        let mut app = with_draft();
+        press(&mut app, KeyCode::Char('a'));
+        ctrl(&mut app, 's');
+        assert_eq!(
+            answer(&mut app, unclear(Arrival::Unchecked("rate limited".into()))),
             [Effect::LoadPullRequest(fixtures::id(42))]
         );
         assert_eq!(app.drafts.len(), 1);
+        assert!(notice(&mut app).contains("The check: rate limited"));
         assert_eq!(ctrl(&mut app, 's'), []);
         assert!(notice(&mut app).contains("may already be sent"));
         sent(ctrl(&mut app, 's'));

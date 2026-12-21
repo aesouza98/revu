@@ -1,5 +1,5 @@
 use crossterm::event::KeyEvent;
-use revu_kernel::{PullRequestRef, WebUrl};
+use revu_kernel::{LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxPage, InboxSort, PullRequest};
 use revu_review::domain::{CommentText, PostError, ReviewSubmission, Verdict};
 
@@ -25,8 +25,8 @@ pub enum Msg {
     ReviewSubmitted {
         id: PullRequestRef,
         verdict: Verdict,
-        /// Inline comments it carried.
-        comments: usize,
+        /// The inline comments it carried.
+        comments: Vec<(LineAnchor, CommentText)>,
         result: Result<(), PostError>,
     },
     /// The PR list's sort was saved as the default: the file written, or
