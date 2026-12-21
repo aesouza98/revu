@@ -1,9 +1,12 @@
 //! Why something couldn't be posted.
 
+use super::posted::Arrival;
+
 /// A failed attempt to post a review or a comment. Each case says whether
-/// anything may have been posted: only [`PostError::Unknown`] leaves that
-/// open, and then the screen must reload and look before offering a retry,
-/// or the review could be posted twice.
+/// anything may have been posted: [`PostError::Unknown`] and
+/// [`PostError::Unclear`] leave that open, and then the person must see
+/// what is on the pull request before sending again, or it could be posted
+/// twice.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PostError {
     /// Missing or rejected credentials. Nothing was posted.
@@ -25,6 +28,11 @@ pub enum PostError {
         "no clear answer from GitHub ({0}); it may have been posted, so reload and check before trying again"
     )]
     Unknown(String),
+    /// No clear answer, and then a look at the pull request: what it
+    /// found. The service turns the gateway's [`PostError::Unknown`] into
+    /// this.
+    #[error("no clear answer from GitHub ({reason}), {arrival}")]
+    Unclear { reason: String, arrival: Arrival },
     /// It failed before reaching the code host. Nothing was posted.
     #[error("{0}")]
     Failed(String),
@@ -33,6 +41,6 @@ pub enum PostError {
 impl PostError {
     /// Whether it may have been posted after all.
     pub fn may_have_posted(&self) -> bool {
-        matches!(self, Self::Unknown(_))
+        matches!(self, Self::Unknown(_) | Self::Unclear { .. })
     }
 }
