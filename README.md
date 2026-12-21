@@ -62,7 +62,7 @@ The PR list starts sorted by age, youngest first. To start with another sort, pi
 
 ```toml
 [pr_list]
-sort = "review"       # pull-request, title, author, changes, review or age
+sort = "review"       # pull-request, title, author, changes, ci, review or age
 order = "descending"  # optional: ascending if left out
 ```
 
