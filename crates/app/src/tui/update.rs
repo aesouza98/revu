@@ -110,9 +110,11 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 screen.review = None;
                 Vec::new()
             }
-            Next::Submit { verdict, body } => {
-                review::submit(screen, app.drafts.get(&screen.id), verdict, body)
-            }
+            Next::Submit {
+                verdict,
+                body,
+                recheck,
+            } => review::submit(screen, app.drafts.get(&screen.id), verdict, body, recheck),
             Next::Discard => {
                 screen.compose = None;
                 Vec::new()
@@ -581,6 +583,7 @@ mod tests {
             [Effect::PostComment {
                 id: fixtures::id(42),
                 body: CommentText::parse("LGTM").unwrap(),
+                recheck: None,
             }]
         );
         assert_eq!(

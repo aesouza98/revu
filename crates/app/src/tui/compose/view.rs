@@ -9,7 +9,7 @@ use revu_editor::{EditorView, reveal};
 use revu_review::domain::{ReviewDraft, Verdict};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Compose, NoticeKind, Purpose, ReviewContext};
+use super::{Compose, Look, NoticeKind, Purpose, ReviewContext};
 use crate::tui::app::App;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, centered, spinner};
@@ -34,10 +34,18 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
             Verdict::Comment => format!(" Review {target}: comment "),
         },
     };
+    let missing = compose
+        .unclear
+        .as_ref()
+        .is_some_and(|u| matches!(u.look, Look::Missing(_)));
     let keys = match &compose.purpose {
         _ if compose.posting => format!(" {} sending… ", spinner(app)),
         // The notice that explains it goes at the first key typed: the keys
         // stay.
+        Purpose::Review(_) if missing => {
+            " Ctrl+S look again, then send · Esc close (kept) ".to_owned()
+        }
+        _ if missing => " Ctrl+S look again, then post · Esc close (kept) ".to_owned(),
         Purpose::Review(_) if compose.unclear.is_some() => {
             " Ctrl+Y it arrived · Ctrl+S send again · Esc close (kept) ".to_owned()
         }
@@ -243,7 +251,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
-    use revu_review::domain::{Arrival, PostError};
+    use revu_review::domain::{Arrival, PostError, Seen};
 
     use super::*;
     use crate::tui::compose::ReviewContext;
@@ -306,7 +314,7 @@ mod tests {
     fn what_a_look_found_is_shown_whole_and_cleaned() {
         for arrival in [
             Arrival::Found,
-            Arrival::NotFound,
+            Arrival::NotFound(Seen::default()),
             Arrival::Unchecked(
                 "rate limited; nothing was posted, try again in a few minutes".into(),
             ),
@@ -326,9 +334,11 @@ mod tests {
                 .unwrap();
             let buffer = terminal.backend().buffer().clone();
             hostile::assert_safe(&buffer, &["«reason»"]);
-            let keys = matches!(arrival, Arrival::NotFound)
-                .then_some("Ctrl+S send to acme/api#7")
-                .unwrap_or("Ctrl+Y it arrived · Ctrl+S send again");
+            let keys = if matches!(arrival, Arrival::NotFound(_)) {
+                "Ctrl+S look again, then send"
+            } else {
+                "Ctrl+Y it arrived · Ctrl+S send again"
+            };
             let wide = screen(&render(&compose));
             assert!(wide.contains(keys), "{arrival:?}: {wide}");
             let shown: String = screen(&buffer)
@@ -336,7 +346,7 @@ mod tests {
                 .filter(|c| !c.is_whitespace() && *c != '│')
                 .collect();
             let last = match arrival {
-                Arrival::NotFound => "Ctrl+Ssendsitagain.",
+                Arrival::NotFound(_) => "onlyifitstillisn'tthere.",
                 Arrival::Found => "senditagainanyway.",
                 Arrival::Unchecked(_) => "Ctrl+Stwicetosenditagain.",
             };

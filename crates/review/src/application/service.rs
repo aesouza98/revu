@@ -5,7 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use crate::domain::{Arrival, CommentText, PostError, ReviewSubmission, new_ids};
+use crate::domain::{Arrival, CommentText, PostError, ReviewSubmission, Seen, new_ids};
 use crate::port::inbound::ReviewCommands;
 use crate::port::outbound::{PostedLookup, ReviewGateway};
 
@@ -42,21 +42,13 @@ impl ReviewService {
     }
 
     /// Whether `review` is among your reviews now and wasn't among `before`.
-    async fn find_review(
-        &self,
-        review: &ReviewSubmission,
-        before: Result<Vec<u64>, PostError>,
-    ) -> Arrival {
-        let Ok(before) = before else {
-            return Arrival::Unchecked("your reviews couldn't be listed before sending".into());
-        };
-        tokio::time::sleep(self.settle).await;
+    async fn find_review(&self, review: &ReviewSubmission, before: &[u64]) -> Arrival {
         let pr = review.pull_request();
         let after = match self.lookup.my_reviews(pr).await {
             Ok(after) => after,
             Err(error) => return Arrival::Unchecked(error.to_string()),
         };
-        let new = new_ids(&before, after.iter().map(|r| r.id));
+        let new = new_ids(before, after.iter().map(|r| r.id));
         let expected = review.comments().len();
         for posted in after.iter().filter(|r| new.contains(&r.id)) {
             // The cheap checks first: a count costs a request.
@@ -69,7 +61,7 @@ impl ReviewService {
                 Err(error) => return Arrival::Unchecked(error.to_string()),
             }
         }
-        Arrival::NotFound
+        Arrival::NotFound(Seen(before.to_vec()))
     }
 
     /// Whether `body` is among your comments now and wasn't among `before`.
@@ -77,27 +69,35 @@ impl ReviewService {
         &self,
         pull_request: &PullRequestRef,
         body: &CommentText,
-        before: Result<Vec<u64>, PostError>,
+        before: &[u64],
     ) -> Arrival {
-        let Ok(before) = before else {
-            return Arrival::Unchecked("your comments couldn't be listed before sending".into());
-        };
-        tokio::time::sleep(self.settle).await;
         let after = match self.lookup.my_comments(pull_request).await {
             Ok(after) => after,
             Err(error) => return Arrival::Unchecked(error.to_string()),
         };
-        let new = new_ids(&before, after.iter().map(|c| c.id));
+        let new = new_ids(before, after.iter().map(|c| c.id));
         if after
             .iter()
             .any(|c| new.contains(&c.id) && body.is_posted_as(c))
         {
             Arrival::Found
         } else {
-            Arrival::NotFound
+            Arrival::NotFound(Seen(before.to_vec()))
         }
     }
+
+    /// After no clear answer: wait for GitHub to list it, then look.
+    async fn look(&self, before: Option<&[u64]>, find: impl Future<Output = Arrival>) -> Arrival {
+        if before.is_none() {
+            return Arrival::Unchecked("what was there before couldn't be listed".into());
+        }
+        tokio::time::sleep(self.settle).await;
+        find.await
+    }
 }
+
+/// The answer when a look before sending again finds the first attempt.
+const ARRIVED_LATE: &str = "the first attempt arrived after the look";
 
 impl fmt::Debug for ReviewService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -107,26 +107,45 @@ impl fmt::Debug for ReviewService {
 
 #[async_trait]
 impl ReviewCommands for ReviewService {
-    async fn submit(&self, review: ReviewSubmission) -> Result<(), PostError> {
+    async fn submit(
+        &self,
+        review: ReviewSubmission,
+        recheck: Option<Seen>,
+    ) -> Result<(), PostError> {
         tracing::info!(
             pull_request = %review.pull_request(),
             verdict = ?review.verdict(),
             comments = review.comments().len(),
+            recheck = recheck.is_some(),
             "submitting a review"
         );
-        // Noted first, to tell afterwards what is new. If it fails, the
-        // review is sent all the same: only an unclear answer would need it.
-        let before = self
-            .lookup
-            .my_reviews(review.pull_request())
-            .await
-            .map(|reviews| reviews.iter().map(|r| r.id).collect());
-        if let Err(error) = &before {
-            tracing::warn!(%error, "couldn't list your reviews before sending");
-        }
+        let before = match recheck {
+            // Looked once and not found: it may have arrived since.
+            Some(Seen(before)) => match self.find_review(&review, &before).await {
+                Arrival::NotFound(_) => Some(before),
+                arrival => {
+                    return Err(PostError::Unclear {
+                        reason: ARRIVED_LATE.into(),
+                        arrival,
+                    });
+                }
+            },
+            // Noted first, to tell afterwards what is new. If it fails, the
+            // review is sent all the same: only an unclear answer needs it.
+            None => match self.lookup.my_reviews(review.pull_request()).await {
+                Ok(reviews) => Some(reviews.iter().map(|r| r.id).collect()),
+                Err(error) => {
+                    tracing::warn!(%error, "couldn't list your reviews before sending");
+                    None
+                }
+            },
+        };
         match self.gateway.submit(&review).await {
             Err(PostError::Unknown(reason)) => {
-                let arrival = self.find_review(&review, before).await;
+                let before = before.as_deref();
+                let arrival = self
+                    .look(before, self.find_review(&review, before.unwrap_or(&[])))
+                    .await;
                 tracing::info!(%arrival, "looked for a review after no clear answer");
                 Err(PostError::Unclear { reason, arrival })
             }
@@ -138,19 +157,36 @@ impl ReviewCommands for ReviewService {
         &self,
         pull_request: PullRequestRef,
         body: CommentText,
+        recheck: Option<Seen>,
     ) -> Result<(), PostError> {
-        tracing::info!(%pull_request, "posting a comment");
-        let before = self
-            .lookup
-            .my_comments(&pull_request)
-            .await
-            .map(|comments| comments.iter().map(|c| c.id).collect());
-        if let Err(error) = &before {
-            tracing::warn!(%error, "couldn't list your comments before sending");
-        }
+        tracing::info!(%pull_request, recheck = recheck.is_some(), "posting a comment");
+        let before = match recheck {
+            Some(Seen(before)) => match self.find_comment(&pull_request, &body, &before).await {
+                Arrival::NotFound(_) => Some(before),
+                arrival => {
+                    return Err(PostError::Unclear {
+                        reason: ARRIVED_LATE.into(),
+                        arrival,
+                    });
+                }
+            },
+            None => match self.lookup.my_comments(&pull_request).await {
+                Ok(comments) => Some(comments.iter().map(|c| c.id).collect()),
+                Err(error) => {
+                    tracing::warn!(%error, "couldn't list your comments before sending");
+                    None
+                }
+            },
+        };
         match self.gateway.comment(&pull_request, &body).await {
             Err(PostError::Unknown(reason)) => {
-                let arrival = self.find_comment(&pull_request, &body, before).await;
+                let before = before.as_deref();
+                let arrival = self
+                    .look(
+                        before,
+                        self.find_comment(&pull_request, &body, before.unwrap_or(&[])),
+                    )
+                    .await;
                 tracing::info!(%arrival, "looked for a comment after no clear answer");
                 Err(PostError::Unclear { reason, arrival })
             }
@@ -167,7 +203,7 @@ mod tests {
     use revu_kernel::CommitSha;
 
     use super::*;
-    use crate::domain::{PostedComment, PostedReview, ReviewDraft, Verdict};
+    use crate::domain::{PostedComment, PostedReview, ReviewDraft, Seen, Verdict};
 
     const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -289,9 +325,9 @@ mod tests {
     async fn each_call_posts_once() {
         let gateway = Arc::new(FakeGateway::default());
         let service = service(gateway.clone(), FakeLookup::default());
-        service.submit(review()).await.unwrap();
+        service.submit(review(), None).await.unwrap();
         service
-            .comment(pr(), CommentText::parse("thanks").unwrap())
+            .comment(pr(), CommentText::parse("thanks").unwrap(), None)
             .await
             .unwrap();
         assert_eq!(
@@ -309,7 +345,7 @@ mod tests {
             ..FakeGateway::default()
         });
         let service = service(gateway.clone(), FakeLookup::default());
-        let error = service.submit(review()).await.unwrap_err();
+        let error = service.submit(review(), None).await.unwrap_err();
         assert!(matches!(error, PostError::Refused(_)));
         assert_eq!(gateway.posted.lock().unwrap().len(), 1);
     }
@@ -325,7 +361,11 @@ mod tests {
             ..FakeLookup::default()
         };
         let gateway = timed_out();
-        let found = arrival(service(gateway.clone(), lookup).submit(review()).await);
+        let found = arrival(
+            service(gateway.clone(), lookup)
+                .submit(review(), None)
+                .await,
+        );
         assert_eq!(found, Arrival::Found);
         assert_eq!(gateway.posted.lock().unwrap().len(), 1, "never sent again");
     }
@@ -339,8 +379,8 @@ mod tests {
             ])),
             ..FakeLookup::default()
         };
-        let found = arrival(service(timed_out(), lookup).submit(review()).await);
-        assert_eq!(found, Arrival::NotFound);
+        let found = arrival(service(timed_out(), lookup).submit(review(), None).await);
+        assert!(matches!(found, Arrival::NotFound(_)), "{found:?}");
     }
 
     #[tokio::test]
@@ -350,8 +390,8 @@ mod tests {
             counts: HashMap::from([(2, 3)]),
             ..FakeLookup::default()
         };
-        let found = arrival(service(timed_out(), lookup).submit(review()).await);
-        assert_eq!(found, Arrival::NotFound);
+        let found = arrival(service(timed_out(), lookup).submit(review(), None).await);
+        assert!(matches!(found, Arrival::NotFound(_)), "{found:?}");
     }
 
     #[tokio::test]
@@ -364,7 +404,11 @@ mod tests {
             ..FakeLookup::default()
         };
         let gateway = timed_out();
-        let found = arrival(service(gateway.clone(), lookup).submit(review()).await);
+        let found = arrival(
+            service(gateway.clone(), lookup)
+                .submit(review(), None)
+                .await,
+        );
         assert!(matches!(found, Arrival::Unchecked(_)), "{found:?}");
         assert_eq!(gateway.posted.lock().unwrap().len(), 1, "sent all the same");
     }
@@ -378,7 +422,7 @@ mod tests {
             ])),
             ..FakeLookup::default()
         };
-        let found = arrival(service(timed_out(), lookup).submit(review()).await);
+        let found = arrival(service(timed_out(), lookup).submit(review(), None).await);
         assert_eq!(
             found,
             Arrival::Unchecked("too many reviews to check".into())
@@ -395,12 +439,112 @@ mod tests {
             ..FakeLookup::default()
         };
         let thanks = CommentText::parse("thanks").unwrap();
-        let found = arrival(service(timed_out(), lookup()).comment(pr(), thanks).await);
+        let found = arrival(
+            service(timed_out(), lookup())
+                .comment(pr(), thanks, None)
+                .await,
+        );
         assert_eq!(found, Arrival::Found);
 
         let other = CommentText::parse("thanks!").unwrap();
-        let found = arrival(service(timed_out(), lookup()).comment(pr(), other).await);
-        assert_eq!(found, Arrival::NotFound);
+        let found = arrival(
+            service(timed_out(), lookup())
+                .comment(pr(), other, None)
+                .await,
+        );
+        assert!(matches!(found, Arrival::NotFound(_)), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn sending_again_after_not_found_looks_first_and_sends_nothing_if_it_arrived() {
+        // Not found at the first look; there by the time you send again.
+        let lookup = FakeLookup {
+            reviews: Mutex::new(VecDeque::from([
+                Ok(vec![approval(1, "")]),
+                Ok(vec![approval(1, "")]),
+                Ok(vec![approval(1, ""), approval(2, "")]),
+            ])),
+            ..FakeLookup::default()
+        };
+        let gateway = timed_out();
+        let service = service(gateway.clone(), lookup);
+        let Arrival::NotFound(seen) = arrival(service.submit(review(), None).await) else {
+            panic!("found too early");
+        };
+        let again = service.submit(review(), Some(seen)).await;
+        assert_eq!(
+            again,
+            Err(PostError::Unclear {
+                reason: ARRIVED_LATE.into(),
+                arrival: Arrival::Found
+            })
+        );
+        assert_eq!(gateway.posted.lock().unwrap().len(), 1, "not sent again");
+    }
+
+    #[tokio::test]
+    async fn sending_again_after_not_found_sends_if_it_still_isnt_there() {
+        // Looking again: only the old one. Then the send goes through.
+        let lookup = FakeLookup {
+            reviews: Mutex::new(VecDeque::from([Ok(vec![approval(1, "")])])),
+            ..FakeLookup::default()
+        };
+        let gateway = Arc::new(FakeGateway::default());
+        let service = service(gateway.clone(), lookup);
+        service.submit(review(), Some(Seen(vec![1]))).await.unwrap();
+        assert_eq!(gateway.posted.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn sending_again_when_the_look_fails_sends_nothing_and_says_so() {
+        let lookup = FakeLookup {
+            reviews: Mutex::new(VecDeque::from([Err(PostError::RateLimited)])),
+            comments: Mutex::new(VecDeque::from([Err(PostError::RateLimited)])),
+            ..FakeLookup::default()
+        };
+        let gateway = Arc::new(FakeGateway::default());
+        let service = service(gateway.clone(), lookup);
+        let again = service.submit(review(), Some(Seen(vec![1]))).await;
+        assert!(
+            matches!(
+                again,
+                Err(PostError::Unclear {
+                    arrival: Arrival::Unchecked(_),
+                    ..
+                })
+            ),
+            "{again:?}"
+        );
+        let text = CommentText::parse("thanks").unwrap();
+        let again = service.comment(pr(), text, Some(Seen(vec![1]))).await;
+        assert!(again.is_err());
+        assert!(gateway.posted.lock().unwrap().is_empty(), "nothing sent");
+    }
+
+    #[tokio::test]
+    async fn a_comment_that_arrived_late_is_not_posted_again() {
+        let lookup = FakeLookup {
+            comments: Mutex::new(VecDeque::from([Ok(vec![
+                comment(1, "x"),
+                comment(4, "thanks"),
+            ])])),
+            ..FakeLookup::default()
+        };
+        let gateway = Arc::new(FakeGateway::default());
+        let service = service(gateway.clone(), lookup);
+        let text = CommentText::parse("thanks").unwrap();
+        let again = service.comment(pr(), text, Some(Seen(vec![1]))).await;
+        assert!(
+            matches!(
+                again,
+                Err(PostError::Unclear {
+                    arrival: Arrival::Found,
+                    ..
+                })
+            ),
+            "{again:?}"
+        );
+        assert!(gateway.posted.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -410,11 +554,10 @@ mod tests {
             arrival,
         };
         assert_eq!(
-            unclear(Arrival::NotFound).to_string(),
-            "no clear answer from GitHub (timed out), and it isn't on the pull request: it \
-             didn't arrive"
+            unclear(Arrival::NotFound(Seen(vec![]))).to_string(),
+            "no clear answer from GitHub (timed out), and it isn't on the pull request yet"
         );
-        assert!(unclear(Arrival::NotFound).may_have_posted());
+        assert!(unclear(Arrival::NotFound(Seen(vec![]))).may_have_posted());
         assert_eq!(
             unclear(Arrival::Found).to_string(),
             "no clear answer from GitHub (timed out), but it is on the pull request"

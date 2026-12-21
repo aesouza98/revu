@@ -32,13 +32,22 @@ pub struct PostedComment {
     pub body: String,
 }
 
+/// The ids of yours that were there before the first attempt: what a later
+/// look compares against. Opaque: it is only handed back. The default, an
+/// empty list, errs on the safe side: everything of yours counts as new,
+/// so a look finds rather than misses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen(pub(crate) Vec<u64>);
+
 /// What looking found, after no clear answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arrival {
     /// It's there: a new one of yours, the same as what was sent.
     Found,
-    /// Not there: most likely it didn't arrive.
-    NotFound,
+    /// Not there yet. It may still arrive (GitHub can finish after the
+    /// client gave up), so sending again first looks once more against
+    /// what was there before the first attempt.
+    NotFound(Seen),
     /// Couldn't look, and why: it may have arrived.
     Unchecked(String),
 }
@@ -47,7 +56,7 @@ impl fmt::Display for Arrival {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Found => f.write_str("but it is on the pull request"),
-            Self::NotFound => f.write_str("and it isn't on the pull request: it didn't arrive"),
+            Self::NotFound(_) => f.write_str("and it isn't on the pull request yet"),
             Self::Unchecked(why) => write!(
                 f,
                 "and the pull request couldn't be checked ({why}): it may have arrived"

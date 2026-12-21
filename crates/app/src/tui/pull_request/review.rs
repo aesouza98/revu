@@ -62,6 +62,7 @@ pub fn submit(
     draft: Option<&ReviewDraft>,
     verdict: Verdict,
     body: Option<CommentText>,
+    recheck: Option<revu_review::domain::Seen>,
 ) -> Vec<Effect> {
     let prepared = match (draft, &screen.pull_request) {
         (Some(draft), _) => draft.prepare(verdict, body).map_err(explain),
@@ -76,7 +77,7 @@ pub fn submit(
     match prepared {
         Ok(review) => {
             window.posting = true;
-            vec![Effect::SubmitReview(review)]
+            vec![Effect::SubmitReview { review, recheck }]
         }
         Err(why) => {
             window.refused(why);
@@ -116,7 +117,7 @@ mod tests {
     use revu_kernel::CommitSha;
     use revu_review::domain::{PostError, ReviewSubmission, Verdict};
 
-    use revu_review::domain::Arrival;
+    use revu_review::domain::{Arrival, Seen};
 
     use crate::tui::app::{App, Screen};
     use crate::tui::fixtures::{self, files_app, pr_screen, press};
@@ -153,7 +154,7 @@ mod tests {
 
     fn sent(effects: Vec<Effect>) -> ReviewSubmission {
         match <[Effect; 1]>::try_from(effects) {
-            Ok([Effect::SubmitReview(review)]) => review,
+            Ok([Effect::SubmitReview { review, .. }]) => review,
             other => panic!("not one review sent: {other:?}"),
         }
     }
@@ -345,19 +346,45 @@ mod tests {
     }
 
     #[test]
-    fn not_found_after_no_clear_answer_one_ctrl_s_sends_it_again() {
+    fn not_found_yet_one_ctrl_s_looks_again_then_sends() {
         let mut app = with_draft();
         press(&mut app, KeyCode::Char('a'));
         ctrl(&mut app, 's');
-        answer(&mut app, unclear(Arrival::NotFound));
+        answer(&mut app, unclear(Arrival::NotFound(Seen::default())));
         assert!(
-            notice(&mut app).starts_with("Your review isn't on the pull request: it didn't arrive"),
+            notice(&mut app).starts_with("Your review isn't on the pull request yet"),
             "{}",
             notice(&mut app)
         );
         assert_eq!(ctrl(&mut app, 'y'), [], "nothing to take as sent");
         assert_eq!(app.drafts.len(), 1);
-        sent(ctrl(&mut app, 's'));
+        let effects = ctrl(&mut app, 's');
+        assert!(
+            matches!(
+                effects[..],
+                [Effect::SubmitReview {
+                    recheck: Some(_),
+                    ..
+                }]
+            ),
+            "{effects:?}"
+        );
+
+        // It arrived after the first look: the second look finds it, and
+        // nothing is sent; you decide, as for any found one.
+        answer(
+            &mut app,
+            Err(PostError::Unclear {
+                reason: "the first attempt arrived after the look".into(),
+                arrival: Arrival::Found,
+            }),
+        );
+        assert!(
+            notice(&mut app).starts_with("Your review is on the pull request"),
+            "{}",
+            notice(&mut app)
+        );
+        assert_eq!(ctrl(&mut app, 's'), [], "sending again asks first");
     }
 
     #[test]

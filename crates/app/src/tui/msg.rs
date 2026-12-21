@@ -1,7 +1,7 @@
 use crossterm::event::KeyEvent;
 use revu_kernel::{LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxPage, InboxSort, PullRequest};
-use revu_review::domain::{CommentText, PostError, ReviewSubmission, Verdict};
+use revu_review::domain::{CommentText, PostError, ReviewSubmission, Seen, Verdict};
 
 /// Something that happened: input, time passing, or the result of an effect.
 #[derive(Debug)]
@@ -47,7 +47,13 @@ pub enum Effect {
     PostComment {
         id: PullRequestRef,
         body: CommentText,
+        /// After a look found nothing: look again before posting.
+        recheck: Option<Seen>,
     },
     /// Send a review, once.
-    SubmitReview(ReviewSubmission),
+    SubmitReview {
+        review: ReviewSubmission,
+        /// After a look found nothing: look again before sending.
+        recheck: Option<Seen>,
+    },
 }
