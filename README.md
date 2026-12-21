@@ -1,6 +1,7 @@
 # revu
 
 [![CI](https://github.com/lucian-augusto/revu/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lucian-augusto/revu/actions/workflows/ci.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/lucian-augusto/revu/badge)](https://scorecard.dev/viewer/?uri=github.com/lucian-augusto/revu)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![MSRV](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Flucian-augusto%2Frevu%2Fmain%2FCargo.toml&query=%24.workspace.package%5B%27rust-version%27%5D&label=MSRV&prefix=%E2%89%A5%20&color=blue)](Cargo.toml)
 
