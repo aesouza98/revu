@@ -33,6 +33,7 @@ pub fn summary(number: u64) -> PullRequestSummary {
         deletions: 1,
         review_decision: None,
         ci: None,
+        required_ci: None,
     }
 }
 
@@ -227,6 +228,7 @@ pub fn pr(number: u64) -> PullRequestSummary {
         deletions: 1,
         review_decision: None,
         ci: None,
+        required_ci: None,
     }
 }
 

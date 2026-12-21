@@ -67,6 +67,8 @@ fn describe(column: SortColumn, direction: SortDirection) -> &'static str {
         (SortColumn::PullRequest | SortColumn::Title | SortColumn::Author, Descending) => "Z to A",
         (SortColumn::Changes, Ascending) => "smallest first",
         (SortColumn::Changes, Descending) => "largest first",
+        (SortColumn::Ci, Ascending) => "failed first",
+        (SortColumn::Ci, Descending) => "failed last",
         (SortColumn::Review, Ascending) => "changes requested first",
         (SortColumn::Review, Descending) => "changes requested last",
         (SortColumn::Age, Ascending) => "youngest first",

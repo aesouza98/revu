@@ -11,7 +11,9 @@ use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Commits, GithubPullRequests, latest_ci, review_decision, to_domain_error};
+use super::{
+    Commits, GithubPullRequests, latest_ci, required_checks, review_decision, to_domain_error,
+};
 use crate::domain::{
     DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError, PullRequestSummary,
 };
@@ -73,17 +75,19 @@ fragment PrFields on PullRequest {
 #[async_trait]
 impl PullRequestFinder for GithubPullRequests {
     async fn find(&self, filter: InboxFilter) -> Result<InboxPage, PullRequestError> {
-        if filter == InboxFilter::MyRepos {
+        let page = if filter == InboxFilter::MyRepos {
             let (owned, collaborating) =
                 futures::try_join!(self.search(OWNED_REPOS_QUERY), self.collaborator_repos())?;
-            return Ok(merge(owned, collaborating));
-        }
-        let Some(query) = search_query(filter) else {
-            return Err(PullRequestError::Provider(
-                "favourites are found with their list".into(),
-            ));
+            merge(owned, collaborating)
+        } else {
+            let Some(query) = search_query(filter) else {
+                return Err(PullRequestError::Provider(
+                    "favourites are found with their list".into(),
+                ));
+            };
+            self.search(&query).await?
         };
-        self.search(&query).await
+        Ok(self.with_required_ci(page).await)
     }
 
     async fn find_favourites(
@@ -96,11 +100,20 @@ impl PullRequestFinder for GithubPullRequests {
         // What I asked for but can't see comes first: it explains an empty
         // or short list.
         page.warnings.splice(0..0, missing);
-        Ok(page)
+        Ok(self.with_required_ci(page).await)
     }
 }
 
 impl GithubPullRequests {
+    /// The page with each pull request's required checks, read once the
+    /// page is known: see [`required_checks`]. If they can't be read, the
+    /// page is still shown, with a warning.
+    async fn with_required_ci(&self, mut page: InboxPage) -> InboxPage {
+        let warnings = required_checks::load(&self.client, &mut page.pull_requests).await;
+        page.warnings.extend(warnings);
+        page
+    }
+
     async fn search(&self, query: &str) -> Result<InboxPage, PullRequestError> {
         let variables = json!({ "q": query, "first": PAGE_SIZE });
         let response = self
@@ -383,6 +396,8 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
         ci: latest_ci(node.commits),
+        // Filled in by `required_checks`, once the page is known.
+        required_ci: None,
     })
 }
 

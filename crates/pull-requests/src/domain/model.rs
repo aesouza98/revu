@@ -124,14 +124,28 @@ pub enum ReviewDecision {
 /// not just the repository's required ones, and on a pull request from a fork
 /// it can include checks the author controls (e.g. the fork's own workflows).
 /// So `Passed` doesn't mean the pull request is safe or ready to merge. Anything
-/// that sorts, filters or decides on CI must use required checks (`isRequired`)
-/// or `mergeStateStatus` instead.
+/// that sorts, filters or decides on CI must use [`RequiredCi`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiStatus {
     Passed,
     Failed,
     /// Still running, or expected but not reported yet.
     Running,
+}
+
+/// CI as the base branch's required checks see it: the value to sort, filter
+/// or decide on, unlike [`CiStatus`]. A check the pull request's author
+/// controls doesn't count unless the repository requires it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequiredCi {
+    /// A required check failed.
+    Failed,
+    /// A required check is still running, or hasn't reported yet.
+    Running,
+    /// Every required check reported and passed.
+    Passed,
+    /// The base branch requires no checks.
+    NoneRequired,
 }
 
 /// What one inbox filter found.
@@ -170,6 +184,8 @@ pub struct PullRequestSummary {
     /// `None` when the latest commit has no checks or statuses. Every check,
     /// not just required ones: see [`CiStatus`].
     pub ci: Option<CiStatus>,
+    /// `None` when it couldn't be read: unknown, never taken as passed.
+    pub required_ci: Option<RequiredCi>,
 }
 
 #[cfg(test)]

@@ -280,7 +280,7 @@ mod tests {
         press(&mut app, KeyCode::Char('s'));
         press(&mut app, KeyCode::Char('j'));
         assert_eq!(app.inbox.sort_menu.unwrap().column(), SortColumn::Age);
-        for _ in 0..5 {
+        for _ in 0..SortColumn::ALL.len() - 1 {
             press(&mut app, KeyCode::Char('k'));
         }
         assert_eq!(
@@ -316,7 +316,7 @@ mod tests {
     fn ctrl_s_in_the_sort_menu_saves_the_sort_shown() {
         let mut app = loaded_app(&[1, 2]);
         press(&mut app, KeyCode::Char('s'));
-        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('6'));
         press(&mut app, KeyCode::Char('s'));
         // The cursor is on another column: the sort shown is what's saved.
         press(&mut app, KeyCode::Char('k'));

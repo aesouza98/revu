@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
 use revu_editor::EditorView;
 use revu_pull_requests::domain::{
-    CiStatus, InboxFilter, PullRequestSummary, ReviewDecision, SortColumn,
+    CiStatus, InboxFilter, PullRequestSummary, RequiredCi, ReviewDecision, SortColumn,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -184,13 +184,12 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
             column.label().to_string()
         }
     };
-    // CI can't be sorted by: see `CiStatus`.
     let header = Row::new([
         title(SortColumn::PullRequest),
         title(SortColumn::Title),
         title(SortColumn::Author),
         title(SortColumn::Changes),
-        "CI".to_string(),
+        title(SortColumn::Ci),
         title(SortColumn::Review),
         title(SortColumn::Age),
     ])
@@ -293,18 +292,27 @@ fn row(pr: &PullRequestSummary, now: Timestamp, needle: Option<&Needle>) -> Row<
         title,
         Cell::from(marked(plain(&pr.author), needle, Style::new())),
         changes,
-        ci_cell(pr.ci),
+        ci_cell(pr.required_ci, pr.ci),
         review_cell(pr.review_decision),
         Cell::from(format::age(pr.updated_at, now)).style(Style::new().dark_gray()),
     ])
 }
 
-fn ci_cell(ci: Option<CiStatus>) -> Cell<'static> {
-    match ci {
-        Some(CiStatus::Passed) => Cell::from("✓ passed").green(),
-        Some(CiStatus::Failed) => Cell::from("✗ failed").red(),
-        Some(CiStatus::Running) => Cell::from("● running").yellow(),
-        None => Cell::from("–").dark_gray(),
+/// The required checks, which the CI sort uses. Where the repository
+/// requires none, or they couldn't be read, every check is shown instead,
+/// dimmed: for information, as it can include checks the author controls.
+fn ci_cell(required: Option<RequiredCi>, all: Option<CiStatus>) -> Cell<'static> {
+    match required {
+        Some(RequiredCi::Passed) => Cell::from("✓ passed").green(),
+        Some(RequiredCi::Failed) => Cell::from("✗ failed").red(),
+        Some(RequiredCi::Running) => Cell::from("● running").yellow(),
+        Some(RequiredCi::NoneRequired) | None => Cell::from(match all {
+            Some(CiStatus::Passed) => "✓ passed",
+            Some(CiStatus::Failed) => "✗ failed",
+            Some(CiStatus::Running) => "● running",
+            None => "–",
+        })
+        .dark_gray(),
     }
 }
 
@@ -363,8 +371,11 @@ mod tests {
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{
-        CiStatus, InboxFilter, InboxPage, PullRequestSummary, ReviewDecision, SortColumn,
+        CiStatus, InboxFilter, InboxPage, PullRequestSummary, RequiredCi, ReviewDecision,
+        SortColumn,
     };
+
+    use ratatui::style::Color;
 
     use crate::tui::app::{App, Status};
     use crate::tui::msg::Msg;
@@ -404,6 +415,7 @@ mod tests {
             deletions: 7,
             review_decision: decision,
             ci: (!is_draft).then_some(CiStatus::Failed),
+            required_ci: None,
         }
     }
 
@@ -485,18 +497,18 @@ mod tests {
         for expected in [
             "Sort by",
             " 1   Pull request",
-            " 6 ▲ Age",
+            " 5   CI           failed first",
+            " 7 ▲ Age",
             "Age          oldest first",
             "Review       changes requested first",
-            "Enter or 1–6 · again reverses · Ctrl+S save · Esc",
+            "Enter or 1–7 · again reverses · Ctrl+S save · Esc",
         ] {
             assert!(
                 screen.contains(expected),
                 "missing {expected:?} in:\n{screen}"
             );
         }
-        // CI can't be sorted by: see `CiStatus`.
-        assert!(!screen.contains(" 7 "), "{screen}");
+        assert!(!screen.contains(" 8 "), "{screen}");
 
         app.inbox.sort_by(SortColumn::Changes);
         app.inbox.sort_by(SortColumn::Changes);
@@ -512,7 +524,7 @@ mod tests {
             "{screen}"
         );
         assert!(
-            screen.contains(" 6   Age          youngest first"),
+            screen.contains(" 7   Age          youngest first"),
             "{screen}"
         );
     }
@@ -589,6 +601,47 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(110, 12)).unwrap();
         terminal.draw(|frame| draw(frame, app)).unwrap();
         terminal.backend().buffer().clone()
+    }
+
+    #[test]
+    fn the_ci_column_shows_required_checks_and_dims_the_rest() {
+        let mut app = App::new();
+        app.start();
+        let mut required_failed = pr(1, "Required failed", None, false);
+        required_failed.ci = Some(CiStatus::Passed);
+        required_failed.required_ci = Some(RequiredCi::Failed);
+        let mut none_required = pr(2, "Nothing required", None, false);
+        none_required.ci = Some(CiStatus::Passed);
+        none_required.required_ci = Some(RequiredCi::NoneRequired);
+        load(
+            &mut app,
+            InboxPage {
+                total_matches: 2,
+                pull_requests: vec![required_failed, none_required],
+                warnings: vec![],
+            },
+        );
+        let buffer = render_buffer(&app);
+        // The first cell of `text` on the row that names pull request `number`.
+        let cell = |number: u64, text: &str| {
+            let id = format!("acme/api#{number}");
+            let width = buffer.area.width;
+            (0..buffer.area.height)
+                .find_map(|y| {
+                    let line: String = (0..width).map(|x| buffer[(x, y)].symbol()).collect();
+                    if !line.contains(&id) {
+                        return None;
+                    }
+                    let column = line.find(text)?;
+                    let x = line[..column].chars().count() as u16;
+                    Some(buffer[(x, y)].clone())
+                })
+                .unwrap_or_else(|| panic!("no {text:?} on the row of {id}"))
+        };
+        // Every check passed, but a required one failed: red, failed.
+        assert_eq!(cell(1, "✗ failed").fg, Color::Red);
+        // Nothing required: every check, shown for information, dimmed.
+        assert_eq!(cell(2, "✓ passed").fg, Color::DarkGray);
     }
 
     #[test]

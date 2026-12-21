@@ -166,6 +166,7 @@ fn column_key(column: SortColumn) -> &'static str {
         SortColumn::Title => "title",
         SortColumn::Author => "author",
         SortColumn::Changes => "changes",
+        SortColumn::Ci => "ci",
         SortColumn::Review => "review",
         SortColumn::Age => "age",
     }
@@ -239,6 +240,7 @@ enum ColumnKey {
     Title,
     Author,
     Changes,
+    Ci,
     Review,
     Age,
 }
@@ -250,6 +252,7 @@ impl From<ColumnKey> for SortColumn {
             ColumnKey::Title => Self::Title,
             ColumnKey::Author => Self::Author,
             ColumnKey::Changes => Self::Changes,
+            ColumnKey::Ci => Self::Ci,
             ColumnKey::Review => Self::Review,
             ColumnKey::Age => Self::Age,
         }
