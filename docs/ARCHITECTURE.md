@@ -284,7 +284,8 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 Drafts and AI sessions are kept **per PR**, so leaving a PR loses nothing. Drafts sit under their line
 while the pull request's head is the commit they were written on; after a refresh brings newer commits,
 they're listed at the top of their file instead (their lines may have moved), and new drafts wait,
-since a review comments on one commit. Draft text is drawn with `revu_editor::reveal`, hidden
+since a review comments on one commit. Drafts on a file the list no longer has (deleted, renamed, or
+past GitHub's cap) are listed at the top of every file, so none is out of sight. Draft text is drawn with `revu_editor::reveal`, hidden
 characters as `⟨U+XXXX⟩`, as the editor showed it.
 
 **Untrusted text.** PR titles, bodies, comments, logins, GitHub messages and agent output are written by
