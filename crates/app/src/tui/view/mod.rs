@@ -32,7 +32,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::PullRequest(screen) => pull_request::draw(frame, body, app, screen),
     }
     if let Screen::PullRequest(screen) = &app.screen
-        && let Some(window) = screen.compose.as_ref().filter(|c| c.open)
+        && let Some(window) = screen.open_window()
     {
         compose::draw(frame, body, app, window);
     }
@@ -93,15 +93,22 @@ fn help(app: &App) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// The help popup's width, and its key column's.
+const HELP_WIDTH: u16 = 58;
+const HELP_KEYS: usize = 20;
+
 fn draw_help(frame: &mut Frame, help: &[(&str, &str)]) {
-    let width = 58;
+    let width = HELP_WIDTH;
     let height = help.len() as u16 + 4;
     let area = centered(frame.area(), width, height);
     let lines: Vec<Line> = help
         .iter()
         .map(|(keys, action)| {
             Line::from(vec![
-                Span::styled(format!(" {keys:<20}"), Style::new().fg(ACCENT).bold()),
+                Span::styled(
+                    format!(" {keys:<HELP_KEYS$}"),
+                    Style::new().fg(ACCENT).bold(),
+                ),
                 Span::raw(*action),
             ])
         })
@@ -122,4 +129,25 @@ pub(crate) fn centered(area: Rect, width: u16, height: u16) -> Rect {
         .flex(Flex::Center)
         .areas(area);
     area
+}
+
+#[cfg(test)]
+mod tests {
+    use unicode_width::UnicodeWidthStr;
+
+    use super::{HELP_KEYS, HELP_WIDTH};
+    use crate::tui::inbox;
+    use crate::tui::pull_request::{FILES_HELP, SUMMARY_HELP};
+
+    /// A line too long for the popup is cut mid-word, without a sign.
+    #[test]
+    fn every_help_line_fits_the_popup() {
+        let room = usize::from(HELP_WIDTH) - 2;
+        for help in [inbox::HELP, SUMMARY_HELP, FILES_HELP] {
+            for (keys, action) in help {
+                assert!(keys.width() <= HELP_KEYS, "{keys:?}");
+                assert!(1 + HELP_KEYS + action.width() <= room, "{action:?} is cut");
+            }
+        }
+    }
 }

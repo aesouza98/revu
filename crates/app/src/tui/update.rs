@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::app::{App, Confirm, Screen, Status};
 use super::compose::Next;
 use super::msg::{Effect, Msg};
+use super::pull_request::{PullRequestTab, drafts};
 use super::{inbox, pull_request};
 
 /// Rows a page key moves in lists and the Summary.
@@ -19,10 +20,10 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::Key(key) => on_key(app, key),
         Msg::Paste(text) => {
-            // Only the compose window takes text; elsewhere a paste does
+            // Only a compose window takes text; elsewhere a paste does
             // nothing, rather than acting as a run of keys.
             if let Screen::PullRequest(screen) = &mut app.screen
-                && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
+                && let Some(compose) = screen.open_window_mut()
             {
                 compose.paste(&text);
             }
@@ -53,13 +54,14 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
 fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let armed = app.armed.take();
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-        if armed == Some(Confirm::Quit) || !app.has_unsent() {
-            app.should_quit = true;
-        } else {
-            app.armed = Some(Confirm::Quit);
-            app.status = Some(Status::error(
-                "Your comment isn't posted: Ctrl+C again to quit and lose it.",
-            ));
+        match app.unsent() {
+            Some(what) if armed != Some(Confirm::Quit) => {
+                app.armed = Some(Confirm::Quit);
+                app.status = Some(Status::error(format!(
+                    "{what}: Ctrl+C again to quit anyway."
+                )));
+            }
+            _ => app.should_quit = true,
         }
         return Vec::new();
     }
@@ -68,9 +70,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
-    // The compose window takes every key: its own first, then the editor's.
+    // A compose window takes every key: its own first, then the editor's.
     if let Screen::PullRequest(screen) = &mut app.screen
-        && let Some(compose) = screen.compose.as_mut().filter(|c| c.open)
+        && let Some(compose) = screen.open_window_mut()
     {
         return match compose.on_key(key) {
             Next::Stay => Vec::new(),
@@ -80,11 +82,31 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 ));
                 Vec::new()
             }
+            Next::Discard if screen.draft_window.is_some() => {
+                screen.draft_window = None;
+                Vec::new()
+            }
             Next::Discard => {
                 screen.compose = None;
                 Vec::new()
             }
             Next::Post(effect) => vec![effect],
+            Next::Save { line, body } => {
+                match drafts::save(&mut app.drafts, &screen.id, line, body) {
+                    Ok(saved) => {
+                        screen.draft_window = None;
+                        // The diff shows drafts: lay it out again.
+                        *screen.files.layout.get_mut() = None;
+                        app.status = Some(Status::info(saved));
+                    }
+                    Err(why) => {
+                        if let Some(window) = &mut screen.draft_window {
+                            window.refused(why);
+                        }
+                    }
+                }
+                Vec::new()
+            }
         };
     }
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
@@ -96,12 +118,27 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     match &mut app.screen {
-        Screen::Inbox => inbox::on_key(app, key),
+        Screen::Inbox => match (key.code, app.unsent()) {
+            (KeyCode::Char('q') | KeyCode::Esc, Some(what))
+                if armed != Some(Confirm::QuitFromList) =>
+            {
+                app.armed = Some(Confirm::QuitFromList);
+                app.status = Some(Status::error(format!("{what}: q again to quit anyway.")));
+                Vec::new()
+            }
+            _ => inbox::on_key(app, key),
+        },
         Screen::PullRequest(screen) => match key.code {
+            KeyCode::Char('c') if screen.tab == PullRequestTab::Files => {
+                if let Err(why) = drafts::start(screen, app.drafts.get(&screen.id)) {
+                    app.status = Some(Status::error(why));
+                }
+                Vec::new()
+            }
             KeyCode::Char('q') | KeyCode::Esc => {
                 // A kept comment belongs to this pull request: leaving
-                // drops it, so that asks first.
-                if armed == Some(Confirm::Leave) || !app.has_unsent() {
+                // drops it, so that asks first. Drafts stay.
+                if armed == Some(Confirm::Leave) || !app.has_kept_comment() {
                     app.screen = Screen::Inbox;
                 } else {
                     app.armed = Some(Confirm::Leave);

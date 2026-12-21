@@ -15,6 +15,7 @@
 //!   crossterm key events (feature `crossterm`, on by default).
 //! - [`EditorView`]: draws an editor, wrapping lines at word boundaries.
 //! - [`is_invisible`]: the default test for characters drawn as tokens.
+//! - [`reveal`]: text as the editor draws it, to show it elsewhere.
 //!
 //! ```
 //! use revu_editor::{Action, Editor, EditorView};
@@ -42,4 +43,5 @@ pub use editor::Editor;
 pub use invisible::is_invisible;
 #[cfg(feature = "crossterm")]
 pub use keys::action as key_action;
+pub use layout::reveal;
 pub use view::EditorView;

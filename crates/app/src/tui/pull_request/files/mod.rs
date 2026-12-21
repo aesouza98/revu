@@ -5,7 +5,8 @@ mod view;
 
 use std::cell::{Cell, RefCell};
 
-use revu_pull_requests::domain::FileDiff;
+use revu_kernel::{DiffSide, LineAnchor};
+use revu_pull_requests::domain::{DiffLine, FileDiff, LineKind, Patch};
 
 use super::PullRequestScreen;
 
@@ -196,10 +197,50 @@ impl PullRequestScreen {
         self.files.cursor = self.diff_rows().saturating_sub(1);
     }
 
+    /// The line under the cursor, as GitHub places a comment on it: an
+    /// added or unchanged line on the new side, a removed one on the old.
+    /// `Err` says why there is none to comment on.
+    pub fn cursor_anchor(&self) -> Result<LineAnchor, &'static str> {
+        let file = self
+            .selected_file()
+            .ok_or("There is no file to comment on.")?;
+        let FileDiff::Parsed(patch) = &file.diff else {
+            return Err("This file has no diff to comment on here: o opens it on GitHub.");
+        };
+        let line = line_at(patch, self.files.cursor)
+            .ok_or("Move to a line to comment on it: this is a hunk's header.")?;
+        let (side, line) = match line.kind {
+            LineKind::Added { new } | LineKind::Context { new, .. } => (DiffSide::Right, new),
+            LineKind::Removed { old } => (DiffSide::Left, old),
+        };
+        Ok(LineAnchor {
+            path: file.path.clone(),
+            line,
+            side,
+        })
+    }
+
     /// Half the diff's height, at least one row, for Ctrl+d / Ctrl+u.
     pub fn half_page(&self) -> isize {
         isize::try_from(self.files.height.get() / 2)
             .unwrap_or(1)
             .max(1)
     }
+}
+
+/// The line at cursor `index`, which counts each hunk's header and lines
+/// as [`PullRequestScreen::diff_rows`] does; `None` on a header.
+pub(super) fn line_at(patch: &Patch, index: usize) -> Option<&DiffLine> {
+    let mut index = index;
+    for hunk in &patch.hunks {
+        if index == 0 {
+            return None;
+        }
+        index -= 1;
+        if let Some(line) = hunk.lines.get(index) {
+            return Some(line);
+        }
+        index -= hunk.lines.len();
+    }
+    None
 }

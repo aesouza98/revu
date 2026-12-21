@@ -17,17 +17,27 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     let height = (area.height * 2 / 3).max(8).min(area.height);
     let window = centered(area, width, height);
     // The target names the repository and number, so Ctrl+S says where
-    // the comment goes. Both are validated: no free text in the title.
-    let keys = if compose.posting {
-        format!(" {} posting… ", spinner(app))
-    } else {
-        format!(
-            " Ctrl+S post to {} · Esc close (kept) · Ctrl+D discard ",
-            compose.target
-        )
+    // the comment goes. Both are validated: no free text there. A draft's
+    // path comes from the pull request, so it is cleaned.
+    let (title, keys) = match &compose.line {
+        Some(line) => (
+            format!(" Comment on {} ", plain(&line.anchor.to_string())),
+            " Ctrl+S save draft (not sent yet) · Esc cancel ".to_owned(),
+        ),
+        None if compose.posting => (
+            format!(" Comment on {} ", compose.target),
+            format!(" {} posting… ", spinner(app)),
+        ),
+        None => (
+            format!(" Comment on {} ", compose.target),
+            format!(
+                " Ctrl+S post to {} · Esc close (kept) · Ctrl+D discard ",
+                compose.target
+            ),
+        ),
     };
     let block = Block::bordered()
-        .title(format!(" Comment on {} ", compose.target).bold())
+        .title(title.bold())
         .title_bottom(Line::from(keys).right_aligned())
         .border_style(Style::new().fg(ACCENT));
     let inner = block.inner(window);
@@ -122,5 +132,27 @@ mod tests {
         compose.paste("LGTM");
         compose.failed(&PostError::Refused(hostile::text("«reason»")));
         hostile::assert_safe(&render(&compose), &["«reason»"]);
+    }
+
+    #[test]
+    fn a_draft_window_names_its_line_and_says_nothing_is_sent() {
+        let line = crate::tui::compose::DraftLine {
+            commit: revu_kernel::CommitSha::new("0123456789abcdef0123456789abcdef01234567")
+                .unwrap(),
+            anchor: revu_kernel::LineAnchor {
+                path: format!("src/{}.rs", hostile::text("«path»")),
+                line: 13,
+                side: revu_kernel::DiffSide::Left,
+            },
+        };
+        let compose = Compose::draft(fixtures::id(7), line);
+        let buffer = render(&compose);
+        hostile::assert_safe(&buffer, &["«path»"]);
+        let shown = screen(&buffer);
+        assert!(shown.contains(":13 (old)"), "{shown}");
+        assert!(
+            shown.contains("Ctrl+S save draft (not sent yet)"),
+            "{shown}"
+        );
     }
 }
