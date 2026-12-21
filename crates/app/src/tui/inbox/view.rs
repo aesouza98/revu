@@ -248,7 +248,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3 …", "jump to a filter by its number"),
     ("s", "sort by a column, or reverse it"),
-    ("o", "open the pull request in the browser"),
+    ("o", "open the pull request on GitHub"),
     ("r", "refresh this filter"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit"),
