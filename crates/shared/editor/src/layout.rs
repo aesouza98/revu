@@ -240,6 +240,20 @@ impl Layout {
     }
 }
 
+/// `text` as the editor draws it, for showing it elsewhere: each
+/// character that draws nothing becomes its `⟨U+XXXX⟩` token, by the same
+/// rules, and the rest (emoji included, line breaks and tabs) stays as it is.
+pub fn reveal(text: &str, invisible: fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for unit in units(text, invisible) {
+        match unit.kind {
+            Kind::Token(c) => out.push_str(&token(c)),
+            _ => out.push_str(&text[unit.start..unit.end]),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -394,6 +408,15 @@ mod tests {
                 col: 1,
                 width: 0
             }
+        );
+    }
+
+    #[test]
+    fn reveal_draws_what_the_editor_draws() {
+        let text = "a\u{202E}b 👩🏽\u{200D}💻 1\u{FE0F}\n\tx\u{1b}[2J";
+        assert_eq!(
+            reveal(text, crate::is_invisible),
+            "a⟨U+202E⟩b 👩🏽\u{200D}💻 1⟨U+FE0F⟩\n\tx⟨U+001B⟩[2J"
         );
     }
 }
