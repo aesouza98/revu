@@ -51,8 +51,21 @@ orgs = ["acme-platform"]   # every repository of an organization (or a user)
 Up to 100 favourites in all. The *My repos* tab covers repositories you own or were added to as a
 collaborator; repositories you reach through an organization's teams aren't in it, so add the
 organization here. A favourite GitHub doesn't know (a typo, or one your token can't see) gets a warning
-on the tab. A mistake in the file, such as an unknown key or an invalid name, stops `revu` with a message
-that says where.
+on the tab.
+
+The PR list starts sorted by age, youngest first. To start with another sort, pick it in the sort menu
+(`s`) and press `Ctrl+S` to save it, or write it yourself:
+
+```toml
+[pr_list]
+sort = "review"       # pull-request, title, author, changes, review or age
+order = "descending"  # optional: ascending if left out
+```
+
+Saving changes only those two lines: your comments, layout and other sections stay as you wrote them.
+
+A mistake in the file, such as an unknown key or an invalid name, stops `revu` with a message that says
+where.
 
 ## Which GitHub token to use
 

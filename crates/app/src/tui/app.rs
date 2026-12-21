@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use revu_kernel::{PullRequestRef, WebUrl};
-use revu_pull_requests::domain::InboxFilter;
+use revu_pull_requests::domain::{InboxFilter, InboxSort};
 use revu_review::domain::ReviewDraft;
 
 use super::inbox::Inbox;
@@ -60,6 +60,12 @@ impl App {
             drafts: HashMap::new(),
             armed: None,
         }
+    }
+
+    /// The PR list sorted by `sort` until the user picks another.
+    pub fn with_sort(mut self, sort: InboxSort) -> Self {
+        self.inbox.sort = sort;
+        self
     }
 
     /// Effects to run at startup.

@@ -1,6 +1,6 @@
 use crossterm::event::KeyEvent;
 use revu_kernel::{PullRequestRef, WebUrl};
-use revu_pull_requests::domain::{InboxFilter, InboxPage, PullRequest};
+use revu_pull_requests::domain::{InboxFilter, InboxPage, InboxSort, PullRequest};
 use revu_review::domain::{CommentText, PostError};
 
 /// Something that happened: input, time passing, or the result of an effect.
@@ -22,6 +22,9 @@ pub enum Msg {
         id: PullRequestRef,
         result: Result<(), PostError>,
     },
+    /// The PR list's sort was saved as the default: the file written, or
+    /// why it wasn't.
+    SortSaved(Result<String, String>),
     EffectFailed(String),
 }
 
@@ -31,6 +34,8 @@ pub enum Effect {
     LoadInbox(InboxFilter),
     LoadPullRequest(PullRequestRef),
     OpenUrl(WebUrl),
+    /// Save the PR list's sort as the default, in the config file.
+    SaveSort(InboxSort),
     /// Post a comment on the pull request's conversation, once.
     PostComment {
         id: PullRequestRef,

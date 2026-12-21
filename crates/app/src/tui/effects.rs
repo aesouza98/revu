@@ -4,6 +4,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::msg::{Effect, Msg};
 use crate::bootstrap::Services;
+use crate::config;
 
 /// Performs effects through the inbound ports and reports back as messages.
 pub struct EffectRunner {
@@ -62,6 +63,18 @@ impl EffectRunner {
                         tracing::warn!(%id, %error, "posting a comment failed");
                     }
                     let _ = tx.send(Msg::CommentPosted { id, result });
+                });
+            }
+            Effect::SaveSort(sort) => {
+                let tx = self.tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = config::save_sort(sort)
+                        .map(|path| path.display().to_string())
+                        .map_err(|error| {
+                            tracing::warn!(error = format!("{error:#}"), "saving the sort failed");
+                            format!("{error:#}")
+                        });
+                    let _ = tx.send(Msg::SortSaved(result));
                 });
             }
             Effect::OpenUrl(url) => {

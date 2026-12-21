@@ -36,12 +36,12 @@ pub fn draw(frame: &mut Frame, menu: SortMenu, sort: InboxSort) {
         })
         .collect();
     let height = lines.len() as u16 + 2;
-    let area = centered(frame.area(), 46, height);
+    let area = centered(frame.area(), 54, height);
     let block = Block::bordered()
         .title(" Sort by ")
         .title_bottom(
             Line::from(format!(
-                " Enter or 1–{} · again reverses · Esc ",
+                " Enter or 1–{} · again reverses · Ctrl+S save · Esc ",
                 SortColumn::ALL.len()
             ))
             .right_aligned(),

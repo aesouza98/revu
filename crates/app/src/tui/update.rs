@@ -44,6 +44,13 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::SortSaved(result) => {
+            app.status = Some(match result {
+                Ok(path) => Status::info(format!("Sort saved to {path}")),
+                Err(error) => Status::error(format!("Could not save the sort: {error}")),
+            });
+            Vec::new()
+        }
         Msg::EffectFailed(error) => {
             app.status = Some(Status::error(error));
             Vec::new()
@@ -110,8 +117,7 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         };
     }
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
-        inbox::on_sort_menu_key(app, key.code);
-        return Vec::new();
+        return inbox::on_sort_menu_key(app, key);
     }
     if key.code == KeyCode::Char('?') {
         app.show_help = true;
@@ -276,6 +282,31 @@ mod tests {
         press(&mut app, KeyCode::Char('j'));
         assert!(!app.show_help);
         assert_eq!(app.inbox.active().selected, 0);
+    }
+
+    #[test]
+    fn saving_the_sort_says_where_or_why_not() {
+        let mut app = App::new();
+        update(
+            &mut app,
+            Msg::SortSaved(Ok("/home/me/.config/revu/config.toml".into())),
+        );
+        assert_eq!(
+            app.status,
+            Some(Status::info(
+                "Sort saved to /home/me/.config/revu/config.toml"
+            ))
+        );
+        update(
+            &mut app,
+            Msg::SortSaved(Err("config file x: line 2".into())),
+        );
+        assert_eq!(
+            app.status,
+            Some(Status::error(
+                "Could not save the sort: config file x: line 2"
+            ))
+        );
     }
 
     #[test]
