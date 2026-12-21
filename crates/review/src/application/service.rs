@@ -99,6 +99,22 @@ impl ReviewService {
 /// The answer when a look before sending again finds the first attempt.
 const ARRIVED_LATE: &str = "the first attempt arrived after the look";
 
+/// The answer when the look before sending again fails: nothing is known.
+const RECHECK_FAILED: &str = "the look before sending again failed";
+
+/// Why nothing was sent after the look before sending again: each reason
+/// says only what that look found.
+fn not_sent(arrival: Arrival) -> PostError {
+    let reason = match arrival {
+        Arrival::Found => ARRIVED_LATE,
+        _ => RECHECK_FAILED,
+    };
+    PostError::Unclear {
+        reason: reason.into(),
+        arrival,
+    }
+}
+
 impl fmt::Debug for ReviewService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ReviewService").finish_non_exhaustive()
@@ -123,12 +139,7 @@ impl ReviewCommands for ReviewService {
             // Looked once and not found: it may have arrived since.
             Some(Seen(before)) => match self.find_review(&review, &before).await {
                 Arrival::NotFound(_) => Some(before),
-                arrival => {
-                    return Err(PostError::Unclear {
-                        reason: ARRIVED_LATE.into(),
-                        arrival,
-                    });
-                }
+                arrival => return Err(not_sent(arrival)),
             },
             // Noted first, to tell afterwards what is new. If it fails, the
             // review is sent all the same: only an unclear answer needs it.
@@ -163,12 +174,7 @@ impl ReviewCommands for ReviewService {
         let before = match recheck {
             Some(Seen(before)) => match self.find_comment(&pull_request, &body, &before).await {
                 Arrival::NotFound(_) => Some(before),
-                arrival => {
-                    return Err(PostError::Unclear {
-                        reason: ARRIVED_LATE.into(),
-                        arrival,
-                    });
-                }
+                arrival => return Err(not_sent(arrival)),
             },
             None => match self.lookup.my_comments(&pull_request).await {
                 Ok(comments) => Some(comments.iter().map(|c| c.id).collect()),
@@ -505,19 +511,19 @@ mod tests {
         let gateway = Arc::new(FakeGateway::default());
         let service = service(gateway.clone(), lookup);
         let again = service.submit(review(), Some(Seen(vec![1]))).await;
-        assert!(
-            matches!(
-                again,
-                Err(PostError::Unclear {
-                    arrival: Arrival::Unchecked(_),
-                    ..
-                })
-            ),
-            "{again:?}"
-        );
+        match &again {
+            Err(PostError::Unclear {
+                reason,
+                arrival: Arrival::Unchecked(_),
+            }) => assert_eq!(reason, RECHECK_FAILED, "it doesn't claim it arrived"),
+            other => panic!("{other:?}"),
+        }
         let text = CommentText::parse("thanks").unwrap();
         let again = service.comment(pr(), text, Some(Seen(vec![1]))).await;
-        assert!(again.is_err());
+        assert!(
+            matches!(&again, Err(PostError::Unclear { reason, .. }) if reason == RECHECK_FAILED),
+            "{again:?}"
+        );
         assert!(gateway.posted.lock().unwrap().is_empty(), "nothing sent");
     }
 
