@@ -57,7 +57,7 @@ The first phase that writes to GitHub. One PR per step:
           after no clear answer
    [x] b. after no clear answer, look whether it arrived (#50): a new review or comment of yours, the
           same as what was sent; the window says what it found and you decide (`Ctrl+Y` it arrived,
-          `Ctrl+S` send again)
+          `Ctrl+S` send again, which looks once more first when it wasn't found)
 6. [ ] (optional) reply to an existing thread
 
 Decisions:
