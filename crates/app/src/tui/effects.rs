@@ -77,6 +77,24 @@ impl EffectRunner {
                     let _ = tx.send(Msg::SortSaved(result));
                 });
             }
+            Effect::SubmitReview(review) => {
+                let service = self.services.review.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = review.pull_request().clone();
+                    let (verdict, comments) = (review.verdict(), review.comments().len());
+                    let result = service.submit(review).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "sending a review failed");
+                    }
+                    let _ = tx.send(Msg::ReviewSubmitted {
+                        id,
+                        verdict,
+                        comments,
+                        result,
+                    });
+                });
+            }
             Effect::OpenUrl(url) => {
                 if let Err(error) = open::that_detached(url.as_str()) {
                     let _ = self

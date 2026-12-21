@@ -3,11 +3,13 @@
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
-use revu_editor::EditorView;
+use revu_editor::{EditorView, reveal};
+use revu_review::domain::{ReviewDraft, Verdict};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Compose, NoticeKind};
+use super::{Compose, NoticeKind, Purpose, ReviewContext};
 use crate::tui::app::App;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, centered, spinner};
@@ -17,28 +19,33 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     let height = (area.height * 2 / 3).max(8).min(area.height);
     let window = centered(area, width, height);
     // The target names the repository and number, so Ctrl+S says where
-    // the comment goes. Both are validated: no free text there. A draft's
-    // path comes from the pull request, so it is cleaned.
-    let (title, keys) = match &compose.line {
-        Some(line) if line.editing.is_some() => (
-            format!(" Your draft on {} ", plain(&line.anchor.to_string())),
-            " Ctrl+S save changes (not sent yet) · Esc cancel ".to_owned(),
-        ),
-        Some(line) => (
-            format!(" Comment on {} ", plain(&line.anchor.to_string())),
-            " Ctrl+S save draft (not sent yet) · Esc cancel ".to_owned(),
-        ),
-        None if compose.posting => (
-            format!(" Comment on {} ", compose.target),
-            format!(" {} posting… ", spinner(app)),
-        ),
-        None => (
-            format!(" Comment on {} ", compose.target),
-            format!(
-                " Ctrl+S post to {} · Esc close (kept) · Ctrl+D discard ",
-                compose.target
-            ),
-        ),
+    // it goes. Both are validated: no free text there. A draft's path comes
+    // from the pull request, so it is cleaned.
+    let target = &compose.target;
+    let title = match &compose.purpose {
+        Purpose::Draft(line) if line.editing.is_some() => {
+            format!(" Your draft on {} ", plain(&line.anchor.to_string()))
+        }
+        Purpose::Draft(line) => format!(" Comment on {} ", plain(&line.anchor.to_string())),
+        Purpose::Conversation => format!(" Comment on {target} "),
+        Purpose::Review(context) => match context.verdict {
+            Verdict::Approve => format!(" Approve {target} "),
+            Verdict::RequestChanges => format!(" Request changes on {target} "),
+            Verdict::Comment => format!(" Review {target}: comment "),
+        },
+    };
+    let keys = match &compose.purpose {
+        _ if compose.posting => format!(" {} sending… ", spinner(app)),
+        Purpose::Draft(line) if line.editing.is_some() => {
+            " Ctrl+S save changes (not sent yet) · Esc cancel ".to_owned()
+        }
+        Purpose::Draft(_) => " Ctrl+S save draft (not sent yet) · Esc cancel ".to_owned(),
+        Purpose::Conversation => {
+            format!(" Ctrl+S post to {target} · Esc close (kept) · Ctrl+D discard ")
+        }
+        Purpose::Review(_) => {
+            format!(" Ctrl+S send to {target} · Esc close (kept) · Ctrl+D discard ")
+        }
     };
     let block = Block::bordered()
         .title(title.bold())
@@ -48,14 +55,40 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     frame.render_widget(Clear, window);
     frame.render_widget(block, window);
 
+    // What a review sends with its summary, under the editor.
+    let sent = match &compose.purpose {
+        Purpose::Review(context) => {
+            let room = usize::from(inner.height.saturating_sub(5) / 2).max(2);
+            what_is_sent(
+                context,
+                app.drafts.get(target),
+                usize::from(inner.width),
+                room,
+            )
+        }
+        _ => Vec::new(),
+    };
     // Two lines: GitHub's answer and the questions can be long.
-    let [text, notice] = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(inner);
-    let mut editor = EditorView::new(&compose.editor)
-        .placeholder("Write a comment. Markdown works.", Style::new().dark_gray());
+    let [text, below, notice] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(u16::try_from(sent.len()).unwrap_or(u16::MAX)),
+        Constraint::Length(2),
+    ])
+    .areas(inner);
+    let placeholder = match &compose.purpose {
+        Purpose::Review(context) => match context.verdict {
+            Verdict::RequestChanges => "Say what needs to change. Markdown works.",
+            _ => "A summary, if you like. Markdown works.",
+        },
+        _ => "Write a comment. Markdown works.",
+    };
+    let mut editor =
+        EditorView::new(&compose.editor).placeholder(placeholder, Style::new().dark_gray());
     if compose.posting {
         editor = editor.hide_cursor();
     }
     frame.render_widget(editor, text);
+    frame.render_widget(Paragraph::new(sent), below);
 
     // GitHub's reasons come from outside: cleaned like any other text.
     let line = match &compose.notice {
@@ -78,6 +111,97 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
     frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), notice);
 }
 
+/// The review's verdict and commit, then each draft it sends: where, and
+/// its first line as it will be sent (hidden characters as `⟨U+XXXX⟩`), in
+/// at most `room` rows.
+fn what_is_sent(
+    context: &ReviewContext,
+    draft: Option<&ReviewDraft>,
+    width: usize,
+    room: usize,
+) -> Vec<Line<'static>> {
+    let verdict = match context.verdict {
+        Verdict::Approve => "an approval",
+        Verdict::RequestChanges => "a request for changes",
+        Verdict::Comment => "a comment review",
+    };
+    let mut first = vec![Span::raw(format!("Sends {verdict}")).bold()];
+    match (draft, &context.older) {
+        (_, Some(commit)) => first.push(
+            Span::raw(format!(
+                ", for commit {}: newer commits came since",
+                commit.short()
+            ))
+            .yellow(),
+        ),
+        (Some(draft), None) => {
+            first.push(Span::raw(format!(", for commit {}", draft.commit().short())).dark_gray());
+        }
+        (None, None) => {}
+    }
+    let mut lines = vec![Line::from(first)];
+    let comments = draft.map_or(&[][..], ReviewDraft::comments);
+    if comments.is_empty() {
+        lines.push(Line::from("No draft comments.").dark_gray());
+        return lines;
+    }
+    lines.push(Line::from(match comments.len() {
+        1 => "With your draft comment:".to_owned(),
+        n => format!("With your {n} draft comments:"),
+    }));
+    let shown = if comments.len() > room {
+        room - 1
+    } else {
+        comments.len()
+    };
+    for comment in &comments[..shown] {
+        let place = plain(&comment.anchor.to_string());
+        let text = reveal(comment.body.as_str(), revu_kernel::text::is_hidden);
+        let first_line = text.lines().next().unwrap_or("").replace('\t', " ");
+        let more = if text.lines().nth(1).is_some() {
+            " …"
+        } else {
+            ""
+        };
+        lines.push(Line::from(vec![
+            Span::raw(format!("  {place}  ")).fg(ACCENT),
+            Span::raw(cut(
+                &format!("{first_line}{more}"),
+                width.saturating_sub(place.width() + 4),
+            )),
+        ]));
+    }
+    if shown < comments.len() {
+        lines.push(
+            Line::from(format!(
+                "  … and {} more, as shown in the Files tab",
+                comments.len() - shown
+            ))
+            .dark_gray(),
+        );
+    }
+    lines
+}
+
+/// `text` cut to `width` columns, with "…" when cut.
+fn cut(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w + 1 > width {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
@@ -86,14 +210,18 @@ mod tests {
     use revu_review::domain::PostError;
 
     use super::*;
+    use crate::tui::compose::ReviewContext;
     use crate::tui::fixtures;
     use crate::tui::view::hostile;
 
     fn render(compose: &Compose) -> Buffer {
-        let app = App::new();
+        render_in(&App::new(), compose)
+    }
+
+    fn render_in(app: &App, compose: &Compose) -> Buffer {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal
-            .draw(|frame| draw(frame, frame.area(), &app, compose))
+            .draw(|frame| draw(frame, frame.area(), app, compose))
             .unwrap();
         terminal.backend().buffer().clone()
     }
@@ -189,5 +317,84 @@ mod tests {
             shown.contains("Ctrl+S save changes (not sent yet)"),
             "{shown}"
         );
+    }
+
+    /// An app whose PR #7 has `n` drafts on src/limits.rs, written on HEAD.
+    fn app_with_drafts(n: u32, body: &str, path: &str) -> App {
+        use revu_review::domain::CommentText;
+
+        let mut app = App::new();
+        let mut draft =
+            ReviewDraft::new(fixtures::id(7), revu_kernel::CommitSha::new(HEAD).unwrap()).unwrap();
+        for line in 1..=n {
+            let anchor = revu_kernel::LineAnchor {
+                path: path.into(),
+                line,
+                side: revu_kernel::DiffSide::Right,
+            };
+            draft.add(anchor, CommentText::parse(body).unwrap());
+        }
+        app.drafts.insert(fixtures::id(7), draft);
+        app
+    }
+
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn review(verdict: Verdict, older: Option<&str>) -> Compose {
+        Compose::review(
+            fixtures::id(7),
+            ReviewContext {
+                verdict,
+                older: older.map(|c| revu_kernel::CommitSha::new(c).unwrap()),
+            },
+        )
+    }
+
+    #[test]
+    fn a_review_window_says_what_it_sends() {
+        let app = app_with_drafts(2, "Use a const?\nIt reads better.", "src/limits.rs");
+        let shown = screen(&render_in(&app, &review(Verdict::Approve, None)));
+        assert!(shown.contains("Approve acme/api#7"), "{shown}");
+        assert!(shown.contains("Ctrl+S send to acme/api#7"), "{shown}");
+        assert!(
+            shown.contains("Sends an approval, for commit 0123456"),
+            "{shown}"
+        );
+        assert!(shown.contains("With your 2 draft comments:"), "{shown}");
+        assert!(shown.contains("src/limits.rs:2  Use a const? …"), "{shown}");
+
+        let shown = screen(&render(&review(Verdict::RequestChanges, None)));
+        assert!(shown.contains("Request changes on acme/api#7"), "{shown}");
+        assert!(shown.contains("No draft comments."), "{shown}");
+        assert!(shown.contains("Say what needs to change."), "{shown}");
+    }
+
+    #[test]
+    fn a_review_for_an_older_commit_says_so() {
+        let app = app_with_drafts(1, "nit", "src/limits.rs");
+        let older = review(
+            Verdict::Comment,
+            Some("fedcba9876543210fedcba9876543210fedcba98"),
+        );
+        let shown = screen(&render_in(&app, &older));
+        assert!(
+            shown.contains("for commit fedcba9: newer commits came since"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_long_list_of_drafts_says_how_many_more() {
+        let app = app_with_drafts(30, "nit", "src/limits.rs");
+        let shown = screen(&render_in(&app, &review(Verdict::Comment, None)));
+        assert!(shown.contains("With your 30 draft comments:"), "{shown}");
+        assert!(shown.contains("more, as shown in the Files tab"), "{shown}");
+    }
+
+    #[test]
+    fn drafts_in_a_review_show_their_hidden_characters() {
+        let app = app_with_drafts(1, &hostile::text("«body»"), &hostile::text("«path»"));
+        let buffer = render_in(&app, &review(Verdict::Comment, None));
+        hostile::assert_safe(&buffer, &["«path»", "⟨U+202E⟩"]);
     }
 }

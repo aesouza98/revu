@@ -3,10 +3,12 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use revu_review::domain::{PostError, Verdict};
+
 use super::app::{App, Confirm, Screen, Status};
-use super::compose::Next;
+use super::compose::{Compose, Next, Purpose};
 use super::msg::{Effect, Msg};
-use super::pull_request::{PullRequestTab, drafts};
+use super::pull_request::{PullRequestTab, drafts, review};
 use super::{inbox, pull_request};
 
 /// Rows a page key moves in lists and the Summary.
@@ -30,6 +32,12 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::CommentPosted { id, result } => comment_posted(app, id, result),
+        Msg::ReviewSubmitted {
+            id,
+            verdict,
+            comments,
+            result,
+        } => review_submitted(app, id, verdict, comments, result),
         Msg::InboxLoaded { filter, result } => {
             app.inbox.receive(filter, result);
             Vec::new()
@@ -38,9 +46,11 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             // A late answer for a pull request no longer on screen is dropped.
             if let Screen::PullRequest(screen) = &mut app.screen
                 && screen.id == id
-                && let Some(error) = screen.receive(result)
             {
-                app.status = Some(Status::error(format!("Could not refresh: {error}")));
+                if let Some(error) = screen.receive(result) {
+                    app.status = Some(Status::error(format!("Could not refresh: {error}")));
+                }
+                review::refresh(screen, app.drafts.get(&id));
             }
             Vec::new()
         }
@@ -81,17 +91,27 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     if let Screen::PullRequest(screen) = &mut app.screen
         && let Some(compose) = screen.open_window_mut()
     {
+        let reviewing = matches!(compose.purpose, Purpose::Review(_));
         return match compose.on_key(key) {
             Next::Stay => Vec::new(),
             Next::Hide => {
-                app.status = Some(Status::info(
-                    "Comment kept, not posted: C to go back to it.",
-                ));
+                app.status = Some(Status::info(if reviewing {
+                    "Review summary kept, not sent: a, x or s to go back to it."
+                } else {
+                    "Comment kept, not posted: C to go back to it."
+                }));
                 Vec::new()
             }
             Next::Discard if screen.draft_window.is_some() => {
                 screen.draft_window = None;
                 Vec::new()
+            }
+            Next::Discard if screen.review.as_ref().is_some_and(|r| r.open) => {
+                screen.review = None;
+                Vec::new()
+            }
+            Next::Submit { verdict, body } => {
+                review::submit(screen, app.drafts.get(&screen.id), verdict, body)
             }
             Next::Discard => {
                 screen.compose = None;
@@ -135,6 +155,19 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             _ => inbox::on_key(app, key),
         },
         Screen::PullRequest(screen) => match key.code {
+            KeyCode::Char(c @ ('a' | 'x' | 's'))
+                if !key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                let verdict = match c {
+                    'a' => Verdict::Approve,
+                    'x' => Verdict::RequestChanges,
+                    _ => Verdict::Comment,
+                };
+                if let Err(why) = review::open(screen, app.drafts.get(&screen.id), verdict) {
+                    app.status = Some(Status::error(why));
+                }
+                Vec::new()
+            }
             KeyCode::Char('c') if screen.tab == PullRequestTab::Files => {
                 if let Err(why) = drafts::start(screen, app.drafts.get(&screen.id)) {
                     app.status = Some(Status::error(why));
@@ -185,14 +218,27 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             KeyCode::Char('q') | KeyCode::Esc => {
                 // A kept comment belongs to this pull request: leaving
                 // drops it, so that asks first. Drafts stay.
-                if armed == Some(Confirm::Leave) || !app.has_kept_comment() {
+                let has_text = |w: &Option<Compose>| w.as_ref().is_some_and(|w| w.has_text());
+                let (comment, summary) = (has_text(&screen.compose), has_text(&screen.review));
+                if armed == Some(Confirm::Leave) || !(comment || summary) {
                     app.screen = Screen::Inbox;
                 } else {
                     app.armed = Some(Confirm::Leave);
-                    app.status = Some(Status::error(
-                        "Your comment isn't posted: q again to leave and lose it, \
-                         or C to go back to it.",
-                    ));
+                    let what = match (comment, summary) {
+                        (true, true) => {
+                            "Your comment and review summary aren't sent: q again to leave and \
+                             lose them, or C or a, x, s to go back to them."
+                        }
+                        (false, true) => {
+                            "Your review summary isn't sent: q again to leave and lose it, or \
+                             a, x or s to go back to it."
+                        }
+                        _ => {
+                            "Your comment isn't posted: q again to leave and lose it, or C to \
+                             go back to it."
+                        }
+                    };
+                    app.status = Some(Status::error(what));
                 }
                 Vec::new()
             }
@@ -226,6 +272,50 @@ fn comment_posted(
             let reload = error.may_have_posted();
             if let Some(compose) = &mut screen.compose {
                 compose.failed(&error);
+            }
+            if reload { screen.reload() } else { Vec::new() }
+        }
+    }
+}
+
+/// GitHub's answer to a review. Sent: the drafts go (they're on GitHub
+/// now), the window closes and the pull request reloads. Not sent: the
+/// window keeps everything and says why; if it may have been sent after
+/// all, the pull request reloads so it can be checked, and sending again
+/// first asks.
+fn review_submitted(
+    app: &mut App,
+    id: revu_kernel::PullRequestRef,
+    verdict: Verdict,
+    comments: usize,
+    result: Result<(), PostError>,
+) -> Vec<Effect> {
+    if result.is_ok() {
+        // Whatever is on screen: sending them again would post them twice.
+        app.drafts.remove(&id);
+    }
+    let shown = match &mut app.screen {
+        Screen::PullRequest(screen) if screen.id == id && screen.review.is_some() => Some(screen),
+        _ => None,
+    };
+    let Some(screen) = shown else {
+        app.status = Some(match &result {
+            Ok(()) => Status::info(review::sent(&id, verdict, comments)),
+            Err(error) => Status::error(format!("Review on {id} not sent: {error}")),
+        });
+        return Vec::new();
+    };
+    match result {
+        Ok(()) => {
+            screen.review = None;
+            *screen.files.layout.get_mut() = None;
+            app.status = Some(Status::info(review::sent(&id, verdict, comments)));
+            screen.reload()
+        }
+        Err(error) => {
+            let reload = error.may_have_posted();
+            if let Some(window) = &mut screen.review {
+                window.failed(&error);
             }
             if reload { screen.reload() } else { Vec::new() }
         }
