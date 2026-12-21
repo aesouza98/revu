@@ -248,6 +248,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3 …", "jump to a filter by its number"),
     ("s", "sort by a column, or reverse it"),
+    ("s, then Ctrl+S", "save the sort as your default"),
     ("o", "open the pull request on GitHub"),
     ("r", "refresh this filter"),
     ("?", "this help"),
@@ -386,7 +387,7 @@ mod tests {
             " 6 ▲ Age",
             "Age          oldest first",
             "Review       changes requested first",
-            "Enter or 1–6 · again reverses · Esc",
+            "Enter or 1–6 · again reverses · Ctrl+S save · Esc",
         ] {
             assert!(
                 screen.contains(expected),

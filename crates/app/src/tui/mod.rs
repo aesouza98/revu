@@ -29,6 +29,7 @@ use crossterm::execute;
 use futures::StreamExt;
 use ratatui::DefaultTerminal;
 use revu_kernel::{PullRequestRef, WebUrl};
+use revu_pull_requests::domain::InboxSort;
 use tokio::sync::mpsc;
 
 use crate::bootstrap::Services;
@@ -44,6 +45,7 @@ const TICK: Duration = Duration::from_millis(120);
 pub async fn run(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
+    sort: InboxSort,
 ) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
     // A paste arrives as one event of text, so a pasted line break can't
@@ -59,7 +61,7 @@ pub async fn run(
     if let Err(error) = execute!(stdout(), EnableBracketedPaste) {
         tracing::warn!(%error, "could not turn on bracketed paste");
     }
-    let result = event_loop(&mut terminal, services, pull_request).await;
+    let result = event_loop(&mut terminal, services, pull_request, sort).await;
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
@@ -69,9 +71,10 @@ async fn event_loop(
     terminal: &mut DefaultTerminal,
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
+    sort: InboxSort,
 ) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut app = App::with_filters(services.inbox.filters());
+    let mut app = App::with_filters(services.inbox.filters()).with_sort(sort);
     let runner = EffectRunner::new(services, tx);
     if let Some((id, url)) = pull_request {
         runner.run_all(app.open(id, url));

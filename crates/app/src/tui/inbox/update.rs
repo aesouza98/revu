@@ -1,6 +1,6 @@
 //! The PR list's keys.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_pull_requests::domain::SortColumn;
 
 use crate::tui::app::{App, Screen};
@@ -43,12 +43,19 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 }
 
 /// The sort menu takes every key while it's open.
-pub(crate) fn on_sort_menu_key(app: &mut App, code: KeyCode) {
+pub(crate) fn on_sort_menu_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
     let Some(menu) = &mut inbox.sort_menu else {
-        return;
+        return Vec::new();
     };
-    match code {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        if key.code == KeyCode::Char('s') {
+            inbox.sort_menu = None;
+            return vec![Effect::SaveSort(inbox.sort)];
+        }
+        return Vec::new();
+    }
+    match key.code {
         KeyCode::Char('j') | KeyCode::Down => menu.move_cursor(1),
         KeyCode::Char('k') | KeyCode::Up => menu.move_cursor(-1),
         KeyCode::Enter => {
@@ -63,6 +70,7 @@ pub(crate) fn on_sort_menu_key(app: &mut App, code: KeyCode) {
         KeyCode::Char('s' | 'q') | KeyCode::Esc => inbox.sort_menu = None,
         _ => {}
     }
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -259,6 +267,55 @@ mod tests {
             assert!(!app.should_quit, "{close:?} doesn't quit");
             assert_eq!(app.inbox.sort, InboxSort::default());
         }
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn ctrl_s_in_the_sort_menu_saves_the_sort_shown() {
+        let mut app = loaded_app(&[1, 2]);
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('5'));
+        press(&mut app, KeyCode::Char('s'));
+        // The cursor is on another column: the sort shown is what's saved.
+        press(&mut app, KeyCode::Char('k'));
+        let review = InboxSort::default().pick(SortColumn::Review);
+        assert_eq!(
+            update(&mut app, Msg::Key(ctrl('s'))),
+            [Effect::SaveSort(review)]
+        );
+        assert!(app.inbox.sort_menu.is_none());
+        assert_eq!(app.inbox.sort, review);
+    }
+
+    #[test]
+    fn other_ctrl_keys_in_the_sort_menu_do_nothing() {
+        let mut app = loaded_app(&[1, 2]);
+        press(&mut app, KeyCode::Char('s'));
+        for c in ['j', 'q', '1', 'r'] {
+            assert_eq!(update(&mut app, Msg::Key(ctrl(c))), []);
+        }
+        assert!(app.inbox.sort_menu.is_some());
+        assert_eq!(app.inbox.sort, InboxSort::default());
+    }
+
+    #[test]
+    fn a_saved_sort_orders_the_list_from_the_start() {
+        let by_number = InboxSort::default()
+            .pick(SortColumn::PullRequest)
+            .pick(SortColumn::PullRequest);
+        let mut app = App::new().with_sort(by_number);
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(1), pr(3), pr(2)])),
+            },
+        );
+        assert_eq!(numbers(&app, 0), [3, 2, 1]);
     }
 
     #[test]

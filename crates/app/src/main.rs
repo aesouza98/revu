@@ -38,7 +38,13 @@ CONFIG:
         repos = [\"acme/api\", \"acme/web\"]
         orgs = [\"acme-platform\"]    # every repository of an organization
 
-    Up to 100 in all. A mistake in the file stops revu and says where.
+    Up to 100 in all. The PR list's sort (Ctrl+S in its sort menu saves it):
+
+        [pr_list]
+        sort = \"review\"     # pull-request, title, author, changes, review, age
+        order = \"descending\" # optional: ascending if left out
+
+    A mistake in the file stops revu and says where.
 
 LOGS:
     Written to the user cache directory (revu/revu.log).
@@ -69,6 +75,7 @@ async fn main() -> anyhow::Result<()> {
         Err(reason) => eprintln!("revu: running without a log ({reason})"),
     }
     let config = config::load()?;
+    let sort = config.sort;
     let services = bootstrap::wire(config).await?;
-    tui::run(services, pull_request).await
+    tui::run(services, pull_request, sort).await
 }
