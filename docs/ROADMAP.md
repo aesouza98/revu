@@ -45,11 +45,12 @@ The first phase that writes to GitHub. One PR per step:
           published later; it shows hidden characters as `⟨U+XXXX⟩` tokens
    [x] b. TUI: the compose window, proven end to end with a conversation comment (`C`, `Ctrl+S` posts,
           reload after)
-4. [ ] TUI: draft inline comments, kept per PR; quitting with drafts asks first (`q`, and `Ctrl+C`:
+4. [x] TUI: draft inline comments, kept per PR; quitting with drafts asks first (`q`, and `Ctrl+C`:
        with drafts, a second `Ctrl+C` quits; without, it quits at once as before)
    [x] a. add and show: `c` on the cursor line (the comment toggle moves to `h`), shown under the line
           as unsent; after newer commits, listed instead, for the commit they were written on
-   [ ] b. edit (`c` on a line with a draft) and delete (`d`)
+   [x] b. edit (`c` on a line with a draft) and delete (`d`, or `D` for all of a PR's drafts, which
+          also clears drafts left on an older commit)
 5. [ ] TUI: submit the review (`a` / `x` / `s`): body, summary of what is sent, `Ctrl+S`, reload after
 6. [ ] (optional) reply to an existing thread
 

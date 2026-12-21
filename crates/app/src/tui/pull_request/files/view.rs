@@ -503,7 +503,8 @@ impl DiffLayout {
         let note = match behind {
             Some(commit) => format!(
                 " Your {what}, written on commit {}: newer commits came since, so they \
-                 aren't placed on this diff. They're kept, and go with your review on that commit.",
+                 aren't placed on this diff. They're kept, and go with your review on that \
+                 commit; D deletes them.",
                 commit.short()
             ),
             None => format!(" Your {what}, not on a line of this diff:"),
@@ -603,7 +604,8 @@ fn draft_rows(draft: &DraftComment, place: &str, indent: &str, width: usize) -> 
 fn orphan_rows(drafts: &[&DraftComment], commit: &CommitSha, width: usize) -> Vec<Line<'static>> {
     let note = format!(
         " Your {} on files no longer in this list (deleted, renamed, or past GitHub's list), \
-         written on commit {}. They're kept, and go with your review on that commit.",
+         written on commit {}. They're kept, and go with your review on that commit; D deletes \
+         them.",
         count(drafts.len(), "draft", "drafts"),
         commit.short()
     );

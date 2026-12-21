@@ -24,8 +24,8 @@ pub struct App {
     /// pull request keeps them. Never empty: a draft goes with its last
     /// comment.
     pub drafts: HashMap<PullRequestRef, ReviewDraft>,
-    /// A question about losing an unsent comment: the same key again goes
-    /// ahead, any other key takes it back.
+    /// A question about losing an unsent comment or a draft: the same key
+    /// again goes ahead, any other key takes it back.
     pub armed: Option<Confirm>,
 }
 
@@ -38,6 +38,10 @@ pub enum Confirm {
     QuitFromList,
     /// q or Esc: leave the pull request.
     Leave,
+    /// d: delete the draft on the cursor's line.
+    DeleteDraft,
+    /// D: delete every draft of the pull request.
+    DeleteAllDrafts,
 }
 
 impl App {
