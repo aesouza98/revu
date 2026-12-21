@@ -1,5 +1,6 @@
-//! The compose window: writing a comment, and posting it once, or saving it
-//! as a draft on a line of the diff.
+//! The compose window: writing a comment and posting it once, saving a
+//! draft on a line of the diff, or writing a review's summary and sending
+//! the review once.
 //!
 //! A comment on the conversation: `Esc` closes the window and keeps the
 //! comment, so the pull request can be read (or checked, after no clear
@@ -8,6 +9,9 @@
 //! A draft on a line, new or being edited: `Ctrl+S` saves it, and nothing
 //! is sent. `Esc` closes the window, asking first if that would drop text
 //! or changes.
+//!
+//! A review: like a comment on the conversation, `Esc` keeps the summary
+//! and `Ctrl+D` discards it; `a`, `x` or `s` brings it back.
 //!
 //! Its own keys (`Ctrl+S`, `Esc`, `Ctrl+D`) are checked before the editor sees a key,
 //! and a paste arrives as text ([`Compose::paste`]), never as keys, so a
@@ -20,7 +24,7 @@ mod view;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_editor::Editor;
 use revu_kernel::{CommitSha, LineAnchor, PullRequestRef};
-use revu_review::domain::{CommentText, DraftId, MAX_COMMENT_CHARS, PostError, TextError};
+use revu_review::domain::{CommentText, DraftId, MAX_COMMENT_CHARS, PostError, TextError, Verdict};
 
 use super::msg::Effect;
 use super::view::format::thousands;
@@ -31,8 +35,7 @@ pub use view::draw;
 #[derive(Debug)]
 pub struct Compose {
     pub target: PullRequestRef,
-    /// For a draft: the line it's on. `None` for the conversation.
-    pub line: Option<DraftLine>,
+    pub purpose: Purpose,
     pub editor: Editor,
     /// Shown over the pull request. Closed, it keeps the comment until `C`.
     pub open: bool,
@@ -48,6 +51,26 @@ pub struct Compose {
     armed: Option<Ask>,
     /// What this run of `Ctrl+S` presses has confirmed.
     confirmed: Vec<Ask>,
+}
+
+/// What the window writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Purpose {
+    /// A comment on the pull request's conversation, posted at once.
+    Conversation,
+    /// A draft on a line of the diff, saved and not sent.
+    Draft(DraftLine),
+    /// A review's summary, sent with the pull request's drafts.
+    Review(ReviewContext),
+}
+
+/// What a review window needs to know beyond its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewContext {
+    pub verdict: Verdict,
+    /// The drafts' commit, when the pull request has newer ones: the review
+    /// goes for this one. Kept current by the screen.
+    pub older: Option<CommitSha>,
 }
 
 /// Where a draft goes: a line, on the diff of one commit.
@@ -81,6 +104,8 @@ enum Ask {
     PostAgain,
     /// Post, or save, hidden characters.
     PostHidden,
+    /// Send a review for an older commit than the head.
+    SendOlder,
 }
 
 /// What the screen does after a key.
@@ -97,6 +122,12 @@ pub enum Next {
         line: DraftLine,
         body: CommentText,
     },
+    /// Send the review, if the drafts make one GitHub takes. The screen
+    /// checks, then marks the window [`Compose::posting`].
+    Submit {
+        verdict: Verdict,
+        body: Option<CommentText>,
+    },
 }
 
 impl Compose {
@@ -104,7 +135,7 @@ impl Compose {
     pub fn new(target: PullRequestRef) -> Self {
         Self {
             target,
-            line: None,
+            purpose: Purpose::Conversation,
             // The kernel's list, so the editor shows exactly what the rest
             // of revu treats as hidden.
             editor: Editor::new()
@@ -124,12 +155,24 @@ impl Compose {
     /// to edit, starting from `text`.
     pub fn draft(target: PullRequestRef, line: DraftLine, text: &str) -> Self {
         let mut compose = Self {
-            line: Some(line),
+            purpose: Purpose::Draft(line),
             ..Self::new(target)
         };
         compose.editor.set_text(text);
         compose.original = compose.editor.text().to_owned();
         compose
+    }
+
+    /// A review's summary.
+    pub fn review(target: PullRequestRef, context: ReviewContext) -> Self {
+        Self {
+            purpose: Purpose::Review(context),
+            ..Self::new(target)
+        }
+    }
+
+    pub fn is_draft(&self) -> bool {
+        matches!(self.purpose, Purpose::Draft(_))
     }
 
     /// Whether the text differs from what the window opened with.
@@ -150,7 +193,7 @@ impl Compose {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
-            KeyCode::Esc if self.line.is_some() => {
+            KeyCode::Esc if self.is_draft() => {
                 if !self.is_changed() || armed == Some(Ask::Discard) {
                     return Next::Discard;
                 }
@@ -172,12 +215,16 @@ impl Compose {
                     Next::Discard
                 };
             }
-            KeyCode::Char('d') if ctrl && self.line.is_none() => {
+            KeyCode::Char('d') if ctrl && !self.is_draft() => {
                 if !self.has_text() || armed == Some(Ask::Discard) {
                     return Next::Discard;
                 }
                 self.confirmed.clear();
-                self.ask(Ask::Discard, "Ctrl+D again to discard this comment.".into());
+                let what = match self.purpose {
+                    Purpose::Review(_) => "Ctrl+D again to discard this summary; your drafts stay.",
+                    _ => "Ctrl+D again to discard this comment.",
+                };
+                self.ask(Ask::Discard, what.into());
                 return Next::Stay;
             }
             _ => {}
@@ -206,45 +253,53 @@ impl Compose {
         });
     }
 
-    /// `Ctrl+S`: post, or save a draft, unless something needs confirming
-    /// first. Each such question needs its own second `Ctrl+S`.
+    /// `Ctrl+S`: post, save a draft, or send a review, unless something
+    /// needs confirming first. Each such question needs its own second
+    /// `Ctrl+S`.
     fn post(&mut self, armed: Option<Ask>) -> Next {
         if let Some(ask) = armed.filter(|&a| a != Ask::Discard) {
             self.confirmed.push(ask);
         }
-        let verb = if self.line.is_some() { "save" } else { "post" };
-        let body = match CommentText::parse(self.editor.text()) {
+        let verb = match self.purpose {
+            Purpose::Conversation => "post",
+            Purpose::Draft(_) => "save",
+            Purpose::Review(_) => "send",
+        };
+        let body = match self.body() {
             Ok(body) => body,
-            Err(error) => {
+            Err(why) => {
                 self.confirmed.clear();
-                self.notice = Some(Notice {
-                    text: match error {
-                        TextError::Blank if self.line.is_some() => {
-                            "Nothing to save: the comment has no visible text. To delete a \
-                             draft, d on its line."
-                                .into()
-                        }
-                        TextError::Blank => {
-                            format!("Nothing to {verb}: the comment has no visible text.")
-                        }
-                        TextError::TooLong { chars, max } => format!(
-                            "Too long: {} characters, GitHub takes at most {}.",
-                            thousands(chars),
-                            thousands(max)
-                        ),
-                    },
-                    kind: NoticeKind::Error,
-                });
+                self.refused(why);
                 return Next::Stay;
             }
         };
         if self.uncertain && !self.confirmed.contains(&Ask::PostAgain) {
-            self.ask(
-                Ask::PostAgain,
-                "It may already be posted: Esc to check the conversation (C brings \
-                 this back), or Ctrl+S again to post it anyway."
-                    .into(),
+            let text = match self.purpose {
+                Purpose::Review(_) => {
+                    "It may already be sent: Esc to check the pull request (a, x or s brings \
+                     this back), or Ctrl+S again to send it anyway."
+                }
+                _ => {
+                    "It may already be posted: Esc to check the conversation (C brings \
+                     this back), or Ctrl+S again to post it anyway."
+                }
+            };
+            self.ask(Ask::PostAgain, text.into());
+            return Next::Stay;
+        }
+        if let Purpose::Review(ReviewContext {
+            older: Some(commit),
+            ..
+        }) = &self.purpose
+            && !self.confirmed.contains(&Ask::SendOlder)
+        {
+            let text = format!(
+                "Your drafts are on commit {0}, and newer commits came since: the review goes \
+                 for {0}, and GitHub marks a comment outdated where its line changed. Ctrl+S \
+                 again to send.",
+                commit.short()
             );
+            self.ask(Ask::SendOlder, text);
             return Next::Stay;
         }
         let hidden = self.editor.token_count();
@@ -265,20 +320,56 @@ impl Compose {
         }
         self.confirmed.clear();
         self.notice = None;
-        if let Some(line) = &self.line {
-            return Next::Save {
+        match (&self.purpose, body) {
+            (Purpose::Review(context), body) => Next::Submit {
+                verdict: context.verdict,
+                body,
+            },
+            (_, None) => unreachable!("only a review's summary may be empty"),
+            (Purpose::Draft(line), Some(body)) => Next::Save {
                 line: line.clone(),
                 body,
-            };
+            },
+            (Purpose::Conversation, Some(body)) => {
+                self.posting = true;
+                Next::Post(Effect::PostComment {
+                    id: self.target.clone(),
+                    body,
+                })
+            }
         }
-        self.posting = true;
-        Next::Post(Effect::PostComment {
-            id: self.target.clone(),
-            body,
-        })
     }
 
-    /// The draft couldn't be saved: say why, and keep the text.
+    /// The text, checked. A review's summary may be left empty (`None`);
+    /// every other text must have something visible.
+    fn body(&self) -> Result<Option<CommentText>, String> {
+        let text = self.editor.text();
+        let review = matches!(self.purpose, Purpose::Review(_));
+        if review && text.trim().is_empty() {
+            return Ok(None);
+        }
+        CommentText::parse(text)
+            .map(Some)
+            .map_err(|error| match error {
+                TextError::Blank if review => {
+                    "The summary has nothing visible: delete what's there, or write something."
+                        .into()
+                }
+                TextError::Blank if self.is_draft() => {
+                    "Nothing to save: the comment has no visible text. To delete a draft, d on \
+                 its line."
+                        .into()
+                }
+                TextError::Blank => "Nothing to post: the comment has no visible text.".into(),
+                TextError::TooLong { chars, max } => format!(
+                    "Too long: {} characters, GitHub takes at most {}.",
+                    thousands(chars),
+                    thousands(max)
+                ),
+            })
+    }
+
+    /// It couldn't be saved or sent: say why, and keep the text.
     pub fn refused(&mut self, why: String) {
         self.notice = Some(Notice {
             text: why,
@@ -298,15 +389,19 @@ impl Compose {
     /// again. After no clear answer, sending again first asks.
     pub fn failed(&mut self, error: &PostError) {
         self.posting = false;
-        let text = if error.may_have_posted() {
-            self.uncertain = true;
-            format!(
+        let text = match (error.may_have_posted(), &self.purpose) {
+            (true, Purpose::Review(_)) => format!(
+                "{error}. Esc closes this window to check the pull request (just \
+                 refreshed); a, x or s brings your summary back."
+            ),
+            (true, _) => format!(
                 "{error}. Esc closes this window to check the conversation (just \
                  refreshed); C brings your text back."
-            )
-        } else {
-            format!("Not posted: {error}")
+            ),
+            (false, Purpose::Review(_)) => format!("Not sent: {error}"),
+            (false, _) => format!("Not posted: {error}"),
         };
+        self.uncertain |= error.may_have_posted();
         self.notice = Some(Notice {
             text,
             kind: NoticeKind::Error,
@@ -467,5 +562,91 @@ mod tests {
         asks(&mut compose, "may already be posted");
         asks(&mut compose, "hidden");
         posts(&mut compose, "LGTM\u{200B}");
+    }
+
+    // --- A review's summary ---
+
+    fn reviewing(verdict: Verdict, older: Option<&str>) -> Compose {
+        Compose::review(
+            fixtures::id(7),
+            ReviewContext {
+                verdict,
+                older: older.map(|c| CommitSha::new(c).unwrap()),
+            },
+        )
+    }
+
+    #[test]
+    fn an_empty_summary_is_no_summary() {
+        let mut compose = reviewing(Verdict::Approve, None);
+        compose.paste("  \n ");
+        assert_eq!(
+            compose.on_key(ctrl_s()),
+            Next::Submit {
+                verdict: Verdict::Approve,
+                body: None
+            }
+        );
+        assert!(
+            !compose.posting,
+            "the screen marks it, once the review is made"
+        );
+    }
+
+    #[test]
+    fn a_summary_of_only_hidden_characters_is_refused() {
+        let mut compose = reviewing(Verdict::Comment, None);
+        compose.paste("\u{200B}");
+        assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
+        assert!(compose.notice.unwrap().text.contains("nothing visible"));
+    }
+
+    #[test]
+    fn a_review_for_an_older_commit_asks_first() {
+        let older = "fedcba9876543210fedcba9876543210fedcba98";
+        let mut compose = reviewing(Verdict::Approve, Some(older));
+        assert_eq!(compose.on_key(ctrl_s()), Next::Stay);
+        let notice = compose.notice.clone().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Ask);
+        assert!(notice.text.contains("commit fedcba9"), "{notice:?}");
+        assert!(matches!(compose.on_key(ctrl_s()), Next::Submit { .. }));
+    }
+
+    #[test]
+    fn after_no_clear_answer_a_review_asks_before_each_question() {
+        let older = "fedcba9876543210fedcba9876543210fedcba98";
+        let mut compose = reviewing(Verdict::Approve, Some(older));
+        compose.paste("ok\u{202E}");
+        compose.failed(&PostError::Unknown("timed out".into()));
+        assert!(
+            compose
+                .notice
+                .clone()
+                .unwrap()
+                .text
+                .contains("a, x or s brings")
+        );
+        asks(&mut compose, "may already be sent");
+        asks(&mut compose, "newer commits");
+        asks(&mut compose, "hidden");
+        assert!(matches!(compose.on_key(ctrl_s()), Next::Submit { .. }));
+    }
+
+    #[test]
+    fn esc_keeps_a_summary_and_ctrl_d_says_drafts_stay() {
+        let mut compose = reviewing(Verdict::Comment, None);
+        compose.paste("LGTM");
+        assert_eq!(compose.on_key(key(KeyCode::Esc)), Next::Hide);
+        compose.open = true;
+        assert_eq!(compose.on_key(ctrl_d()), Next::Stay);
+        assert!(
+            compose
+                .notice
+                .clone()
+                .unwrap()
+                .text
+                .contains("your drafts stay")
+        );
+        assert_eq!(compose.on_key(ctrl_d()), Next::Discard);
     }
 }

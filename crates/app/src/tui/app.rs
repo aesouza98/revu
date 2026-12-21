@@ -81,7 +81,7 @@ impl App {
     /// written, shown or kept. Drafts stay: they belong to the app.
     pub fn has_kept_comment(&self) -> bool {
         matches!(&self.screen, Screen::PullRequest(screen)
-            if [&screen.compose, &screen.draft_window]
+            if [&screen.compose, &screen.draft_window, &screen.review]
                 .into_iter()
                 .flatten()
                 .any(|c| c.has_text()))
