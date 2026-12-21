@@ -51,11 +51,13 @@ The first phase that writes to GitHub. One PR per step:
           as unsent; after newer commits, listed instead, for the commit they were written on
    [x] b. edit (`c` on a line with a draft) and delete (`d`, or `D` for all of a PR's drafts, which
           also clears drafts left on an older commit)
-5. [ ] TUI: submit the review (`a` / `x` / `s`): body, summary of what is sent, `Ctrl+S`, reload after
+5. [x] TUI: submit the review (`a` / `x` / `s`): body, summary of what is sent, `Ctrl+S`, reload after
    [x] a. the review window: its summary, what it sends, GitHub's rules checked first; sent once, the
           drafts cleared once GitHub has it; a second `Ctrl+S` for drafts on an older commit, and
           after no clear answer
-   [ ] b. after no clear answer, check whether it arrived (#50), with the viewer's login
+   [x] b. after no clear answer, look whether it arrived (#50): a new review or comment of yours, the
+          same as what was sent; the window says what it found and you decide (`Ctrl+Y` it arrived,
+          `Ctrl+S` send again)
 6. [ ] (optional) reply to an existing thread
 
 Decisions:
