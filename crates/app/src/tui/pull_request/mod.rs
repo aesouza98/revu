@@ -5,6 +5,7 @@ mod files;
 pub mod reply;
 pub mod review;
 mod summary;
+mod summary_search;
 mod update;
 mod view;
 
@@ -18,10 +19,12 @@ use super::compose::Compose;
 use super::msg::Effect;
 use files::FilesTab;
 use summary::SummaryCache;
+use summary_search::SummarySearch;
 
 pub(crate) use files::on_search_key as on_files_search_key;
+pub(crate) use summary_search::on_key as on_summary_search_key;
 pub(crate) use update::on_key;
-pub use view::{FILES_HELP, FILES_HINTS, FILES_SEARCH_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
+pub use view::{FILES_HELP, FILES_HINTS, SEARCH_TYPING_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
 
 /// One pull request, opened from the inbox or the command line.
 #[derive(Debug)]
@@ -41,9 +44,13 @@ pub struct PullRequestScreen {
     /// How far the content can scroll, set by the view each time it draws:
     /// only the view knows how lines wrap at the current width.
     pub max_scroll: Cell<usize>,
+    /// Rows the Summary has on screen, set by the view each time it draws.
+    pub summary_height: Cell<usize>,
     /// The view's laid-out Summary, kept between draws; cleared when a new
     /// load arrives.
     pub summary: RefCell<Option<SummaryCache>>,
+    /// `/` on the Summary: text to find in it, until it's cleared.
+    pub summary_search: Option<SummarySearch>,
     /// The comment on the conversation being written, open or kept (see
     /// [`Compose::open`]). Open, it takes every key until it closes.
     pub compose: Option<Compose>,
@@ -77,7 +84,9 @@ impl PullRequestScreen {
             files: FilesTab::default(),
             scroll: 0,
             max_scroll: Cell::new(0),
+            summary_height: Cell::new(0),
             summary: RefCell::new(None),
+            summary_search: None,
             compose: None,
             draft_window: None,
             review: None,
@@ -125,6 +134,7 @@ impl PullRequestScreen {
                 let shown = self.selected_file().map(|f| f.path.clone());
                 self.pull_request = Some(pull_request);
                 *self.summary.get_mut() = None;
+                self.forget_summary_row();
                 *self.files.layout.get_mut() = None;
                 // A refresh can change the files: stay on the same file if
                 // it is still there, otherwise within the list, at its top.

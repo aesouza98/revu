@@ -2,7 +2,7 @@
 
 use jiff::Timestamp;
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
@@ -12,6 +12,7 @@ use revu_pull_requests::domain::{
 };
 
 use super::PullRequestScreen;
+use crate::tui::search::{self, Needle, mark_line, row_text};
 use crate::tui::view::ACCENT;
 use crate::tui::view::format::{self, plain};
 
@@ -22,6 +23,15 @@ pub(super) fn draw_summary(
     screen: &PullRequestScreen,
     pr: &PullRequest,
 ) {
+    // The search line, under the tab while a search is on.
+    let (body, line) = match &screen.summary_search {
+        Some(_) => {
+            let [body, line] =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(body);
+            (body, Some(line))
+        }
+        None => (body, None),
+    };
     let inner = block.inner(body);
     let height = usize::from(inner.height);
     if let Some(note) = more_on_github(pr) {
@@ -35,9 +45,32 @@ pub(super) fn draw_summary(
     let rows = cache.rows(inner.width);
     let max = rows.len().saturating_sub(height);
     screen.max_scroll.set(max);
+    screen.summary_height.set(height);
     let start = screen.scroll.min(max);
-    let visible = rows[start..rows.len().min(start + height)].to_vec();
+    let needle = screen
+        .summary_search
+        .as_ref()
+        .and_then(|s| s.search.needle());
+    let visible: Vec<Line> = rows[start..rows.len().min(start + height)]
+        .iter()
+        .map(|row| match &needle {
+            Some(needle) => mark_line(row, needle),
+            None => row.clone(),
+        })
+        .collect();
     frame.render_widget(Paragraph::new(visible).block(block), body);
+
+    if let (Some(summary_search), Some(line)) = (&screen.summary_search, line) {
+        let found = needle.as_ref().map_or(&[][..], |n| cache.rows_with(n));
+        let note = summary_search.note(found, start..start + height, inner.width);
+        search::draw_line(
+            frame,
+            line,
+            &summary_search.search,
+            "find in the Summary",
+            &note,
+        );
+    }
 }
 
 /// One line of the Summary, before wrapping.
@@ -58,6 +91,9 @@ pub struct SummaryCache {
     pieces: Vec<Piece>,
     width: u16,
     rows: Vec<Line<'static>>,
+    /// The rows a search found, with what it looked for and the width:
+    /// searched again only when either changes, not on every draw.
+    found: Option<(Needle, u16, Vec<usize>)>,
 }
 
 impl SummaryCache {
@@ -66,7 +102,32 @@ impl SummaryCache {
             pieces,
             width: 0,
             rows: Vec::new(),
+            found: None,
         }
+    }
+
+    /// The width the rows were last laid out for.
+    pub(super) fn width(&self) -> u16 {
+        self.width
+    }
+
+    /// The rows, as last laid out, with what `needle` finds.
+    pub(super) fn rows_with(&mut self, needle: &Needle) -> &[usize] {
+        let fresh = self
+            .found
+            .as_ref()
+            .is_some_and(|(n, width, _)| n == needle && *width == self.width);
+        if !fresh {
+            let rows = self
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| needle.is_in(&row_text(row)))
+                .map(|(i, _)| i)
+                .collect();
+            self.found = Some((needle.clone(), self.width, rows));
+        }
+        self.found.as_ref().map_or(&[], |(_, _, rows)| rows)
     }
 
     /// The screen rows at `width`, wrapped again only if it changed.

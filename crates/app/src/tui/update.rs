@@ -41,6 +41,11 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 && screen.is_typing_diff_search()
             {
                 screen.paste_in_diff_search(&text);
+            } else if let Screen::PullRequest(screen) = &mut app.screen
+                && screen.tab == PullRequestTab::Summary
+                && screen.is_typing_summary_search()
+            {
+                screen.paste_in_summary_search(&text);
             }
             Vec::new()
         }
@@ -209,12 +214,15 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     if matches!(app.screen, Screen::Inbox) && app.inbox.is_typing_search() {
         return inbox::on_search_key(app, key);
     }
-    if let Screen::PullRequest(screen) = &mut app.screen
-        && screen.tab == PullRequestTab::Files
-        && screen.is_typing_diff_search()
-    {
-        pull_request::on_files_search_key(screen, key);
-        return Vec::new();
+    if let Screen::PullRequest(screen) = &mut app.screen {
+        if screen.tab == PullRequestTab::Files && screen.is_typing_diff_search() {
+            pull_request::on_files_search_key(screen, key);
+            return Vec::new();
+        }
+        if screen.tab == PullRequestTab::Summary && screen.is_typing_summary_search() {
+            pull_request::on_summary_search_key(screen, key);
+            return Vec::new();
+        }
     }
     if key.code == KeyCode::Char('?') {
         app.show_help = true;
@@ -312,6 +320,12 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 if screen.tab == PullRequestTab::Files && screen.files.search.is_some() =>
             {
                 screen.files.search = None;
+                Vec::new()
+            }
+            KeyCode::Esc
+                if screen.tab == PullRequestTab::Summary && screen.summary_search.is_some() =>
+            {
+                screen.summary_search = None;
                 Vec::new()
             }
             KeyCode::Char('q') | KeyCode::Esc => {

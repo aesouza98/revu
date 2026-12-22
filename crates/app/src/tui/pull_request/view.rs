@@ -112,6 +112,7 @@ pub const SUMMARY_HINTS: &[(&str, &str)] = &[
     ("Tab", "files"),
     ("C", "comment"),
     ("a/x/s", "review"),
+    ("/", "search"),
     ("O", "open in browser"),
     ("r", "refresh"),
     ("?", "help"),
@@ -138,6 +139,8 @@ pub const SUMMARY_HELP: &[(&str, &str)] = &[
     ("j / k, ↓ / ↑", "scroll"),
     ("PgDn / PgUp, Space", "scroll a page"),
     ("g / G", "top / bottom"),
+    ("/", "find in the Summary; Enter keeps it"),
+    ("n / N", "next / previous match, once kept"),
     ("Tab, 1 2", "switch tabs"),
     ("C", "comment (or reopen the kept one)"),
     ("a", "review: approve"),
@@ -146,7 +149,7 @@ pub const SUMMARY_HELP: &[(&str, &str)] = &[
     ("O", "open the pull request on GitHub"),
     ("r", "refresh"),
     ("?", "this help"),
-    ("q, Esc", "back to the inbox"),
+    ("q, Esc", "back (Esc clears a search first)"),
     ("Ctrl+C", "quit"),
 ];
 
@@ -177,5 +180,5 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("Ctrl+C", "quit"),
 ];
 
-/// The Files tab's keys in the status bar while typing a search.
-pub const FILES_SEARCH_HINTS: &[(&str, &str)] = &[("Enter", "keep"), ("Esc", "cancel")];
+/// The keys in the status bar while typing a search, on either tab.
+pub const SEARCH_TYPING_HINTS: &[(&str, &str)] = &[("Enter", "keep"), ("Esc", "cancel")];
