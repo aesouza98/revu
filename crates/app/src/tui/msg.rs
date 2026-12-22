@@ -1,6 +1,8 @@
 use crossterm::event::KeyEvent;
 use revu_kernel::{LineAnchor, PullRequestRef, WebUrl};
-use revu_pull_requests::domain::{InboxFilter, InboxPage, InboxSort, PullRequest};
+use revu_pull_requests::domain::{
+    InboxFilter, InboxPage, InboxSort, PullRequest, RequiredCiReport,
+};
 use revu_review::domain::{CommentText, PostError, ReviewSubmission, Seen, Verdict};
 
 /// Something that happened: input, time passing, or the result of an effect.
@@ -13,6 +15,11 @@ pub enum Msg {
     InboxLoaded {
         filter: InboxFilter,
         result: Result<InboxPage, String>,
+    },
+    /// The required checks of a tab's pull requests, read after the list.
+    RequiredCiLoaded {
+        filter: InboxFilter,
+        report: RequiredCiReport,
     },
     PullRequestLoaded {
         id: PullRequestRef,
@@ -43,6 +50,11 @@ pub enum Msg {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     LoadInbox(InboxFilter),
+    /// Read the required checks of a tab's pull requests, once it's shown.
+    LoadRequiredCi {
+        filter: InboxFilter,
+        pull_requests: Vec<PullRequestRef>,
+    },
     LoadPullRequest(PullRequestRef),
     OpenUrl(WebUrl),
     /// Save the PR list's sort as the default, in the config file.

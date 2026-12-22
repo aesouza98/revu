@@ -148,6 +148,16 @@ pub enum RequiredCi {
     NoneRequired,
 }
 
+/// The required checks of some pull requests, read after their list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RequiredCiReport {
+    /// One entry per pull request whose required checks could be read; any
+    /// other stays unknown.
+    pub results: Vec<(PullRequestRef, RequiredCi)>,
+    /// Why some couldn't be read.
+    pub warnings: Vec<String>,
+}
+
 /// What one inbox filter found.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InboxPage {

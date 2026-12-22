@@ -44,8 +44,10 @@ pub async fn wire(config: Config) -> anyhow::Result<Services> {
     let reviews = Arc::new(GithubReviews::new(github.clone()));
     let review = Arc::new(ReviewService::new(reviews.clone(), reviews));
     let pull_requests = Arc::new(GithubPullRequests::new(github));
-    let inbox =
-        Arc::new(PullRequestService::new(pull_requests.clone()).with_favourites(config.favourites));
+    let inbox = Arc::new(
+        PullRequestService::new(pull_requests.clone(), pull_requests.clone())
+            .with_favourites(config.favourites),
+    );
     let pull_request = Arc::new(PullRequestInspector::new(pull_requests));
 
     Ok(Services {

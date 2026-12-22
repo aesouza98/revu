@@ -48,8 +48,14 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             result,
         } => review_submitted(app, id, verdict, comments, result),
         Msg::InboxLoaded { filter, result } => {
-            app.inbox.receive(filter, result);
-            app.inbox.load_the_rest()
+            // This tab's required checks, and the tabs not loaded yet.
+            let mut effects = app.inbox.receive(filter, result);
+            effects.extend(app.inbox.load_the_rest());
+            effects
+        }
+        Msg::RequiredCiLoaded { filter, report } => {
+            app.inbox.receive_required_ci(filter, report);
+            Vec::new()
         }
         Msg::PullRequestLoaded { id, result } => {
             // A late answer for a pull request no longer on screen is dropped.

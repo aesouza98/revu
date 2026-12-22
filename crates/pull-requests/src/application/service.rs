@@ -2,21 +2,26 @@ use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use revu_kernel::PullRequestRef;
 
-use crate::domain::{Favourites, InboxFilter, InboxPage, PullRequestError, inbox};
+use crate::domain::{
+    Favourites, InboxFilter, InboxPage, PullRequestError, RequiredCiReport, inbox,
+};
 use crate::port::inbound::BrowsePullRequests;
-use crate::port::outbound::PullRequestFinder;
+use crate::port::outbound::{PullRequestFinder, RequiredChecksReader};
 
 /// Application service: implements the inbound ports using the outbound ones.
 pub struct PullRequestService {
     finder: Arc<dyn PullRequestFinder>,
+    checks: Arc<dyn RequiredChecksReader>,
     favourites: Favourites,
 }
 
 impl PullRequestService {
-    pub fn new(finder: Arc<dyn PullRequestFinder>) -> Self {
+    pub fn new(finder: Arc<dyn PullRequestFinder>, checks: Arc<dyn RequiredChecksReader>) -> Self {
         Self {
             finder,
+            checks,
             favourites: Favourites::default(),
         }
     }
@@ -48,6 +53,13 @@ impl BrowsePullRequests for PullRequestService {
         };
         page.pull_requests = inbox::organize(page.pull_requests);
         Ok(page)
+    }
+
+    async fn required_ci(&self, pull_requests: &[PullRequestRef]) -> RequiredCiReport {
+        if pull_requests.is_empty() {
+            return RequiredCiReport::default();
+        }
+        self.checks.required_ci(pull_requests).await
     }
 }
 
@@ -95,6 +107,30 @@ mod tests {
         }
     }
 
+    /// In-memory reader: records what it was asked for.
+    #[derive(Default)]
+    struct FakeChecks {
+        asked: Mutex<Vec<Vec<PullRequestRef>>>,
+    }
+
+    #[async_trait]
+    impl RequiredChecksReader for FakeChecks {
+        async fn required_ci(&self, pull_requests: &[PullRequestRef]) -> RequiredCiReport {
+            self.asked.lock().unwrap().push(pull_requests.to_vec());
+            RequiredCiReport {
+                results: pull_requests
+                    .iter()
+                    .map(|id| (id.clone(), crate::domain::RequiredCi::Passed))
+                    .collect(),
+                warnings: Vec::new(),
+            }
+        }
+    }
+
+    fn with_finder(finder: Arc<dyn PullRequestFinder>) -> PullRequestService {
+        PullRequestService::new(finder, Arc::new(FakeChecks::default()))
+    }
+
     fn favourites() -> Favourites {
         Favourites::new(vec!["acme/api".parse().unwrap()], vec![]).unwrap()
     }
@@ -102,9 +138,9 @@ mod tests {
     #[test]
     fn favourites_come_first_only_when_there_are_some() {
         let finder: Arc<dyn PullRequestFinder> = Arc::new(FailingFinder);
-        let plain = PullRequestService::new(finder.clone());
+        let plain = with_finder(finder.clone());
         assert_eq!(plain.filters(), InboxFilter::ALL);
-        let with = PullRequestService::new(finder).with_favourites(favourites());
+        let with = with_finder(finder).with_favourites(favourites());
         assert_eq!(with.filters()[0], InboxFilter::Favourites);
         assert_eq!(with.filters()[1..], InboxFilter::ALL);
     }
@@ -112,12 +148,12 @@ mod tests {
     #[tokio::test]
     async fn the_favourites_filter_asks_for_the_favourites() {
         let finder = Arc::new(FakeFinder::default());
-        let service = PullRequestService::new(finder.clone()).with_favourites(favourites());
+        let service = with_finder(finder.clone()).with_favourites(favourites());
         service.inbox(InboxFilter::Favourites).await.unwrap();
         assert_eq!(*finder.asked.lock().unwrap(), [InboxFilter::Favourites]);
         // Without favourites, nothing is asked.
         let finder = Arc::new(FakeFinder::default());
-        let service = PullRequestService::new(finder.clone());
+        let service = with_finder(finder.clone());
         let page = service.inbox(InboxFilter::Favourites).await.unwrap();
         assert!(page.pull_requests.is_empty());
         assert!(finder.asked.lock().unwrap().is_empty());
@@ -137,7 +173,7 @@ mod tests {
             },
             ..Default::default()
         });
-        let service = PullRequestService::new(finder.clone());
+        let service = with_finder(finder.clone());
 
         let inbox = service.inbox(InboxFilter::Involved).await.unwrap();
 
@@ -152,8 +188,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn required_checks_are_asked_only_for_pull_requests() {
+        let checks = Arc::new(FakeChecks::default());
+        let service = PullRequestService::new(Arc::new(FailingFinder), checks.clone());
+        assert_eq!(service.required_ci(&[]).await, RequiredCiReport::default());
+        assert!(checks.asked.lock().unwrap().is_empty());
+        let id = summary(7, 0, false).id;
+        let report = service.required_ci(std::slice::from_ref(&id)).await;
+        assert_eq!(
+            report.results,
+            [(id.clone(), crate::domain::RequiredCi::Passed)]
+        );
+        assert_eq!(*checks.asked.lock().unwrap(), [vec![id]]);
+    }
+
+    #[tokio::test]
     async fn inbox_propagates_finder_errors() {
-        let service = PullRequestService::new(Arc::new(FailingFinder));
+        let service = with_finder(Arc::new(FailingFinder));
         let error = service.inbox(InboxFilter::Authored).await.unwrap_err();
         assert!(matches!(error, PullRequestError::RateLimited));
     }

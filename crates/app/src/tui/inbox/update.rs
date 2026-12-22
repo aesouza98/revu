@@ -109,7 +109,7 @@ pub(crate) fn on_sort_menu_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use revu_kernel::{PullRequestRef, WebUrl};
-    use revu_pull_requests::domain::{InboxFilter, InboxSort};
+    use revu_pull_requests::domain::{InboxFilter, InboxSort, RequiredCi, RequiredCiReport};
 
     use crate::tui::app::{App, LoadState, Screen};
     use crate::tui::fixtures::{loaded_app, page, pr, pr_screen, press};
@@ -128,7 +128,8 @@ mod tests {
             [Effect::LoadInbox(InboxFilter::Involved)]
         );
         assert_eq!(app.inbox.active, 1);
-        // The first results load the tabs not loading yet, once.
+        // The first results ask for their required checks, and load the
+        // tabs not loading yet, once.
         assert_eq!(
             update(
                 &mut app,
@@ -138,6 +139,10 @@ mod tests {
                 },
             ),
             [
+                Effect::LoadRequiredCi {
+                    filter: InboxFilter::ReviewRequested,
+                    pull_requests: vec![pr(1).id],
+                },
                 Effect::LoadInbox(InboxFilter::Authored),
                 Effect::LoadInbox(InboxFilter::MyRepos),
             ]
@@ -148,6 +153,121 @@ mod tests {
         assert_eq!(press(&mut app, KeyCode::Char('3')), []);
         assert_eq!(press(&mut app, KeyCode::Char('9')), []);
         assert_eq!(app.inbox.active, 2);
+    }
+
+    fn required(filter: InboxFilter, results: &[(u64, RequiredCi)], warnings: &[&str]) -> Msg {
+        Msg::RequiredCiLoaded {
+            filter,
+            report: RequiredCiReport {
+                results: results.iter().map(|&(n, ci)| (pr(n).id, ci)).collect(),
+                warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
+            },
+        }
+    }
+
+    fn required_ci(app: &App, number: u64) -> Option<RequiredCi> {
+        app.inbox
+            .active()
+            .items()
+            .iter()
+            .find(|item| item.id.number() == number)
+            .and_then(|item| item.required_ci)
+    }
+
+    #[test]
+    fn a_loaded_list_asks_for_its_required_checks_after() {
+        let mut app = App::new();
+        app.start();
+        let effects = update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(2), pr(1)])),
+            },
+        );
+        // The list is shown already; its required checks come next.
+        assert_eq!(app.inbox.active().load, LoadState::Loaded);
+        assert!(effects.contains(&Effect::LoadRequiredCi {
+            filter: InboxFilter::ReviewRequested,
+            pull_requests: vec![pr(1).id, pr(2).id],
+        }));
+        // Nothing to ask about an empty list, or a failed one.
+        for result in [Ok(page(vec![])), Err("offline".to_owned())] {
+            let effects = update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter: InboxFilter::Involved,
+                    result,
+                },
+            );
+            assert!(
+                !effects
+                    .iter()
+                    .any(|effect| matches!(effect, Effect::LoadRequiredCi { .. }))
+            );
+        }
+    }
+
+    #[test]
+    fn required_checks_fill_in_and_sort_again_when_sorted_by_ci() {
+        let mut app = loaded_app(&[1, 2, 3]);
+        press(&mut app, KeyCode::Char('s'));
+        press(&mut app, KeyCode::Char('5'));
+        assert_eq!(app.inbox.sort.column, SortColumn::Ci);
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(selected_number(&app), Some(3));
+
+        update(
+            &mut app,
+            required(
+                InboxFilter::ReviewRequested,
+                &[
+                    (3, RequiredCi::Failed),
+                    (2, RequiredCi::Passed),
+                    (9, RequiredCi::Failed),
+                ],
+                &["required checks of 1 pull request(s) could not be read"],
+            ),
+        );
+        // Failed, passed, then unknown; the selection follows #3.
+        assert_eq!(numbers(&app, 0), [3, 2, 1]);
+        assert_eq!(selected_number(&app), Some(3));
+        assert_eq!(required_ci(&app, 1), None);
+        assert_eq!(
+            app.inbox.active().page.warnings,
+            ["required checks of 1 pull request(s) could not be read"]
+        );
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_last_required_checks_until_new_ones_arrive() {
+        let mut app = loaded_app(&[1, 2]);
+        update(
+            &mut app,
+            required(
+                InboxFilter::ReviewRequested,
+                &[(1, RequiredCi::Passed)],
+                &[],
+            ),
+        );
+        press(&mut app, KeyCode::Char('r'));
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(1), pr(2)])),
+            },
+        );
+        assert_eq!(required_ci(&app, 1), Some(RequiredCi::Passed));
+        update(
+            &mut app,
+            required(
+                InboxFilter::ReviewRequested,
+                &[(1, RequiredCi::Failed)],
+                &[],
+            ),
+        );
+        assert_eq!(required_ci(&app, 1), Some(RequiredCi::Failed));
     }
 
     #[test]

@@ -9,12 +9,14 @@
 
 use std::collections::HashMap;
 
-use revu_github::GithubClient;
+use async_trait::async_trait;
+use revu_kernel::PullRequestRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::to_domain_error;
-use crate::domain::{PullRequestSummary, RequiredCi};
+use super::{GithubPullRequests, to_domain_error};
+use crate::domain::{RequiredCi, RequiredCiReport};
+use crate::port::outbound::RequiredChecksReader;
 
 /// Checks and statuses read per pull request. More than that is rare; the
 /// value is unknown then, unless a required one already failed.
@@ -23,63 +25,68 @@ const CONTEXTS: u32 = 100;
 /// Pull requests asked about in one query.
 const CHUNK: usize = 50;
 
-/// Fill in `required_ci` for every pull request in `prs`. What can't be read
-/// stays `None` (unknown) and gets a warning, returned for the page.
-pub(super) async fn load(client: &GithubClient, prs: &mut [PullRequestSummary]) -> Vec<String> {
-    let mut warnings = Vec::new();
-    for chunk in prs.chunks_mut(CHUNK) {
-        let (query, variables) = query(chunk);
-        match client
-            .graphql::<HashMap<String, Option<Value>>>(&query, variables)
-            .await
-        {
-            Ok(response) => {
-                let mut unread = 0;
-                for (i, pr) in chunk.iter_mut().enumerate() {
-                    pr.required_ci = response
-                        .data
-                        .get(&format!("p{i}"))
-                        .and_then(Option::as_ref)
-                        .and_then(|repo| repo.get("pullRequest"))
-                        .and_then(|node| {
-                            serde_json::from_value::<PrChecks>(node.clone())
-                                .inspect_err(|error| {
-                                    tracing::warn!(id = %pr.id, %error, "unreadable required checks");
-                                })
-                                .ok()
-                        })
-                        .and_then(required_ci);
-                    unread += usize::from(pr.required_ci.is_none());
+#[async_trait]
+impl RequiredChecksReader for GithubPullRequests {
+    async fn required_ci(&self, pull_requests: &[PullRequestRef]) -> RequiredCiReport {
+        let mut report = RequiredCiReport::default();
+        for chunk in pull_requests.chunks(CHUNK) {
+            let (query, variables) = query(chunk);
+            match self
+                .client
+                .graphql::<HashMap<String, Option<Value>>>(&query, variables)
+                .await
+            {
+                Ok(response) => {
+                    let mut unread = 0;
+                    for (i, id) in chunk.iter().enumerate() {
+                        let ci = response
+                            .data
+                            .get(&format!("p{i}"))
+                            .and_then(Option::as_ref)
+                            .and_then(|repo| repo.get("pullRequest"))
+                            .and_then(|node| {
+                                serde_json::from_value::<PrChecks>(node.clone())
+                                    .inspect_err(|error| {
+                                        tracing::warn!(%id, %error, "unreadable required checks");
+                                    })
+                                    .ok()
+                            })
+                            .and_then(required_ci);
+                        match ci {
+                            Some(ci) => report.results.push((id.clone(), ci)),
+                            None => unread += 1,
+                        }
+                    }
+                    if unread > 0 {
+                        let why = response.errors.first().map_or_else(
+                            || "see the log".to_owned(),
+                            |error| format!("GitHub said: {error}"),
+                        );
+                        report.warnings.push(format!(
+                            "required checks of {unread} pull request(s) could not be read ({why}); sorting by CI puts them last"
+                        ));
+                    }
                 }
-                if unread > 0 {
-                    let why = response.errors.first().map_or_else(
-                        || "see the log".to_owned(),
-                        |error| format!("GitHub said: {error}"),
-                    );
-                    warnings.push(format!(
-                        "required checks of {unread} pull request(s) could not be read ({why}); sorting by CI puts them last"
+                Err(error) => {
+                    let error = to_domain_error(error);
+                    tracing::warn!(%error, "loading required checks failed");
+                    report.warnings.push(format!(
+                        "required checks could not be read ({error}); sorting by CI puts these pull requests last"
                     ));
                 }
             }
-            Err(error) => {
-                let error = to_domain_error(error);
-                tracing::warn!(%error, "loading required checks failed");
-                warnings.push(format!(
-                    "required checks could not be read ({error}); sorting by CI puts these pull requests last"
-                ));
-            }
         }
+        report
     }
-    warnings
 }
 
 /// One alias per pull request, `p<i>`; owner, name and number go in as
 /// variables, not query text.
-fn query(prs: &[PullRequestSummary]) -> (String, Value) {
+fn query(prs: &[PullRequestRef]) -> (String, Value) {
     let mut parameters = Vec::new();
     let mut fields = Vec::new();
     let mut variables = serde_json::Map::new();
-    for (i, pr) in prs.iter().enumerate() {
+    for (i, id) in prs.iter().enumerate() {
         parameters.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
         fields.push(format!(
             "p{i}: repository(owner: $o{i}, name: $r{i}) {{ pullRequest(number: $n{i}) {{
@@ -96,9 +103,9 @@ fn query(prs: &[PullRequestSummary]) -> (String, Value) {
   }} }} }} }} }}
 }} }}"
         ));
-        variables.insert(format!("o{i}"), json!(pr.id.repo().owner()));
-        variables.insert(format!("r{i}"), json!(pr.id.repo().name()));
-        variables.insert(format!("n{i}"), json!(pr.id.number()));
+        variables.insert(format!("o{i}"), json!(id.repo().owner()));
+        variables.insert(format!("r{i}"), json!(id.repo().name()));
+        variables.insert(format!("n{i}"), json!(id.number()));
     }
     let query = format!(
         "query({}) {{\n{}\n}}",
@@ -474,11 +481,8 @@ mod tests {
 
     #[test]
     fn the_query_passes_names_as_variables() {
-        let in_repo = |repo: &str, number| {
-            let mut pr = crate::domain::fixtures::summary(number, 0, false);
-            pr.id = revu_kernel::PullRequestRef::new(repo.parse().unwrap(), number).unwrap();
-            pr
-        };
+        let in_repo =
+            |repo: &str, number| PullRequestRef::new(repo.parse().unwrap(), number).unwrap();
         let prs = [in_repo("acme/api", 7), in_repo("acme/web", 9)];
         let (query, variables) = query(&prs);
         assert!(

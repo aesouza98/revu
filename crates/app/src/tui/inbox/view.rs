@@ -371,8 +371,8 @@ mod tests {
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{
-        CiStatus, InboxFilter, InboxPage, PullRequestSummary, RequiredCi, ReviewDecision,
-        SortColumn,
+        CiStatus, InboxFilter, InboxPage, PullRequestSummary, RequiredCi, RequiredCiReport,
+        ReviewDecision, SortColumn,
     };
 
     use ratatui::style::Color;
@@ -609,16 +609,28 @@ mod tests {
         app.start();
         let mut required_failed = pr(1, "Required failed", None, false);
         required_failed.ci = Some(CiStatus::Passed);
-        required_failed.required_ci = Some(RequiredCi::Failed);
         let mut none_required = pr(2, "Nothing required", None, false);
         none_required.ci = Some(CiStatus::Passed);
-        none_required.required_ci = Some(RequiredCi::NoneRequired);
+        let ids = [required_failed.id.clone(), none_required.id.clone()];
         load(
             &mut app,
             InboxPage {
                 total_matches: 2,
                 pull_requests: vec![required_failed, none_required],
                 warnings: vec![],
+            },
+        );
+        update(
+            &mut app,
+            Msg::RequiredCiLoaded {
+                filter: InboxFilter::ReviewRequested,
+                report: RequiredCiReport {
+                    results: vec![
+                        (ids[0].clone(), RequiredCi::Failed),
+                        (ids[1].clone(), RequiredCi::NoneRequired),
+                    ],
+                    warnings: vec![],
+                },
             },
         );
         let buffer = render_buffer(&app);
