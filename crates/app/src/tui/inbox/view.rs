@@ -214,7 +214,7 @@ fn completeness_note(tab: &InboxTab) -> Option<Line<'static>> {
             n => format!(" (+{} more)", n - 1),
         };
         let warning = plain(warning);
-        return Some(Line::from(format!(" ⚠ Some results are hidden: {warning}{more} ")).yellow());
+        return Some(Line::from(format!(" ⚠ {warning}{more} ")).yellow());
     }
     (!tab.page.is_complete()).then(|| {
         Line::from(format!(
@@ -560,7 +560,7 @@ mod tests {
         );
         let screen = render(&app);
         assert!(
-            screen.contains("⚠ Some results are hidden: Resource protected by SAML (+1 more)"),
+            screen.contains("⚠ Resource protected by SAML (+1 more)"),
             "{screen}"
         );
     }
