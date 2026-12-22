@@ -95,13 +95,21 @@ for pull requests is out: `o` on the PR list opens any pull request by name or l
 - [x] Summary tab: find in the description, reviews and comments as drawn, `n`/`N` the same way
 
 ## Phase 4 — AI review assistant
-- [ ] `ai-assistant` domain: `ReviewContext`, `PromptPolicy` (untrusted-data framing, large-diff fallback),
-      `AgentSession` + `AgentEvent` state machine
-- [ ] ports: `AssistReview` (in), `ReviewAgent` (out)
-- [ ] Claude Code adapter: spawn headless `claude`, stdin prompt, stream-json parsing, resume, cancel
-- [ ] `app/context.rs` mapping (anti-corruption layer), local checkouts in config
-      (the config's second section: split `config.rs` into a `config/` folder, one file per section)
-- [ ] TUI: *Assistant* tab with streaming transcript, spinner, cancel, "ask AI about this line"
+Decided before it started: a `claude` too old for `--restricted` is refused, with how to update (no
+second, weaker setup); the AI's answers are read-only in this phase (turning them into drafts is
+Phase 5); the agent reads only what revu fetched until local checkouts (4e); each live run that calls
+Claude asks the owner first.
+- [x] 4a `ai-assistant` domain: `ReviewContext`, `Ask`, `PromptPolicy` (untrusted-data framing with a
+      per-run random tag, text cleaned line by line, large diffs into files revu names), `AgentSession` +
+      `AgentEvent`; ports `AssistReview` (in), `ReviewAgent` (out); `AssistantService`
+- [ ] 4b Claude Code adapter: `claude -p` locked down (`--restricted`, `--tools Read,Grep,Glob`,
+      `--strict-mcp-config`, `--permission-mode dontAsk`, deny rules, empty environment, time, turn and
+      spending limits), version check, prompt on stdin, stream-json events, cancel; tested with a fake `claude`
+- [ ] 4c TUI: *Assistant* tab with streaming transcript, spinner, cancel; `app/context.rs` mapping
+      (anti-corruption layer)
+- [ ] 4d "ask AI about this line" (`A` on the Files tab)
+- [ ] 4e local checkouts in config (the config's second section: split `config.rs` into a `config/`
+      folder, one file per section); revu runs git itself, offline (#19)
 - **Demo:** press `3`, `Enter` and get a review that streams in while you read the diff
 
 ## Phase 5 — Polish (pick and choose)
