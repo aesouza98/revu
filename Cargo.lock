@@ -2018,6 +2018,7 @@ dependencies = [
  "async-trait",
  "http",
  "reqwest",
+ "revu-github",
  "secrecy",
  "serde",
  "serde_json",

@@ -49,6 +49,41 @@ impl GithubClient {
         if !base_url.starts_with("https://") || base_url.len() == "https://".len() {
             return Err(GithubError::InsecureUrl(base_url));
         }
+        Self::build(token, base_url, true)
+    }
+
+    /// A client for a fake GitHub that a test runs on this machine, such
+    /// as a `wiremock` server: plain http, to `127.0.0.1` or `localhost`
+    /// with a port, and nowhere else. Only with the `test-server` feature,
+    /// which only tests turn on (as a dev-dependency feature, it never
+    /// reaches the `revu` binary; CI checks that).
+    #[cfg(feature = "test-server")]
+    pub fn for_test_server(
+        token: &SecretString,
+        base_url: impl Into<String>,
+    ) -> Result<Self, GithubError> {
+        let base_url = base_url.into().trim_end_matches('/').to_owned();
+        let local = reqwest::Url::parse(&base_url).is_ok_and(|url| {
+            url.scheme() == "http"
+                && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+                && url.port().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.path() == "/"
+                && url.query().is_none()
+                && url.fragment().is_none()
+        });
+        if !local {
+            return Err(GithubError::ForeignUrl(base_url));
+        }
+        Self::build(token, base_url, false)
+    }
+
+    fn build(
+        token: &SecretString,
+        base_url: String,
+        https_only: bool,
+    ) -> Result<Self, GithubError> {
         // The only place the token is exposed: straight into a header that is
         // itself marked sensitive (redacted from Debug output).
         let bearer = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
@@ -71,7 +106,7 @@ impl GithubClient {
             .default_headers(headers)
             .timeout(Duration::from_secs(30))
             // Also covers redirects: never follow one to plain http.
-            .https_only(true)
+            .https_only(https_only)
             .build()?;
         Ok(Self { http, base_url })
     }
@@ -442,6 +477,45 @@ mod tests {
             );
         }
         assert!(GithubClient::with_token(&secret("t"), "https://ghe.example/api/v3").is_ok());
+    }
+
+    #[cfg(feature = "test-server")]
+    #[test]
+    fn a_test_server_must_be_plain_http_on_this_machine() {
+        for local in [
+            "http://127.0.0.1:8080",
+            "http://127.0.0.1:8080/",
+            "http://localhost:1",
+        ] {
+            assert!(
+                GithubClient::for_test_server(&secret("t"), local).is_ok(),
+                "{local:?} should be accepted"
+            );
+        }
+        for elsewhere in [
+            "https://127.0.0.1:8080",
+            "http://127.0.0.1",
+            "http://127.0.0.2:8080",
+            "http://[::1]:8080",
+            "http://127.0.0.1.evil.example:8080",
+            "http://localhost.evil.example:8080",
+            "http://evil.example:8080",
+            "http://user@127.0.0.1:8080",
+            "http://127.0.0.1:8080@evil.example:8080",
+            "http://127.0.0.1:8080/api",
+            "http://127.0.0.1:8080/?x=1",
+            "https://api.github.com",
+            "127.0.0.1:8080",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    GithubClient::for_test_server(&secret("t"), elsewhere),
+                    Err(GithubError::ForeignUrl(_))
+                ),
+                "{elsewhere:?} should be refused"
+            );
+        }
     }
 
     #[test]
