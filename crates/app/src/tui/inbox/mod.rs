@@ -110,6 +110,20 @@ impl Inbox {
         }
     }
 
+    /// Start loading every tab not loaded yet, so switching to one shows it
+    /// at once. Called when the first results arrive, so the first tab never
+    /// waits behind the others.
+    pub fn load_the_rest(&mut self) -> Vec<Effect> {
+        self.tabs
+            .iter_mut()
+            .filter(|tab| tab.load == LoadState::NotLoaded)
+            .map(|tab| {
+                tab.load = LoadState::Loading;
+                Effect::LoadInbox(tab.filter)
+            })
+            .collect()
+    }
+
     pub fn next(&mut self) -> Vec<Effect> {
         self.activate((self.active + 1) % self.tabs.len())
     }
