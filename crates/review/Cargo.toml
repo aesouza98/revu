@@ -17,7 +17,9 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+revu-github = { workspace = true, features = ["test-server"] }
 serde_json.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true
