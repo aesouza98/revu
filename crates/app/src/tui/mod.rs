@@ -20,7 +20,7 @@ mod update;
 mod view;
 
 use std::io::stdout;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind,
@@ -39,6 +39,10 @@ use msg::Msg;
 
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);
+
+/// A draw slower than one frame at 60 Hz is logged at debug level
+/// (`REVU_LOG=debug`), with the screen it was on.
+const SLOW_DRAW: Duration = Duration::from_millis(16);
 
 /// Run the UI until the user quits. It starts on `pull_request` if given,
 /// with the list loading behind it, else on the list.
@@ -84,7 +88,9 @@ async fn event_loop(
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(TICK);
     while !app.should_quit {
+        let started = Instant::now();
         terminal.draw(|frame| view::draw(frame, &app))?;
+        log_slow_draw(&app, started);
         let msg = tokio::select! {
             Some(event) = events.next() => match event? {
                 Event::Key(key) if key.kind == KeyEventKind::Press => Some(Msg::Key(key)),
@@ -99,4 +105,15 @@ async fn event_loop(
         }
     }
     Ok(())
+}
+
+fn log_slow_draw(app: &App, started: Instant) {
+    let took = started.elapsed();
+    if took >= SLOW_DRAW {
+        let screen = match &app.screen {
+            app::Screen::Inbox => "PR list".to_owned(),
+            app::Screen::PullRequest(screen) => format!("pull request, {:?} tab", screen.tab),
+        };
+        tracing::debug!(ms = took.as_millis(), screen, "drawing took");
+    }
 }

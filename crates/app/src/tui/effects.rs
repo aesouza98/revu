@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Instant;
 
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -35,10 +36,16 @@ impl EffectRunner {
                 let inbox = self.services.inbox.clone();
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
+                    let started = Instant::now();
                     let result = inbox.inbox(filter).await.map_err(|error| {
                         tracing::warn!(?filter, %error, "loading inbox failed");
                         error.to_string()
                     });
+                    tracing::debug!(
+                        ?filter,
+                        ms = started.elapsed().as_millis(),
+                        "loading the PR list took"
+                    );
                     // The receiver is gone only when the app is shutting down.
                     let _ = tx.send(Msg::InboxLoaded { filter, result });
                 });
@@ -47,10 +54,12 @@ impl EffectRunner {
                 let inspector = self.services.pull_request.clone();
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
+                    let started = Instant::now();
                     let result = inspector.open(&id).await.map(Box::new).map_err(|error| {
                         tracing::warn!(%id, %error, "loading pull request failed");
                         error.to_string()
                     });
+                    tracing::debug!(%id, ms = started.elapsed().as_millis(), "loading the pull request took");
                     let _ = tx.send(Msg::PullRequestLoaded { id, result });
                 });
             }
