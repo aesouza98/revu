@@ -87,26 +87,32 @@ mod tests {
 
     #[test]
     fn switching_tabs_loads_each_tab_once() {
-        let mut app = loaded_app(&[1]);
+        let mut app = App::new();
+        app.start();
+        // Before the first results: the tab switched to loads at once.
         assert_eq!(
             press(&mut app, KeyCode::Tab),
             [Effect::LoadInbox(InboxFilter::Involved)]
         );
         assert_eq!(app.inbox.active, 1);
-        update(
-            &mut app,
-            Msg::InboxLoaded {
-                filter: InboxFilter::Involved,
-                result: Ok(page(vec![])),
-            },
+        // The first results load the tabs not loading yet, once.
+        assert_eq!(
+            update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter: InboxFilter::ReviewRequested,
+                    result: Ok(page(vec![pr(1)])),
+                },
+            ),
+            [
+                Effect::LoadInbox(InboxFilter::Authored),
+                Effect::LoadInbox(InboxFilter::MyRepos),
+            ]
         );
-
+        // From then on, switching loads nothing.
         assert_eq!(press(&mut app, KeyCode::BackTab), []);
         assert_eq!(press(&mut app, KeyCode::Tab), []);
-        assert_eq!(
-            press(&mut app, KeyCode::Char('3')),
-            [Effect::LoadInbox(InboxFilter::Authored)]
-        );
+        assert_eq!(press(&mut app, KeyCode::Char('3')), []);
         assert_eq!(press(&mut app, KeyCode::Char('9')), []);
         assert_eq!(app.inbox.active, 2);
     }

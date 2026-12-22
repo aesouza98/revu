@@ -41,7 +41,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         } => review_submitted(app, id, verdict, comments, result),
         Msg::InboxLoaded { filter, result } => {
             app.inbox.receive(filter, result);
-            Vec::new()
+            app.inbox.load_the_rest()
         }
         Msg::PullRequestLoaded { id, result } => {
             // A late answer for a pull request no longer on screen is dropped.
@@ -464,7 +464,7 @@ mod tests {
     use revu_review::domain::{CommentText, PostError};
 
     #[test]
-    fn startup_loads_only_the_first_tab() {
+    fn startup_loads_the_first_tab_then_the_others() {
         let mut app = App::new();
         assert_eq!(
             app.start(),
@@ -472,6 +472,42 @@ mod tests {
         );
         assert_eq!(app.inbox.active().load, LoadState::Loading);
         assert_eq!(app.inbox.tabs[1].load, LoadState::NotLoaded);
+
+        // Once the first tab has an answer, even a failure, the others load
+        // in the background, while it's shown.
+        assert_eq!(
+            update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter: InboxFilter::ReviewRequested,
+                    result: Err("offline".into()),
+                },
+            ),
+            [
+                Effect::LoadInbox(InboxFilter::Involved),
+                Effect::LoadInbox(InboxFilter::Authored),
+                Effect::LoadInbox(InboxFilter::MyRepos),
+            ]
+        );
+        assert_eq!(app.inbox.active, 0);
+        assert!(
+            app.inbox
+                .tabs
+                .iter()
+                .skip(1)
+                .all(|tab| tab.load == LoadState::Loading)
+        );
+        // Only once.
+        assert_eq!(
+            update(
+                &mut app,
+                Msg::InboxLoaded {
+                    filter: InboxFilter::Involved,
+                    result: Ok(page(vec![])),
+                },
+            ),
+            []
+        );
     }
 
     #[test]
