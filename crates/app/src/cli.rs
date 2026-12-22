@@ -1,8 +1,9 @@
 //! The command line: what to do, decided before anything starts.
 
 use anyhow::{Context, bail};
-use revu_github::WEB_HOST;
-use revu_kernel::{PullRequestRef, RepoName, WebUrl};
+use revu_kernel::PullRequestRef;
+
+use crate::target;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -35,32 +36,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> anyhow::Result<Command> 
 
 /// `owner/repo#123`, or the pull request's link as copied from the browser.
 fn pull_request(target: &str) -> anyhow::Result<PullRequestRef> {
-    let parsed = if target.contains("://") {
-        from_link(target)
-    } else {
-        target.parse().map_err(anyhow::Error::from)
-    };
-    parsed.context("can't open that pull request (see `revu --help`)")
-}
-
-/// The link of any of the pull request's pages (its files, a comment).
-fn from_link(link: &str) -> anyhow::Result<PullRequestRef> {
-    let url = WebUrl::parse(link, WEB_HOST)?;
-    let path = url
-        .as_str()
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .trim_start_matches("https://");
-    // The host, then the path.
-    let mut parts = path.split('/').skip(1);
-    let (Some(owner), Some(repo), Some("pull"), Some(number)) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        bail!("the link isn't a pull request's (expected https://{WEB_HOST}/owner/repo/pull/123)");
-    };
-    let repo = RepoName::new(owner, repo)?;
-    Ok(format!("{repo}#{number}").parse()?)
+    target::parse(target).context("can't open that pull request (see `revu --help`)")
 }
 
 #[cfg(test)]
@@ -91,35 +67,14 @@ mod tests {
     #[test]
     fn a_pull_request_by_name_or_link() {
         let expected = PullRequestRef::new("acme/api".parse().unwrap(), 42).unwrap();
-        for target in [
-            "acme/api#42",
-            "https://github.com/acme/api/pull/42",
-            "https://github.com/acme/api/pull/42/",
-            "https://github.com/acme/api/pull/42/files?w=1",
-            "https://github.com/acme/api/pull/42#issuecomment-1",
-        ] {
+        for target in ["acme/api#42", "https://github.com/acme/api/pull/42"] {
             assert_eq!(
                 run(&[target]).unwrap(),
                 Command::Run(Some(expected.clone())),
                 "{target}"
             );
         }
-    }
-
-    #[test]
-    fn other_links_are_refused() {
-        for link in [
-            "https://github.com/acme/api",
-            "https://github.com/acme/api/issues/42",
-            "https://github.com/acme/api/pull/",
-            "https://github.com/acme/api/pull/new",
-            "https://github.com/acme/api%2f..%2fx/pull/42",
-            "http://github.com/acme/api/pull/42",
-            "https://evil.example/acme/api/pull/42",
-            "https://github.com@evil.example/acme/api/pull/42",
-        ] {
-            assert!(run(&[link]).is_err(), "{link}");
-        }
+        assert!(error(&["https://evil.example/acme/api/pull/42"]).contains("see `revu --help`"));
     }
 
     #[test]

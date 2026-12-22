@@ -40,6 +40,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let (Screen::Inbox, Some(menu)) = (&app.screen, app.inbox.sort_menu) {
         inbox::draw_sort_menu(frame, menu, app.inbox.sort);
     }
+    if let (Screen::Inbox, Some(open_box)) = (&app.screen, &app.inbox.open_box) {
+        inbox::draw_open_box(frame, open_box);
+    }
     if app.show_help {
         draw_help(frame, help(app));
     }

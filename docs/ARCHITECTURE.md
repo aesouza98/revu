@@ -270,12 +270,12 @@ We assume the injection will sometimes work, so the defences below limit what th
 ## 8. TUI
 
 Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) plus modals
-(compose text, help).
+(compose text, open box, sort menu, help).
 
 | Where | Keys |
 |---|---|
-| Global | `?` help · `Ctrl+C` quit (with an unsent comment or drafts, a second `Ctrl+C`) · `o` open in browser · `r` reload |
-| Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `q` quit (with drafts, a second `q`) |
+| Global | `?` help · `Ctrl+C` quit (with an unsent comment or drafts, a second `Ctrl+C`) · `O` open in browser · `r` reload |
+| Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `o` open any pull request by name or link (the open box: the command line's parser, so the same checks; a paste is text, its line breaks dropped; a mistake keeps the box and says why) · `q` quit (with drafts, a second `q`) |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` comment: each opens the review window, which lists what it sends (verdict, commit, each draft) and keeps its summary on `Esc` · `C` conversation comment |
 | Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line, or edit its draft (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text or changes) · `d` delete the line's draft · `D` delete all of the PR's drafts (both ask first) · `R` reply to a thread on the line, posted at once (`R` again in an empty reply: the line's next thread; `Esc` keeps it, `R` brings it back) · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |

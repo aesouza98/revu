@@ -7,6 +7,7 @@ mod bootstrap;
 mod cli;
 mod config;
 mod logging;
+mod target;
 mod tui;
 
 use cli::Command;

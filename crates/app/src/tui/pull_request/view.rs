@@ -112,14 +112,14 @@ pub const SUMMARY_HINTS: &[(&str, &str)] = &[
     ("Tab", "files"),
     ("C", "comment"),
     ("a/x/s", "review"),
-    ("o", "open in browser"),
+    ("O", "open in browser"),
     ("r", "refresh"),
     ("?", "help"),
     ("q", "back"),
 ];
 
 /// The Files tab's keys in the status bar: all of them fit in 110 columns,
-/// with the version. `o` is in the help, and in the Summary tab's hints.
+/// with the version. `O` is in the help, and in the Summary tab's hints.
 pub const FILES_HINTS: &[(&str, &str)] = &[
     ("j/k", "line"),
     ("n/p", "file"),
@@ -142,7 +142,7 @@ pub const SUMMARY_HELP: &[(&str, &str)] = &[
     ("a", "review: approve"),
     ("x", "review: request changes"),
     ("s", "review: comment"),
-    ("o", "open the pull request on GitHub"),
+    ("O", "open the pull request on GitHub"),
     ("r", "refresh"),
     ("?", "this help"),
     ("q, Esc", "back to the inbox"),
@@ -167,7 +167,7 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("a", "review: approve"),
     ("x", "review: request changes"),
     ("s", "review: comment"),
-    ("o", "open the pull request on GitHub"),
+    ("O", "open the pull request on GitHub"),
     ("r", "refresh"),
     ("?", "this help"),
     ("q, Esc", "back to the inbox"),

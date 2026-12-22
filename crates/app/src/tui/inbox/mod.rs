@@ -1,5 +1,7 @@
-//! The PR list (main page): one tab per filter, and the sort menu.
+//! The PR list (main page): one tab per filter, the sort menu and the open
+//! box.
 
+mod open_box;
 mod sort_menu;
 mod update;
 mod view;
@@ -13,6 +15,9 @@ use revu_pull_requests::domain::{
 use super::app::LoadState;
 use super::msg::Effect;
 
+pub use open_box::OpenBox;
+pub use open_box::draw as draw_open_box;
+pub(crate) use open_box::on_key as on_open_box_key;
 pub use sort_menu::draw as draw_sort_menu;
 pub(crate) use update::{on_key, on_sort_menu_key};
 pub use view::{HELP, HINTS, draw};
@@ -26,6 +31,8 @@ pub struct Inbox {
     pub sort: InboxSort,
     /// Open while the user picks a column to sort by.
     pub sort_menu: Option<SortMenu>,
+    /// Open while the user names a pull request to open.
+    pub open_box: Option<OpenBox>,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -57,6 +64,7 @@ impl Inbox {
             active: 0,
             sort: InboxSort::default(),
             sort_menu: None,
+            open_box: None,
         }
     }
 

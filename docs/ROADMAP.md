@@ -103,4 +103,5 @@ Decisions:
 - [ ] direct Claude Messages API adapter (raw HTTP)
 - [ ] caching / ETags, background refresh of the inbox
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
+- [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
 - [ ] release builds (prebuilt binaries, install instructions)
