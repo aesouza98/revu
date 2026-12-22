@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::Context;
 
@@ -30,9 +31,15 @@ impl fmt::Debug for Services {
 
 /// Build the adapters and inject them into the feature services.
 pub async fn wire(config: Config) -> anyhow::Result<Services> {
+    let started = Instant::now();
     let github = GithubClient::connect(&ChainTokenSource::default_chain())
         .await
         .context("could not connect to GitHub")?;
+    // Mostly finding the token: `gh auth token` runs a program.
+    tracing::debug!(
+        ms = started.elapsed().as_millis(),
+        "connecting to GitHub took"
+    );
 
     let reviews = Arc::new(GithubReviews::new(github.clone()));
     let review = Arc::new(ReviewService::new(reviews.clone(), reviews));

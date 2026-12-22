@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, LINK, RETRY_AFTER};
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -77,8 +77,11 @@ impl GithubClient {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, GithubError> {
+        let started = Instant::now();
         let response = self.send(self.http.get(self.url(path)?)).await?;
-        decode(response).await
+        let decoded = decode(response).await;
+        timed("GET", path, started);
+        decoded
     }
 
     /// GET up to `max_pages` pages of 100 from a list endpoint, following
@@ -101,11 +104,14 @@ impl GithubClient {
         let mut next = Some(self.url(&format!("{path}{separator}per_page=100"))?);
         for _ in 0..max_pages.min(MAX_PAGES) {
             let Some(url) = next.take() else { break };
+            let started = Instant::now();
             let response = self.send(self.http.get(url)).await?;
             next = next_page(response.headers())
                 .map(|link| self.url(&link))
                 .transpose()?;
-            on_page(decode::<Vec<T>>(response).await?);
+            let page = decode::<Vec<T>>(response).await?;
+            timed("GET", path, started);
+            on_page(page);
         }
         let complete = next.is_none();
         if !complete {
@@ -119,10 +125,13 @@ impl GithubClient {
         B: Serialize + ?Sized,
         T: DeserializeOwned,
     {
+        let started = Instant::now();
         let response = self
             .send(self.http.post(self.url(path)?).json(body))
             .await?;
-        decode(response).await
+        let decoded = decode(response).await;
+        timed("POST", path, started);
+        decoded
     }
 
     /// Run a GraphQL query. Partial results are returned with the errors
@@ -133,6 +142,7 @@ impl GithubClient {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<GraphQlResponse<T>, GithubError> {
+        let started = Instant::now();
         let body = serde_json::json!({ "query": query, "variables": variables });
         let response = self
             .send(self.http.post(self.url("/graphql")?).json(&body))
@@ -141,6 +151,7 @@ impl GithubClient {
         // must be read before the body.
         let signals = RateLimitSignals::from_headers(response.headers());
         let envelope: Envelope<T> = decode(response).await?;
+        timed("GraphQL", operation(query), started);
         interpret_graphql(envelope, signals)
     }
 
@@ -175,6 +186,31 @@ impl GithubClient {
         tracing::warn!(%status, %url, %message, "GitHub request failed");
         Err(classify_failure(status, signals, url, message))
     }
+}
+
+/// Log how long a request took, response read and decoded, at debug level
+/// (`REVU_LOG=debug`): where the time goes when revu feels slow. `what` is a
+/// path or a GraphQL field name, never a query's variables or the token.
+fn timed(kind: &str, what: &str, started: Instant) {
+    tracing::debug!(
+        kind,
+        what,
+        ms = started.elapsed().as_millis(),
+        "GitHub request took"
+    );
+}
+
+/// The first field a GraphQL query asks for, to tell queries apart in the
+/// log: `search`, `viewer`, `repository`, or an alias such as `p0`.
+fn operation(query: &str) -> &str {
+    let after = query
+        .split_once('{')
+        .map_or("", |(_, rest)| rest)
+        .trim_start();
+    let end = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(after.len());
+    &after[..end]
 }
 
 /// GraphQL data, plus the messages of any errors GitHub returned with it.
@@ -359,6 +395,20 @@ mod tests {
             read_body(response(vec![b'x'; 11]), 10).await,
             Err(GithubError::Decode(message)) if message.contains("larger than 10 bytes")
         ));
+    }
+
+    #[test]
+    fn queries_are_named_by_their_first_field() {
+        assert_eq!(
+            operation("query($q: String!) {\n  search(query: $q) { x }\n}"),
+            "search"
+        );
+        assert_eq!(operation("query { viewer { login } }"), "viewer");
+        assert_eq!(
+            operation("query($o0: String!) { p0: repository(owner: $o0) { id } }"),
+            "p0"
+        );
+        assert_eq!(operation("not a query"), "");
     }
 
     #[test]
