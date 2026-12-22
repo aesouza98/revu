@@ -114,8 +114,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
         Purpose::Reply(_) => "Write a reply. Markdown works.",
         _ => "Write a comment. Markdown works.",
     };
-    let mut editor =
-        EditorView::new(&compose.editor).placeholder(placeholder, Style::new().dark_gray());
+    let mut editor = EditorView::new(&compose.editor)
+        .placeholder(placeholder, Style::new().dark_gray())
+        .line_numbers();
     if compose.posting {
         editor = editor.hide_cursor();
     }

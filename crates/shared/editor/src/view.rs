@@ -10,7 +10,9 @@ use crate::layout::{Kind, token};
 
 /// Draws an [`Editor`]: its text wrapped at word boundaries, characters
 /// that draw nothing as `⟨U+XXXX⟩` tokens in their own style, and the
-/// cursor. Scrolls to keep the cursor in sight.
+/// cursor. Scrolls to keep the cursor in sight. With
+/// [`Self::line_numbers`], each line's number is drawn in a gutter on the
+/// left.
 ///
 /// Nothing from the text reaches the terminal unless it draws something:
 /// control characters, bidirectional controls and the like are always
@@ -22,6 +24,7 @@ pub struct EditorView<'a> {
     token_style: Style,
     cursor_style: Option<Style>,
     placeholder: Option<(&'a str, Style)>,
+    line_numbers: Option<Style>,
 }
 
 impl<'a> EditorView<'a> {
@@ -32,6 +35,7 @@ impl<'a> EditorView<'a> {
             token_style: Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
             cursor_style: Some(Style::new().add_modifier(Modifier::REVERSED)),
             placeholder: None,
+            line_numbers: None,
         }
     }
 
@@ -66,6 +70,27 @@ impl<'a> EditorView<'a> {
         self.placeholder = Some((text, style));
         self
     }
+
+    /// Draw line numbers in a gutter on the left, dark gray. They count
+    /// lines, not rows: a line that wraps has its number on its first row
+    /// only. The cursor's line has its number in [`Self::style`]. Left out
+    /// when the area is too narrow for the gutter and some text.
+    pub fn line_numbers(self) -> Self {
+        self.line_number_style(Style::new().fg(Color::DarkGray))
+    }
+
+    /// [`Self::line_numbers`], in `style` on top of [`Self::style`].
+    pub fn line_number_style(mut self, style: Style) -> Self {
+        self.line_numbers = Some(style);
+        self
+    }
+}
+
+/// The text a gutter needs room for: the number of the last line, and a
+/// space before the text.
+fn gutter_width(text: &str) -> u16 {
+    let lines = text.bytes().filter(|&b| b == b'\n').count() + 1;
+    u16::try_from(lines.to_string().len() + 1).unwrap_or(u16::MAX)
 }
 
 impl Widget for EditorView<'_> {
@@ -74,6 +99,24 @@ impl Widget for EditorView<'_> {
             return;
         }
         let editor = self.editor;
+        buf.set_style(area, self.style);
+
+        // The gutter, if there is room for it and at least two columns of
+        // text (one for text, one kept for the cursor).
+        let gutter = self
+            .line_numbers
+            .map(|style| (gutter_width(editor.text()), style))
+            .filter(|&(width, _)| area.width >= width.saturating_add(2));
+        let full = area;
+        let area = match gutter {
+            Some((width, _)) => Rect {
+                x: area.x + width,
+                width: area.width - width,
+                ..area
+            },
+            None => area,
+        };
+
         editor.columns.set(area.width);
         editor.height.set(area.height);
         let units = editor.units();
@@ -90,7 +133,40 @@ impl Widget for EditorView<'_> {
         }
         editor.top.set(top);
 
-        buf.set_style(area, self.style);
+        if let Some((width, style)) = gutter {
+            let style = self.style.patch(style);
+            // A row starts a line if it's the first, or the row before it
+            // ends with a line break.
+            let starts_line = |row: usize| {
+                row == 0
+                    || layout.rows[row - 1]
+                        .end
+                        .checked_sub(1)
+                        .is_some_and(|last| units[last].kind == Kind::Newline)
+            };
+            let cursor_line = (0..=cursor.row).rev().find(|&row| starts_line(row));
+            let mut line = 0;
+            for index in 0..layout.rows.len().min(top + height) {
+                if !starts_line(index) {
+                    continue;
+                }
+                line += 1;
+                if index < top {
+                    continue;
+                }
+                let on_cursor = self.cursor_style.is_some() && cursor_line == Some(index);
+                let number = format!("{line:>0$}", usize::from(width - 1));
+                let y = full.y + (index - top) as u16;
+                buf.set_stringn(
+                    full.x,
+                    y,
+                    number,
+                    usize::from(width - 1),
+                    if on_cursor { self.style } else { style },
+                );
+            }
+        }
+
         if editor.is_empty()
             && let Some((text, style)) = self.placeholder
         {
@@ -235,6 +311,53 @@ mod tests {
         assert_eq!(lines(&draw(&editor, 5, 2)), ["0", "1"]);
         editor.apply(Action::Down);
         assert_eq!(lines(&draw(&editor, 5, 2)), ["0", "1"], "no need to scroll");
+    }
+
+    fn draw_numbered(editor: &Editor, width: u16, height: u16) -> Buffer {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        EditorView::new(editor)
+            .line_numbers()
+            .render(area, &mut buf);
+        buf
+    }
+
+    #[test]
+    fn line_numbers_count_lines_not_rows() {
+        // 14 columns: 2 for the gutter, 12 for the text.
+        let editor = Editor::new().with_text("the quick brown fox\nb");
+        let buf = draw_numbered(&editor, 14, 4);
+        assert_eq!(lines(&buf), ["1 the quick", "  brown fox", "2 b", ""]);
+        assert!(
+            buf[(3, 2)].modifier.contains(Modifier::REVERSED),
+            "after \"b\""
+        );
+    }
+
+    #[test]
+    fn the_gutter_fits_the_last_line_and_scrolls_with_the_text() {
+        let text: Vec<String> = (1..=11).map(|n| n.to_string()).collect();
+        let mut editor = Editor::new().with_text(&text.join("\n"));
+        assert_eq!(lines(&draw_numbered(&editor, 10, 2)), ["10 10", "11 11"]);
+        editor.apply(Action::Top);
+        assert_eq!(lines(&draw_numbered(&editor, 10, 2)), [" 1 1", " 2 2"]);
+    }
+
+    #[test]
+    fn the_cursors_line_number_stands_out() {
+        let mut editor = Editor::new().with_text("a\nb");
+        editor.apply(Action::Top);
+        let buf = draw_numbered(&editor, 10, 2);
+        assert_eq!(buf[(0, 0)].fg, Color::Reset);
+        assert_eq!(buf[(0, 1)].fg, Color::DarkGray);
+    }
+
+    #[test]
+    fn no_gutter_without_room_for_text() {
+        let editor = Editor::new().with_text("ab");
+        // A gutter of 2 would leave 1 column: none.
+        assert_eq!(lines(&draw_numbered(&editor, 3, 2)), ["ab", ""]);
+        assert_eq!(lines(&draw_numbered(&editor, 4, 2)), ["1 a", "  b"]);
     }
 
     #[test]
