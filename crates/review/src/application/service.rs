@@ -647,33 +647,34 @@ mod tests {
 
     #[tokio::test]
     async fn after_no_clear_answer_a_reply_is_looked_for_in_its_own_thread() {
-        let lookup = FakeLookup {
-            // The same text in the conversation doesn't count.
-            comments: Mutex::new(VecDeque::from([
-                Ok(vec![]),
-                Ok(vec![comment(3, "good point")]),
-            ])),
-            replies: Mutex::new(HashMap::from([(
+        let text = CommentText::parse("good point").unwrap();
+        let in_thread_41 = || {
+            Mutex::new(HashMap::from([(
                 41,
                 VecDeque::from([Ok(vec![]), Ok(vec![comment(5, "good point")])]),
-            )])),
+            )]))
+        };
+
+        // There, in its thread.
+        let lookup = FakeLookup {
+            replies: in_thread_41(),
             ..FakeLookup::default()
         };
-        let gateway = timed_out();
-        let text = CommentText::parse("good point").unwrap();
         let found = arrival(
-            service(gateway.clone(), lookup)
+            service(timed_out(), lookup)
                 .reply(pr(), 41, text.clone(), None)
                 .await,
         );
         assert_eq!(found, Arrival::Found);
 
-        // In another thread, it isn't there.
+        // Not in this thread: the same text in the conversation, or in
+        // another thread, isn't it.
         let lookup = FakeLookup {
-            replies: Mutex::new(HashMap::from([(
-                41,
-                VecDeque::from([Ok(vec![]), Ok(vec![comment(5, "good point")])]),
-            )])),
+            comments: Mutex::new(VecDeque::from([
+                Ok(vec![]),
+                Ok(vec![comment(3, "good point")]),
+            ])),
+            replies: in_thread_41(),
             ..FakeLookup::default()
         };
         let found = arrival(
