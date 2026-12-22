@@ -22,7 +22,8 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
         }
         Msg::Key(key) => on_key(app, key),
         Msg::Paste(text) => {
-            // Only a compose window takes text; elsewhere a paste does
+            // Only a compose window, the open box or the search box takes
+            // text, the one that takes the keys; elsewhere a paste does
             // nothing, rather than acting as a run of keys.
             if let Screen::PullRequest(screen) = &mut app.screen
                 && let Some(compose) = screen.open_window_mut()
@@ -30,6 +31,11 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 compose.paste(&text);
             } else if let (Screen::Inbox, Some(open_box)) = (&app.screen, &mut app.inbox.open_box) {
                 open_box.paste(&text);
+            } else if matches!(app.screen, Screen::Inbox)
+                && let Some(search) = app.inbox.search.as_mut().filter(|s| s.editing)
+            {
+                search.paste(&text);
+                app.inbox.refilter();
             }
             Vec::new()
         }
@@ -188,12 +194,18 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
         return inbox::on_sort_menu_key(app, key);
     }
+    // Before `?` and `q`: in the search box they're text.
+    if matches!(app.screen, Screen::Inbox) && app.inbox.is_typing_search() {
+        return inbox::on_search_key(app, key);
+    }
     if key.code == KeyCode::Char('?') {
         app.show_help = true;
         return Vec::new();
     }
     match &mut app.screen {
         Screen::Inbox => match (key.code, app.unsent()) {
+            // Esc clears a search before it quits.
+            (KeyCode::Esc, _) if app.inbox.search.is_some() => inbox::on_key(app, key),
             (KeyCode::Char('q') | KeyCode::Esc, Some(what))
                 if armed != Some(Confirm::QuitFromList) =>
             {

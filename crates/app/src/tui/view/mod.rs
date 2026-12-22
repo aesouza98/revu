@@ -60,6 +60,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
         }
         Some(status) => Line::from(format!(" {}", format::plain(&status.text))),
         None => hints(match app.screen {
+            Screen::Inbox if app.inbox.is_typing_search() => inbox::SEARCH_HINTS,
             Screen::Inbox => inbox::HINTS,
             Screen::PullRequest(ref screen) => match screen.tab {
                 PullRequestTab::Summary => pull_request::SUMMARY_HINTS,

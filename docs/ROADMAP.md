@@ -35,7 +35,7 @@ clean, plus something runnable or demonstrable.
 - [x] config file (`~/.config/revu/config.toml`) and the *Favourites* inbox filter: repos and organizations
 - **Demo:** browse any PR's description and full diff in the terminal
 
-## Phase 3 — Reviewing
+## Phase 3 — Reviewing ✅
 The first phase that writes to GitHub. One PR per step:
 1. [x] `review` domain: `ReviewDraft` aggregate (pending inline comments + the commit they were written
        against), `Verdict`, `ReviewSubmission` (parse-don't-validate rules)
@@ -83,6 +83,13 @@ Decisions:
 - Live tests post to a private sandbox repo, each run with the owner's go-ahead. GitHub refuses to let an
   author approve or request changes on their own PR, so those two verdicts need a second account.
 - **Demo:** leave inline comments and submit a real review
+
+## Search (before Phase 4)
+`/` everywhere, literal text, any case, matched as drawn; nothing leaves the machine. Searching GitHub
+for pull requests is out: `o` on the PR list opens any pull request by name or link instead.
+- [x] PR list: narrows every filter by name, title or author, and marks what it found
+- [ ] Files tab: find in the diff, `n`/`N` to the next or previous match while a search is on
+- [ ] Summary tab: find in the description, reviews and comments, `n`/`N` the same way
 
 ## Phase 4 — AI review assistant
 - [ ] `ai-assistant` domain: `ReviewContext`, `PromptPolicy` (untrusted-data framing, large-diff fallback),

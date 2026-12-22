@@ -6,6 +6,7 @@ use revu_pull_requests::domain::SortColumn;
 use crate::tui::app::{App, Screen};
 use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
+use crate::tui::search::Outcome;
 use crate::tui::update::PAGE;
 
 use super::OpenBox;
@@ -13,7 +14,10 @@ use super::OpenBox;
 pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
     match key.code {
+        // A search is cleared before Esc quits.
+        KeyCode::Esc if inbox.search.is_some() => inbox.clear_search(),
         KeyCode::Char('q') | KeyCode::Esc => app.should_quit = true,
+        KeyCode::Char('/') => inbox.start_search(),
         KeyCode::Char('j') | KeyCode::Down => inbox.active_mut().move_selection(1),
         KeyCode::Char('k') | KeyCode::Up => inbox.active_mut().move_selection(-1),
         KeyCode::PageDown => inbox.active_mut().move_selection(PAGE),
@@ -41,6 +45,32 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             }
         }
         _ => {}
+    }
+    Vec::new()
+}
+
+/// The search box takes every key while it's open, but those that move
+/// through the list or between filters: the search applies to all of them.
+pub(crate) fn on_search_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
+    let inbox = &mut app.inbox;
+    let Some(search) = &mut inbox.search else {
+        return Vec::new();
+    };
+    match search.on_key(key) {
+        Outcome::Typed => inbox.refilter(),
+        // Nothing to search for: Enter closes the box as Esc does.
+        Outcome::Keep if search.needle().is_none() => inbox.clear_search(),
+        Outcome::Keep => search.editing = false,
+        Outcome::Clear => inbox.clear_search(),
+        Outcome::Pass => match key.code {
+            KeyCode::Down => inbox.active_mut().move_selection(1),
+            KeyCode::Up => inbox.active_mut().move_selection(-1),
+            KeyCode::PageDown => inbox.active_mut().move_selection(PAGE),
+            KeyCode::PageUp => inbox.active_mut().move_selection(-PAGE),
+            KeyCode::Tab => return inbox.next(),
+            KeyCode::BackTab => return inbox.previous(),
+            _ => {}
+        },
     }
     Vec::new()
 }
@@ -373,5 +403,231 @@ mod tests {
         );
         assert_eq!(numbers(&app, 1), [7, 6, 5]);
         assert_eq!(numbers(&app, 0), [2, 1]);
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            press(app, KeyCode::Char(c));
+        }
+    }
+
+    fn shown(app: &App) -> Vec<u64> {
+        app.inbox
+            .active()
+            .shown()
+            .map(|pr| pr.id.number())
+            .collect()
+    }
+
+    fn selected(app: &App) -> Option<u64> {
+        app.inbox.active().selected_item().map(|pr| pr.id.number())
+    }
+
+    /// Ten to twelve, with titles and authors to search: 12 by "ana".
+    fn searchable() -> App {
+        let mut app = loaded_app(&[]);
+        let mut items: Vec<_> = (10..=12).map(pr).collect();
+        items[0].title = "Move to gRPC".into();
+        items[1].title = "Fix the \u{200B}cache".into();
+        items[2].author = "ana".into();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(items)),
+            },
+        );
+        app
+    }
+
+    #[test]
+    fn slash_narrows_the_list_by_title_name_or_author_as_shown() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "GRPC");
+        assert_eq!(shown(&app), [10], "the title, any case");
+        assert_eq!(selected(&app), Some(10));
+
+        app.inbox.search.as_mut().unwrap().editor.set_text("o/r#11");
+        app.inbox.refilter();
+        assert_eq!(shown(&app), [11], "the name");
+        app.inbox.search.as_mut().unwrap().editor.set_text("ANA");
+        app.inbox.refilter();
+        assert_eq!(shown(&app), [12], "the author");
+        // As drawn: the hidden character in the title doesn't hide it.
+        app.inbox
+            .search
+            .as_mut()
+            .unwrap()
+            .editor
+            .set_text("the cache");
+        app.inbox.refilter();
+        assert_eq!(shown(&app), [11]);
+        app.inbox
+            .search
+            .as_mut()
+            .unwrap()
+            .editor
+            .set_text("nothing like it");
+        app.inbox.refilter();
+        assert_eq!(shown(&app), Vec::<u64>::new());
+        assert_eq!(selected(&app), None);
+        assert_eq!(press(&mut app, KeyCode::Enter), [], "nothing to open");
+    }
+
+    #[test]
+    fn in_the_box_every_letter_is_text() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "q?jkgso/r");
+        assert!(!app.should_quit);
+        assert!(!app.show_help);
+        assert!(app.inbox.sort_menu.is_none());
+        assert_eq!(
+            app.inbox.search.as_ref().unwrap().editor.text(),
+            "q?jkgso/r"
+        );
+    }
+
+    #[test]
+    fn arrows_move_and_enter_keeps_the_search_for_the_lists_keys() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "o/r#1");
+        press(&mut app, KeyCode::Down);
+        assert_eq!(selected(&app), Some(11));
+        press(&mut app, KeyCode::Enter);
+        assert!(!app.inbox.is_typing_search());
+        // The list's keys again, on the narrowed list.
+        press(&mut app, KeyCode::Char('G'));
+        assert_eq!(selected(&app), Some(12));
+        // `/` goes back to the same search.
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "2");
+        assert_eq!(shown(&app), [12]);
+        press(&mut app, KeyCode::Enter);
+        let effects = press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(effects[..], [Effect::LoadPullRequest(_)]),
+            "{effects:?}"
+        );
+        assert_eq!(pr_screen(&mut app).id.number(), 12);
+    }
+
+    #[test]
+    fn esc_clears_the_search_keeping_the_selection_then_quits() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "ana");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.inbox.search.is_none());
+        assert_eq!(shown(&app), [10, 11, 12]);
+        assert_eq!(selected(&app), Some(12), "still the one found");
+        assert!(!app.should_quit);
+
+        // Kept with Enter, Esc clears it too, and only then quits.
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "grpc");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.inbox.search.is_none());
+        assert!(!app.should_quit);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn enter_on_an_empty_search_closes_it() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "  ");
+        assert_eq!(shown(&app), [10, 11, 12], "nothing to search for yet");
+        press(&mut app, KeyCode::Enter);
+        assert!(app.inbox.search.is_none());
+    }
+
+    #[test]
+    fn the_search_narrows_every_filter_even_one_loaded_later() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "ana");
+        assert_eq!(
+            press(&mut app, KeyCode::Tab),
+            [Effect::LoadInbox(InboxFilter::Involved)],
+            "Tab changes filter while typing"
+        );
+        let mut items: Vec<_> = (20..=22).map(pr).collect();
+        items[1].author = "Ana".into();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::Involved,
+                result: Ok(page(items)),
+            },
+        );
+        assert_eq!(shown(&app), [21]);
+        press(&mut app, KeyCode::BackTab);
+        assert_eq!(shown(&app), [12]);
+        assert_eq!(app.inbox.search.as_ref().unwrap().editor.text(), "ana");
+    }
+
+    #[test]
+    fn sorting_and_reloading_keep_the_search() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "the");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(shown(&app), [11]);
+        app.inbox
+            .sort_by(revu_pull_requests::domain::SortColumn::PullRequest);
+        assert_eq!(shown(&app), [11], "sorted, still searched");
+        assert_eq!(selected(&app), Some(11));
+
+        let mut items: Vec<_> = (10..=13).map(pr).collect();
+        items[1].title = "Fix the cache".into();
+        items[3].title = "Then more".into();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(items)),
+            },
+        );
+        let mut found = shown(&app);
+        found.sort_unstable();
+        assert_eq!(found, [11, 13], "reloaded, still searched");
+        assert_eq!(selected(&app), Some(11));
+    }
+
+    #[test]
+    fn the_open_box_takes_keys_and_pastes_over_a_search() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "grpc");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('o'));
+        assert!(app.inbox.open_box.is_some());
+        // A search kept, the box open on top: the box gets it all.
+        app.inbox.search.as_mut().unwrap().editing = true;
+        update(&mut app, Msg::Paste("o/r#11".into()));
+        press(&mut app, KeyCode::Char('x'));
+        let open_box = app.inbox.open_box.as_ref().unwrap();
+        assert_eq!(open_box.editor.text(), "o/r#11x");
+        assert_eq!(app.inbox.search.as_ref().unwrap().editor.text(), "grpc");
+        assert_eq!(shown(&app), [10]);
+        // Esc closes the box, and the search is still on.
+        press(&mut app, KeyCode::Esc);
+        assert!(app.inbox.open_box.is_none());
+        assert!(app.inbox.search.is_some());
+    }
+
+    #[test]
+    fn a_paste_goes_into_the_search_box_on_one_line() {
+        let mut app = searchable();
+        update(&mut app, Msg::Paste("grpc".into()));
+        assert!(app.inbox.search.is_none(), "no box, no paste");
+        press(&mut app, KeyCode::Char('/'));
+        update(&mut app, Msg::Paste("gR\nPC".into()));
+        assert_eq!(shown(&app), [10]);
     }
 }
