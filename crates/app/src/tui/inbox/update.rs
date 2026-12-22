@@ -551,11 +551,11 @@ mod tests {
         let mut app = searchable();
         press(&mut app, KeyCode::Char('/'));
         type_text(&mut app, "ana");
-        assert_eq!(
-            press(&mut app, KeyCode::Tab),
-            [Effect::LoadInbox(InboxFilter::Involved)],
-            "Tab changes filter while typing"
-        );
+        // Tab changes filter while typing. That tab is already loading in
+        // the background, since the first tab's results arrived.
+        assert_eq!(press(&mut app, KeyCode::Tab), []);
+        assert_eq!(app.inbox.active().filter, InboxFilter::Involved);
+        assert_eq!(app.inbox.active().load, LoadState::Loading);
         let mut items: Vec<_> = (20..=22).map(pr).collect();
         items[1].author = "Ana".into();
         update(
