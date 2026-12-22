@@ -22,6 +22,10 @@ pub enum Msg {
         id: PullRequestRef,
         result: Result<(), PostError>,
     },
+    ReplyPosted {
+        id: PullRequestRef,
+        result: Result<(), PostError>,
+    },
     ReviewSubmitted {
         id: PullRequestRef,
         verdict: Verdict,
@@ -46,6 +50,15 @@ pub enum Effect {
     /// Post a comment on the pull request's conversation, once.
     PostComment {
         id: PullRequestRef,
+        body: CommentText,
+        /// After a look found nothing: look again before posting.
+        recheck: Option<Seen>,
+    },
+    /// Post a reply in an inline thread, once.
+    PostReply {
+        id: PullRequestRef,
+        /// The thread's first comment.
+        thread: u64,
         body: CommentText,
         /// After a look found nothing: look again before posting.
         recheck: Option<Seen>,

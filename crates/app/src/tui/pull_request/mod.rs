@@ -2,6 +2,7 @@
 
 pub mod drafts;
 mod files;
+pub mod reply;
 pub mod review;
 mod summary;
 mod update;
@@ -50,6 +51,8 @@ pub struct PullRequestScreen {
     pub draft_window: Option<Compose>,
     /// The review's summary being written, open or kept, like `compose`.
     pub review: Option<Compose>,
+    /// A reply in an inline thread, open or kept, like `compose`.
+    pub reply: Option<Compose>,
 }
 
 impl PullRequestScreen {
@@ -77,6 +80,7 @@ impl PullRequestScreen {
             compose: None,
             draft_window: None,
             review: None,
+            reply: None,
         };
         let effect = Effect::LoadPullRequest(screen.id.clone());
         (screen, effect)
@@ -88,6 +92,7 @@ impl PullRequestScreen {
             .as_ref()
             .or(self.compose.as_ref().filter(|c| c.open))
             .or(self.review.as_ref().filter(|c| c.open))
+            .or(self.reply.as_ref().filter(|c| c.open))
     }
 
     pub fn open_window_mut(&mut self) -> Option<&mut Compose> {
@@ -97,7 +102,10 @@ impl PullRequestScreen {
         if self.compose.as_ref().is_some_and(|c| c.open) {
             return self.compose.as_mut();
         }
-        self.review.as_mut().filter(|c| c.open)
+        if self.review.as_ref().is_some_and(|c| c.open) {
+            return self.review.as_mut();
+        }
+        self.reply.as_mut().filter(|c| c.open)
     }
 
     pub fn reload(&mut self) -> Vec<Effect> {

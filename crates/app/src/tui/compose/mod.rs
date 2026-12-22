@@ -13,6 +13,10 @@
 //! A review: like a comment on the conversation, `Esc` keeps the summary
 //! and `Ctrl+D` discards it; `a`, `x` or `s` brings it back.
 //!
+//! A reply in an inline thread: like a comment on the conversation, posted
+//! at once; `R` brings it back. While it's empty, on a line with several
+//! threads, `R` moves to the next one.
+//!
 //! After no clear answer from GitHub, the window says what a look at the
 //! pull request found, and the person decides: `Ctrl+Y` says it arrived
 //! (the window closes, and a review's drafts that went with it are
@@ -71,6 +75,26 @@ pub enum Purpose {
     Draft(DraftLine),
     /// A review's summary, sent with the pull request's drafts.
     Review(ReviewContext),
+    /// A reply in an inline thread, posted at once.
+    Reply(ReplyTo),
+}
+
+/// The thread a reply answers, and what the window shows of it. The text is
+/// other people's: the view cleans it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyTo {
+    /// The thread's first comment: the one GitHub hangs replies on.
+    pub thread: u64,
+    /// The line, as in `src/a.rs:12`.
+    pub place: String,
+    /// Who started the thread.
+    pub author: String,
+    /// The thread's last comment: its author and first line.
+    pub last: (String, String),
+    pub comments: usize,
+    /// Which of the line's threads this is, from 0, and how many there are.
+    pub index: usize,
+    pub of: usize,
 }
 
 /// What a review window needs to know beyond its text.
@@ -152,6 +176,8 @@ pub enum Next {
         line: DraftLine,
         body: CommentText,
     },
+    /// `R` in an empty reply: answer the line's next thread instead.
+    OtherThread,
     /// The attempt that got no clear answer arrived, says the person: close
     /// the window and drop the text, and for a review the drafts it carried
     /// ([`Unclear::carried`]).
@@ -207,6 +233,33 @@ impl Compose {
         }
     }
 
+    /// A reply in an inline thread.
+    pub fn reply(target: PullRequestRef, to: ReplyTo) -> Self {
+        Self {
+            purpose: Purpose::Reply(to),
+            ..Self::new(target)
+        }
+    }
+
+    /// Whether `R` moves to the line's next thread: the reply is empty,
+    /// nothing was sent yet, and there is another thread.
+    pub fn can_switch_thread(&self) -> bool {
+        matches!(&self.purpose, Purpose::Reply(to) if to.of > 1)
+            && self.editor.is_empty()
+            && self.unclear.is_none()
+            && !self.posting
+    }
+
+    /// Who wrote it, where it goes, and the key that brings it back, for
+    /// the window's sentences.
+    fn words(&self) -> (&'static str, &'static str, &'static str) {
+        match self.purpose {
+            Purpose::Review(_) => ("Your review", "on the pull request", "a, x or s"),
+            Purpose::Reply(_) => ("Your reply", "in the thread", "R"),
+            _ => ("Your comment", "in the conversation", "C"),
+        }
+    }
+
     pub fn is_draft(&self) -> bool {
         matches!(self.purpose, Purpose::Draft(_))
     }
@@ -236,6 +289,10 @@ impl Compose {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('s') if ctrl => return self.post(armed),
+            KeyCode::Char('R') if !ctrl && self.can_switch_thread() => {
+                self.confirmed.clear();
+                return Next::OtherThread;
+            }
             KeyCode::Char('y') if ctrl => {
                 // Not offered while the look found nothing.
                 if let Some(unclear) = self
@@ -314,7 +371,7 @@ impl Compose {
             self.confirmed.push(ask);
         }
         let verb = match self.purpose {
-            Purpose::Conversation => "post",
+            Purpose::Conversation | Purpose::Reply(_) => "post",
             Purpose::Draft(_) => "save",
             Purpose::Review(_) => "send",
         };
@@ -335,20 +392,27 @@ impl Compose {
                     "It is already on the pull request: Ctrl+S again sends it a second time, \
                      or Ctrl+Y if that one is it."
                 }
-                (true, _) => {
-                    "It is already in the conversation: Ctrl+S again posts it a second time, \
-                     or Ctrl+Y if that one is it."
-                }
+                (true, _) => &format!(
+                    "It is already {}: Ctrl+S again posts it a second time, or Ctrl+Y if that \
+                     one is it.",
+                    self.words().1
+                ),
                 (false, Purpose::Review(_)) => {
                     "It may already be sent: Esc to check the pull request (a, x or s brings \
                      this back), Ctrl+Y if it's there, or Ctrl+S again to send it anyway."
                 }
-                (false, _) => {
-                    "It may already be posted: Esc to check the conversation (C brings \
-                     this back), Ctrl+Y if it's there, or Ctrl+S again to post it anyway."
-                }
+                (false, _) => &format!(
+                    "It may already be posted: Esc to check {} ({} brings this back), Ctrl+Y \
+                     if it's there, or Ctrl+S again to post it anyway.",
+                    if matches!(self.purpose, Purpose::Reply(_)) {
+                        "the thread"
+                    } else {
+                        "the conversation"
+                    },
+                    self.words().2
+                ),
             };
-            self.ask(Ask::PostAgain, text.into());
+            self.ask(Ask::PostAgain, text.to_owned());
             return Next::Stay;
         }
         if let Purpose::Review(ReviewContext {
@@ -410,6 +474,16 @@ impl Compose {
                     recheck,
                 })
             }
+            (Purpose::Reply(to), Some(body)) => {
+                let thread = to.thread;
+                self.posting = true;
+                Next::Post(Effect::PostReply {
+                    id: self.target.clone(),
+                    thread,
+                    body,
+                    recheck,
+                })
+            }
         }
     }
 
@@ -465,11 +539,7 @@ impl Compose {
     pub fn failed(&mut self, error: &PostError, carried: Vec<(LineAnchor, CommentText)>) {
         self.posting = false;
         let review = matches!(self.purpose, Purpose::Review(_));
-        let (who, there, back) = if review {
-            ("Your review", "on the pull request", "a, x or s")
-        } else {
-            ("Your comment", "in the conversation", "C")
-        };
+        let (who, there, back) = self.words();
         let (send, again) = if review {
             ("sends it again", "send it again")
         } else {
