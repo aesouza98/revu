@@ -28,4 +28,14 @@ pub trait ReviewCommands: Send + Sync {
         body: CommentText,
         recheck: Option<Seen>,
     ) -> Result<(), PostError>;
+
+    /// Reply in the inline thread whose first comment is `thread`. Posted
+    /// at once, like a comment on the conversation.
+    async fn reply(
+        &self,
+        pull_request: PullRequestRef,
+        thread: u64,
+        body: CommentText,
+        recheck: Option<Seen>,
+    ) -> Result<(), PostError>;
 }

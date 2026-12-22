@@ -17,4 +17,14 @@ pub trait ReviewGateway: Send + Sync {
         pull_request: &PullRequestRef,
         body: &CommentText,
     ) -> Result<(), PostError>;
+
+    /// Post `body` as a reply in the inline thread whose first comment is
+    /// `thread`. It goes out at once: a review can't carry replies to
+    /// existing threads.
+    async fn reply(
+        &self,
+        pull_request: &PullRequestRef,
+        thread: u64,
+        body: &CommentText,
+    ) -> Result<(), PostError>;
 }

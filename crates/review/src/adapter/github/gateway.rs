@@ -35,6 +35,29 @@ impl ReviewGateway for GithubReviews {
             .map(drop)
             .map_err(to_post_error)
     }
+
+    async fn reply(
+        &self,
+        pull_request: &PullRequestRef,
+        thread: u64,
+        body: &CommentText,
+    ) -> Result<(), PostError> {
+        let path = path(pull_request, "pulls", &reply_list(thread));
+        let request = CommentRequest {
+            body: body.as_str(),
+        };
+        self.client
+            .post::<_, IgnoredAny>(&path, &request)
+            .await
+            .map(drop)
+            .map_err(to_post_error)
+    }
+}
+
+/// `comments/{id}/replies`, under `/pulls/{n}/`: `POST …/pulls/{n}/comments/
+/// {id}/replies`. The id is an integer, so nothing comes from free text.
+fn reply_list(thread: u64) -> String {
+    format!("comments/{thread}/replies")
 }
 
 /// `POST /repos/{o}/{r}/pulls/{n}/reviews`: the whole review in one
@@ -86,7 +109,7 @@ impl<'a> From<&'a ReviewSubmission> for ReviewRequest<'a> {
     }
 }
 
-/// `POST /repos/{o}/{r}/issues/{n}/comments`.
+/// `POST /repos/{o}/{r}/issues/{n}/comments`, and the body of a reply.
 #[derive(Debug, Serialize)]
 struct CommentRequest<'a> {
     body: &'a str,
@@ -113,6 +136,15 @@ mod tests {
 
     fn json_of(review: &ReviewSubmission) -> serde_json::Value {
         serde_json::to_value(ReviewRequest::from(review)).unwrap()
+    }
+
+    #[test]
+    fn a_reply_goes_under_its_threads_first_comment() {
+        let id = PullRequestRef::new("o/r".parse().unwrap(), 7).unwrap();
+        assert_eq!(
+            path(&id, "pulls", &reply_list(41)),
+            "/repos/o/r/pulls/7/comments/41/replies"
+        );
     }
 
     #[test]
