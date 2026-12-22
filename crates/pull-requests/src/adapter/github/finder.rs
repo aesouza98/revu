@@ -11,7 +11,7 @@ use revu_kernel::{PullRequestRef, RepoName, WebUrl};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Commits, GithubPullRequests, latest_ci, review_decision, to_domain_error};
+use super::{GithubPullRequests, review_decision, to_domain_error};
 use crate::domain::{
     DELETED_ACCOUNT, Favourites, InboxFilter, InboxPage, PullRequestError, PullRequestSummary,
 };
@@ -36,12 +36,11 @@ query($q: String!, $first: Int!) {
 /// name them). Each repository returns its newest [`PAGE_SIZE`], so the
 /// newest [`PAGE_SIZE`] of all of them are always among the results.
 ///
-/// Listing repositories is slow: for those I own, a search is several times
-/// faster (live, 1.7 s against 4-10 s with 50 repositories), and has no
-/// limit. Someone who collaborates on many busy repositories still pays
-/// that (about 25 rate-limit points a load, mostly CI status); fine while
-/// loads are manual. If they ever repeat on their own, load CI for the
-/// shown pull requests only (`nodes(ids:)`, about 1.4 s for 50).
+/// Listing repositories is slow: for those I own, a search is faster (live,
+/// with 47 repositories and 57 open pull requests: 1.8 s against 3.4 s
+/// listing them), and has no limit. Someone who collaborates on many busy
+/// repositories still pays that; fine while loads are manual. CI isn't
+/// asked here: the checks query after the list reads it.
 const COLLABORATOR_QUERY: &str = "
 query($repos: Int!, $first: Int!) {
   viewer {
@@ -67,7 +66,6 @@ fragment PrFields on PullRequest {
   number title isDraft updatedAt additions deletions reviewDecision
   author { login }
   repository { nameWithOwner }
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }";
 
 #[async_trait]
@@ -390,7 +388,8 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         additions: node.additions,
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
-        ci: latest_ci(node.commits),
+        // Read after the list is shown, with the required checks.
+        ci: None,
         // Read after the list is shown: see `RequiredChecksReader`.
         required_ci: None,
     })
@@ -458,10 +457,6 @@ struct PrNode {
     review_decision: Option<String>,
     author: Option<Actor>,
     repository: Repository,
-    /// Optional so that a pull request whose commits can't be read is still
-    /// listed, without a CI status.
-    #[serde(default)]
-    commits: Option<Commits>,
 }
 
 #[derive(Deserialize)]
@@ -478,7 +473,7 @@ struct Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{CiStatus, ReviewDecision};
+    use crate::domain::ReviewDecision;
 
     fn node() -> Value {
         json!({
@@ -505,39 +500,15 @@ mod tests {
         assert_eq!(pr.review_decision, Some(ReviewDecision::ChangesRequested));
         assert_eq!(pr.updated_at.to_string(), "2026-12-01T10:00:00Z");
         assert_eq!(pr.url.as_str(), "https://github.com/o/r/pull/42");
-        assert_eq!(pr.ci, Some(CiStatus::Failed));
     }
 
     #[test]
-    fn ci_states() {
-        let ci = |state: Value| {
-            let mut node = node();
-            node["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] = state;
-            summary_from_node(node).unwrap().ci
-        };
-        assert_eq!(ci(json!("SUCCESS")), Some(CiStatus::Passed));
-        assert_eq!(ci(json!("FAILURE")), Some(CiStatus::Failed));
-        assert_eq!(ci(json!("ERROR")), Some(CiStatus::Failed));
-        assert_eq!(ci(json!("PENDING")), Some(CiStatus::Running));
-        assert_eq!(ci(json!("EXPECTED")), Some(CiStatus::Running));
-        assert_eq!(ci(json!("SOMETHING_NEW")), None);
-    }
-
-    #[test]
-    fn no_ci_still_lists_the_pull_request() {
-        let mut no_checks = node();
-        no_checks["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = Value::Null;
-        let mut no_commits = node();
-        no_commits["commits"]["nodes"] = json!([]);
-        let mut null_commit = node();
-        null_commit["commits"]["nodes"] = json!([null]);
-        let mut unreadable = node();
-        unreadable["commits"] = Value::Null;
-        let mut absent = node();
-        absent.as_object_mut().unwrap().remove("commits");
-        for node in [no_checks, no_commits, null_commit, unreadable, absent] {
-            assert_eq!(summary_from_node(node).unwrap().ci, None);
-        }
+    fn the_list_leaves_ci_to_the_checks_query() {
+        // Each pull request's CI status was about 0.7 s of a 2.5 s search
+        // with 50 results; the checks query after the list reads it anyway.
+        assert!(!PR_FIELDS.contains("statusCheckRollup"));
+        assert!(!PR_FIELDS.contains("commits"));
+        assert_eq!(summary_from_node(node()).unwrap().ci, None);
     }
 
     #[test]

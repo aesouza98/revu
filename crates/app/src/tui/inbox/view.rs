@@ -346,8 +346,8 @@ mod tests {
     use ratatui::backend::TestBackend;
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{
-        CiStatus, InboxFilter, InboxPage, PullRequestSummary, RequiredCi, RequiredCiReport,
-        ReviewDecision, SortColumn,
+        CiReading, CiStatus, InboxFilter, InboxPage, PullRequestSummary, RequiredCi,
+        RequiredCiReport, ReviewDecision, SortColumn,
     };
 
     use ratatui::style::Color;
@@ -582,10 +582,8 @@ mod tests {
     fn the_ci_column_shows_required_checks_and_dims_the_rest() {
         let mut app = App::new();
         app.start();
-        let mut required_failed = pr(1, "Required failed", None, false);
-        required_failed.ci = Some(CiStatus::Passed);
-        let mut none_required = pr(2, "Nothing required", None, false);
-        none_required.ci = Some(CiStatus::Passed);
+        let required_failed = pr(1, "Required failed", None, false);
+        let none_required = pr(2, "Nothing required", None, false);
         let ids = [required_failed.id.clone(), none_required.id.clone()];
         load(
             &mut app,
@@ -600,9 +598,23 @@ mod tests {
             Msg::RequiredCiLoaded {
                 filter: InboxFilter::ReviewRequested,
                 report: RequiredCiReport {
+                    // Every check passed on both: only the required ones
+                    // tell them apart.
                     results: vec![
-                        (ids[0].clone(), RequiredCi::Failed),
-                        (ids[1].clone(), RequiredCi::NoneRequired),
+                        (
+                            ids[0].clone(),
+                            CiReading {
+                                required: Some(RequiredCi::Failed),
+                                all: Some(CiStatus::Passed),
+                            },
+                        ),
+                        (
+                            ids[1].clone(),
+                            CiReading {
+                                required: Some(RequiredCi::NoneRequired),
+                                all: Some(CiStatus::Passed),
+                            },
+                        ),
                     ],
                     warnings: vec![],
                 },

@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{GithubPullRequests, to_domain_error};
-use crate::domain::{RequiredCi, RequiredCiReport};
+use crate::domain::{CiReading, CiStatus, RequiredCi, RequiredCiReport};
 use crate::port::outbound::RequiredChecksReader;
 
 /// Checks and statuses read per pull request. More than that is rare; the
@@ -101,11 +101,16 @@ impl RequiredChecksReader for GithubPullRequests {
                 .clone()
                 .and_then(|branch| protections.get(&(id.repo().clone(), branch)))
                 .unwrap_or(&Protection::Unreadable);
-            match required_ci(checks, protection) {
-                Some(ci) => report.results.push((id.clone(), ci)),
+            let all = all_checks(&checks);
+            let required = required_ci(checks, protection);
+            match required {
+                Some(_) => {}
                 None if *protection == Protection::Unreadable => unprotected_unknown += 1,
                 None => unread += 1,
             }
+            report
+                .results
+                .push((id.clone(), CiReading { required, all }));
         }
         if unread > 0 {
             let why = why.unwrap_or_else(|| "see the log".to_owned());
@@ -207,6 +212,39 @@ fn query(prs: &[PullRequestRef]) -> (String, Value) {
         fields.join("\n")
     );
     (query, Value::Object(variables))
+}
+
+/// Every check's verdict, for display only (see [`CiStatus`]), as GitHub's
+/// rollup gives it: failed if any failed, running if any is running, passed
+/// if all passed. `None` with no checks, or when some weren't read and none
+/// of those read failed or is running.
+fn all_checks(pr: &PrChecks) -> Option<CiStatus> {
+    let rollup = pr
+        .commits
+        .nodes
+        .iter()
+        .flatten()
+        .last()?
+        .commit
+        .status_check_rollup
+        .as_ref()?;
+    let states: Vec<State> = rollup
+        .contexts
+        .nodes
+        .iter()
+        .flatten()
+        .map(Context::state)
+        .collect();
+    let truncated = rollup.contexts.total_count > states.len();
+    if states.contains(&State::Failed) {
+        Some(CiStatus::Failed)
+    } else if states.contains(&State::Running) {
+        Some(CiStatus::Running)
+    } else if truncated || states.is_empty() {
+        None
+    } else {
+        Some(CiStatus::Passed)
+    }
 }
 
 /// The required checks' verdict; `None` when it can't be told.
@@ -653,6 +691,46 @@ mod tests {
         assert_eq!(verdict(partial), None);
         let failed = pr_with_total(150, vec![check("ci", Some("FAILURE"), true, ACTIONS)], &[]);
         assert_eq!(verdict(failed), Some(RequiredCi::Failed));
+    }
+
+    #[test]
+    fn every_check_gives_the_dimmed_status() {
+        let all = |contexts: Vec<Value>| all_checks(&pr(contexts, &[]));
+        // Not required, still counted: this is the display-only status.
+        let passed = all(vec![
+            check("lint", Some("SUCCESS"), false, ACTIONS),
+            check("docs", Some("SKIPPED"), false, ACTIONS),
+            status("deploy", "SUCCESS", false),
+        ]);
+        assert_eq!(passed, Some(CiStatus::Passed));
+        let running = all(vec![
+            check("lint", Some("SUCCESS"), false, ACTIONS),
+            status("deploy", "PENDING", false),
+        ]);
+        assert_eq!(running, Some(CiStatus::Running));
+        let failed = all(vec![
+            check("lint", None, false, ACTIONS),
+            check("test", Some("FAILURE"), false, ACTIONS),
+        ]);
+        assert_eq!(failed, Some(CiStatus::Failed));
+        assert_eq!(all(vec![]), None);
+        // Some not read: only a failure or a running check is told.
+        let partial = |state| {
+            all_checks(&pr_with_total(
+                150,
+                vec![check("ci", state, false, ACTIONS)],
+                &[],
+            ))
+        };
+        assert_eq!(partial(Some("SUCCESS")), None);
+        assert_eq!(partial(Some("FAILURE")), Some(CiStatus::Failed));
+        assert_eq!(partial(None), Some(CiStatus::Running));
+        let no_rollup: PrChecks = serde_json::from_value(json!({
+            "baseRef": null,
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": null } }] },
+        }))
+        .unwrap();
+        assert_eq!(all_checks(&no_rollup), None);
     }
 
     #[test]

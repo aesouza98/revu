@@ -120,10 +120,17 @@ mod tests {
             RequiredCiReport {
                 results: pull_requests
                     .iter()
-                    .map(|id| (id.clone(), crate::domain::RequiredCi::Passed))
+                    .map(|id| (id.clone(), passed()))
                     .collect(),
                 warnings: Vec::new(),
             }
+        }
+    }
+
+    fn passed() -> crate::domain::CiReading {
+        crate::domain::CiReading {
+            required: Some(crate::domain::RequiredCi::Passed),
+            all: Some(crate::domain::CiStatus::Passed),
         }
     }
 
@@ -195,10 +202,7 @@ mod tests {
         assert!(checks.asked.lock().unwrap().is_empty());
         let id = summary(7, 0, false).id;
         let report = service.required_ci(std::slice::from_ref(&id)).await;
-        assert_eq!(
-            report.results,
-            [(id.clone(), crate::domain::RequiredCi::Passed)]
-        );
+        assert_eq!(report.results, [(id.clone(), passed())]);
         assert_eq!(*checks.asked.lock().unwrap(), [vec![id]]);
     }
 

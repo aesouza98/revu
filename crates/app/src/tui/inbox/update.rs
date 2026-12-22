@@ -113,7 +113,9 @@ pub(crate) fn on_sort_menu_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use revu_kernel::{PullRequestRef, WebUrl};
-    use revu_pull_requests::domain::{InboxFilter, InboxSort, RequiredCi, RequiredCiReport};
+    use revu_pull_requests::domain::{
+        CiReading, CiStatus, InboxFilter, InboxSort, RequiredCi, RequiredCiReport,
+    };
 
     use crate::tui::app::{App, LoadState, Screen};
     use crate::tui::fixtures::{loaded_app, page, pr, pr_screen, press};
@@ -163,7 +165,16 @@ mod tests {
         Msg::RequiredCiLoaded {
             filter,
             report: RequiredCiReport {
-                results: results.iter().map(|&(n, ci)| (pr(n).id, ci)).collect(),
+                results: results
+                    .iter()
+                    .map(|&(n, ci)| {
+                        let reading = CiReading {
+                            required: Some(ci),
+                            all: None,
+                        };
+                        (pr(n).id, reading)
+                    })
+                    .collect(),
                 warnings: warnings.iter().map(|w| (*w).to_owned()).collect(),
             },
         }
@@ -241,6 +252,44 @@ mod tests {
             app.inbox.active().page.warnings,
             ["required checks of 1 pull request(s) could not be read"]
         );
+    }
+
+    #[test]
+    fn the_dimmed_status_comes_with_the_checks_and_survives_a_refresh() {
+        let reading = |all| Msg::RequiredCiLoaded {
+            filter: InboxFilter::ReviewRequested,
+            report: RequiredCiReport {
+                results: vec![(
+                    pr(1).id,
+                    CiReading {
+                        required: Some(RequiredCi::NoneRequired),
+                        all: Some(all),
+                    },
+                )],
+                warnings: vec![],
+            },
+        };
+        let all = |app: &App| app.inbox.active().items()[0].ci;
+        let mut app = loaded_app(&[1]);
+        // The list itself carries no CI.
+        assert_eq!(all(&app), None);
+        update(&mut app, reading(CiStatus::Running));
+        assert_eq!(all(&app), Some(CiStatus::Running));
+        press(&mut app, KeyCode::Char('r'));
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(1)])),
+            },
+        );
+        assert_eq!(
+            all(&app),
+            Some(CiStatus::Running),
+            "kept until the new reading"
+        );
+        update(&mut app, reading(CiStatus::Passed));
+        assert_eq!(all(&app), Some(CiStatus::Passed));
     }
 
     #[test]

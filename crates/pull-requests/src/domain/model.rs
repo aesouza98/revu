@@ -148,12 +148,23 @@ pub enum RequiredCi {
     NoneRequired,
 }
 
-/// The required checks of some pull requests, read after their list.
+/// What one pull request's checks say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiReading {
+    /// The required checks; `None` when that can't be told: unknown, never
+    /// taken as passed.
+    pub required: Option<RequiredCi>,
+    /// Every check, for display only: see [`CiStatus`].
+    pub all: Option<CiStatus>,
+}
+
+/// The checks of some pull requests, read after their list: the required
+/// ones, and all of them for display.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RequiredCiReport {
-    /// One entry per pull request whose required checks could be read; any
-    /// other stays unknown.
-    pub results: Vec<(PullRequestRef, RequiredCi)>,
+    /// One entry per pull request whose checks could be read; any other
+    /// stays unknown.
+    pub results: Vec<(PullRequestRef, CiReading)>,
     /// Why some couldn't be read.
     pub warnings: Vec<String>,
 }
