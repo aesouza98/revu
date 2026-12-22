@@ -313,6 +313,20 @@ impl InboxTab {
         self.selected = self.shown.len().saturating_sub(1);
     }
 
+    /// The next row (`1`) or the previous one (`-1`), going around the
+    /// ends: for a search's matches.
+    pub fn step_match(&mut self, step: isize) {
+        let Some(last) = self.shown.len().checked_sub(1) else {
+            return;
+        };
+        self.selected = match step {
+            1.. if self.selected >= last => 0,
+            1.. => self.selected + 1,
+            _ if self.selected == 0 => last,
+            _ => self.selected - 1,
+        };
+    }
+
     /// Reorder the list, keeping the same pull request selected.
     fn sort(&mut self, order: InboxSort, needle: Option<&Needle>) {
         let selected = self.selected_item().map(|pr| pr.id.clone());

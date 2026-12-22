@@ -88,7 +88,8 @@ Decisions:
 ## Search (before Phase 4)
 `/` everywhere, literal text, any case, matched as drawn; nothing leaves the machine. Searching GitHub
 for pull requests is out: `o` on the PR list opens any pull request by name or link instead.
-- [x] PR list: narrows every filter by name, title or author, and marks what it found
+- [x] PR list: narrows every filter by name, title or author, and marks what it found; `n`/`N` step
+      through the matches once the search is kept
 - [ ] Files tab: find in the diff, `n`/`N` to the next or previous match while a search is on
 - [ ] Summary tab: find in the description, reviews and comments, `n`/`N` the same way
 

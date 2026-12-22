@@ -18,6 +18,10 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         KeyCode::Esc if inbox.search.is_some() => inbox.clear_search(),
         KeyCode::Char('q') | KeyCode::Esc => app.should_quit = true,
         KeyCode::Char('/') => inbox.start_search(),
+        // Every row shown is a match: n and N step through them, around
+        // the ends, as in a search elsewhere.
+        KeyCode::Char('n') if inbox.needle().is_some() => inbox.active_mut().step_match(1),
+        KeyCode::Char('N') if inbox.needle().is_some() => inbox.active_mut().step_match(-1),
         KeyCode::Char('j') | KeyCode::Down => inbox.active_mut().move_selection(1),
         KeyCode::Char('k') | KeyCode::Up => inbox.active_mut().move_selection(-1),
         KeyCode::PageDown => inbox.active_mut().move_selection(PAGE),
@@ -654,6 +658,44 @@ mod tests {
         assert!(!app.should_quit);
         press(&mut app, KeyCode::Esc);
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn once_kept_n_and_n_step_through_the_matches_around_the_ends() {
+        let mut app = searchable();
+        press(&mut app, KeyCode::Char('n'));
+        press(&mut app, KeyCode::Char('N'));
+        assert_eq!(selected(&app), Some(10), "no search: nothing to step");
+
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "o/r#1n");
+        assert_eq!(
+            app.inbox.search.as_ref().unwrap().editor.text(),
+            "o/r#1n",
+            "while typing, n is a letter"
+        );
+        press(&mut app, KeyCode::Backspace);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(shown(&app), [10, 11, 12]);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            press(&mut app, KeyCode::Char('n'));
+            seen.push(selected(&app).unwrap());
+        }
+        assert_eq!(seen, [11, 12, 10, 11]);
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char('N'));
+            seen.push(selected(&app).unwrap());
+        }
+        assert_eq!(seen, [10, 12, 11]);
+
+        // A search that finds nothing: n has nowhere to go.
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "zzz");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(selected(&app), None);
     }
 
     #[test]
