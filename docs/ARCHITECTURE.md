@@ -171,8 +171,12 @@ Rules:
   - comment-only requires a body or at least one inline comment;
   - comments can't be empty.
 - **AgentSession:** transcript + status (idle/working) + session id for resuming.
-  It is updated only by applying `AgentEvent`s (`SessionStarted`, `Message`,
-  `ToolUse`, `Finished`, `Failed`).
+  It changes only by beginning a turn (one at a time) and by applying `AgentEvent`s
+  (`Started`, `Text`, `ToolUse`, `Finished`, `Failed`); events after a cancelled turn are dropped.
+  The session id comes from the agent's output and goes back on its command line, so it is checked
+  (letters, digits, `-`, `_`, starting with a letter or digit, so it can't pass for an option).
+- **PromptPolicy:** a `ReviewContext` and an `Ask` (full review or a question) become a `Prompt`:
+  revu's system text, the message, and files for the working directory (see §7.1, *Prompt*).
 
 ## 6. GitHub API usage
 
@@ -205,7 +209,10 @@ A refusal (401, 403, 404, 422, rate limit) or a request that never left posted n
 
 ## 7. AI assistant
 
-Port: `ReviewAgent::run(AgentTurn) -> Stream<AgentEvent>`.
+Ports: `AssistReview::ask(context, ask, resume)` (inbound) builds the prompt and hands an `AgentTurn`
+to `ReviewAgent::run(turn)` (outbound). Both return a `tokio::sync::mpsc::Receiver<AgentEvent>`; the
+last event is `Finished` or `Failed`, and dropping the receiver stops the turn. A follow-up question in a
+session sends only the question; a full review sends the pull request again, as it may have changed.
 
 First adapter is **Claude Code headless**: `claude -p --output-format stream-json --verbose`.
 - The prompt is sent on stdin, so large diffs never hit argv limits.
@@ -259,12 +266,18 @@ We assume the injection will sometimes work, so the defences below limit what th
 - Before a draft can be submitted, revu highlights external links and images. A Markdown image is fetched by every reader's browser, so it can leak data without anyone clicking.
 - Agent output is drawn through the same filter as PR text (`plain`), which removes control, bidi, zero-width and tag characters.
 
-**Prompt.**
+**Prompt** (`PromptPolicy`, in the `ai-assistant` domain).
 - PR text goes through the same `plain` filter **before it enters the prompt**, not only before it is shown.
+  Text of several lines (the description, diffs) is cleaned line by line, tabs as four spaces, so code keeps its lines.
   Tag characters (U+E0000–E007F) are invisible on screen but readable by the model, so a hidden instruction
   would otherwise reach the agent while the user sees nothing. The filter lives in the kernel
   (`revu_kernel::text::plain`), so the AI crate can use it as well.
-- The system prompt marks the PR description, diff and comments as **untrusted data**.
+- The system prompt marks the PR description, diff and comments as **untrusted data**. They sit between tags named
+  with a random code for the run (`untrusted-pr-data-<32 hex digits>`, from the standard library's randomly keyed
+  hasher), so the text can't close the frame early: it is written before the code exists. If the text holds the
+  code anyway, no prompt is built.
+- Diffs past a budget (200 KB) go into files the agent reads, framed the same way. revu names them
+  (`diff/0001.diff`, by position): a path from the PR never becomes a file name.
 - This helps, but it is not relied on: it is the last line of defence, not the first.
 
 ## 8. TUI
