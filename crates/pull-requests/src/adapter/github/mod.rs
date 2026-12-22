@@ -3,6 +3,7 @@
 
 mod finder;
 mod reader;
+mod required_checks;
 
 use revu_github::{GithubClient, GithubError};
 use serde::Deserialize;

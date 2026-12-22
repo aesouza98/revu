@@ -5,11 +5,9 @@ use std::collections::HashSet;
 
 use revu_kernel::text::visible;
 
-use super::{PullRequestSummary, ReviewDecision};
+use super::{PullRequestSummary, RequiredCi, ReviewDecision};
 
 /// A column the inbox can be sorted by, in the order the inbox shows them.
-///
-/// CI isn't one: [`CiStatus`](super::CiStatus) is for display only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortColumn {
     /// Repository, then number.
@@ -20,6 +18,9 @@ pub enum SortColumn {
     Author,
     /// Lines added plus lines deleted.
     Changes,
+    /// Required checks only ([`RequiredCi`]): failed, running, passed, none
+    /// required, then unknown.
+    Ci,
     /// Changes requested, then pending, approved, and no review required.
     Review,
     /// Time since the last update: youngest first when ascending.
@@ -28,11 +29,12 @@ pub enum SortColumn {
 
 impl SortColumn {
     /// Every column, in the order the inbox shows them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::PullRequest,
         Self::Title,
         Self::Author,
         Self::Changes,
+        Self::Ci,
         Self::Review,
         Self::Age,
     ];
@@ -43,6 +45,7 @@ impl SortColumn {
             Self::Title => "Title",
             Self::Author => "Author",
             Self::Changes => "Changes",
+            Self::Ci => "CI",
             Self::Review => "Review",
             Self::Age => "Age",
         }
@@ -54,6 +57,7 @@ impl SortColumn {
             Self::Title => caseless(&a.title, &b.title),
             Self::Author => caseless(&a.author, &b.author),
             Self::Changes => changes(a).cmp(&changes(b)),
+            Self::Ci => ci_rank(a.required_ci).cmp(&ci_rank(b.required_ci)),
             Self::Review => review_rank(a.review_decision).cmp(&review_rank(b.review_decision)),
             Self::Age => b.updated_at.cmp(&a.updated_at),
         }
@@ -146,6 +150,19 @@ fn changes(pr: &PullRequestSummary) -> u64 {
     u64::from(pr.additions) + u64::from(pr.deletions)
 }
 
+/// Failed first: what needs attention. Unknown last, after "none
+/// required", so a pull request whose checks couldn't be read never sorts
+/// with those that passed.
+fn ci_rank(ci: Option<RequiredCi>) -> u8 {
+    match ci {
+        Some(RequiredCi::Failed) => 0,
+        Some(RequiredCi::Running) => 1,
+        Some(RequiredCi::Passed) => 2,
+        Some(RequiredCi::NoneRequired) => 3,
+        None => 4,
+    }
+}
+
 fn review_rank(decision: Option<ReviewDecision>) -> u8 {
     match decision {
         Some(ReviewDecision::ChangesRequested) => 0,
@@ -158,6 +175,7 @@ fn review_rank(decision: Option<ReviewDecision>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::CiStatus;
     use crate::domain::fixtures::summary as pr;
 
     fn numbers(prs: &[PullRequestSummary]) -> Vec<u64> {
@@ -281,6 +299,28 @@ mod tests {
         assert_eq!(
             sorted(prs, SortColumn::Review),
             [[3, 4, 2, 1], [1, 2, 4, 3]]
+        );
+    }
+
+    #[test]
+    fn by_ci_uses_required_checks_failed_first_and_unknown_last() {
+        let checked = |number, required, all| {
+            let mut pr = pr(number, 0, false);
+            pr.required_ci = required;
+            pr.ci = all;
+            pr
+        };
+        let prs = vec![
+            checked(1, None, Some(CiStatus::Passed)),
+            checked(2, Some(RequiredCi::Passed), None),
+            checked(3, Some(RequiredCi::NoneRequired), Some(CiStatus::Passed)),
+            checked(4, Some(RequiredCi::Failed), Some(CiStatus::Failed)),
+            checked(5, Some(RequiredCi::Running), Some(CiStatus::Passed)),
+        ];
+        // Every check passed on 1, 3 and 5: that doesn't move them up.
+        assert_eq!(
+            sorted(prs, SortColumn::Ci),
+            [[4, 5, 2, 3, 1], [1, 3, 2, 5, 4]]
         );
     }
 

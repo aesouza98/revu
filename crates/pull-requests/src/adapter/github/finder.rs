@@ -178,8 +178,9 @@ fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
 
     let mut warnings: Vec<String> = Vec::new();
     for error in errors {
-        if !warnings.contains(&error) {
-            warnings.push(error);
+        let warning = hidden_by(&error);
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
         }
     }
     let skipped = fetched - pull_requests.len() - hidden;
@@ -194,6 +195,12 @@ fn page_from_search(results: SearchResults, errors: Vec<String>) -> InboxPage {
         pull_requests,
         warnings,
     }
+}
+
+/// A GraphQL error that left results out (e.g. an SSO-protected
+/// organization), as a warning: GitHub's message alone doesn't say so.
+fn hidden_by(error: &impl std::fmt::Display) -> String {
+    format!("Some results are hidden: {error}")
 }
 
 /// The newest [`PAGE_SIZE`] open pull requests across the repositories I
@@ -236,8 +243,9 @@ fn page_from_repositories(repos: Repositories, errors: Vec<String>) -> InboxPage
 
     let mut warnings: Vec<String> = Vec::new();
     for error in errors {
-        if !warnings.contains(&error) {
-            warnings.push(error);
+        let warning = hidden_by(&error);
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
         }
     }
     if unexplained_repos > 0 {
@@ -383,6 +391,8 @@ fn summary_from_node(node: Value) -> Option<PullRequestSummary> {
         deletions: node.deletions,
         review_decision: node.review_decision.as_deref().and_then(review_decision),
         ci: latest_ci(node.commits),
+        // Read after the list is shown: see `RequiredChecksReader`.
+        required_ci: None,
     })
 }
 
@@ -588,7 +598,7 @@ mod tests {
             results(3, vec![node(), Value::Null, Value::Null]),
             vec![sso.clone(), sso.clone()],
         );
-        assert_eq!(page.warnings, [sso]);
+        assert_eq!(page.warnings, [hidden_by(&sso)]);
         assert_eq!((page.pull_requests.len(), page.total_matches), (1, 3));
     }
 
@@ -611,7 +621,10 @@ mod tests {
         );
         assert_eq!(
             page.warnings,
-            [sso, "1 result(s) could not be read; see the log".to_owned()]
+            [
+                hidden_by(&sso),
+                "1 result(s) could not be read; see the log".to_owned()
+            ]
         );
     }
 
@@ -742,7 +755,10 @@ mod tests {
         );
         assert_eq!(
             page.warnings,
-            [sso, "1 result(s) could not be read; see the log".to_owned()]
+            [
+                hidden_by(&sso),
+                "1 result(s) could not be read; see the log".to_owned()
+            ]
         );
         assert_eq!(ids(&page), ["me/a#1"]);
         // Withheld without an explanation: the repository, or its pull
@@ -848,7 +864,8 @@ mod tests {
         let page = merge(owned, collaborating);
         assert_eq!(page.pull_requests.len(), 50);
         assert_eq!(page.total_matches, 90);
-        assert_eq!(page.warnings, ["sso", "other"]);
+        // GitHub's errors from both, each once.
+        assert_eq!(page.warnings, [hidden_by(&"sso"), hidden_by(&"other")]);
         let oldest_kept = page.pull_requests.last().unwrap().updated_at;
         assert_eq!(oldest_kept.to_string(), "2026-12-01T04:00:00Z");
     }

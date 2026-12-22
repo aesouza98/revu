@@ -50,6 +50,17 @@ impl EffectRunner {
                     let _ = tx.send(Msg::InboxLoaded { filter, result });
                 });
             }
+            Effect::LoadRequiredCi {
+                filter,
+                pull_requests,
+            } => {
+                let inbox = self.services.inbox.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let report = inbox.required_ci(&pull_requests).await;
+                    let _ = tx.send(Msg::RequiredCiLoaded { filter, report });
+                });
+            }
             Effect::LoadPullRequest(id) => {
                 let inspector = self.services.pull_request.clone();
                 let tx = self.tx.clone();

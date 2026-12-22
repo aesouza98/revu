@@ -19,5 +19,6 @@ pub fn summary(number: u64, hour: u32, is_draft: bool) -> PullRequestSummary {
         deletions: 0,
         review_decision: None,
         ci: None,
+        required_ci: None,
     }
 }

@@ -17,8 +17,9 @@ clean, plus something runnable or demonstrable.
 - [x] GitHub adapter: GraphQL search for *Review requested / Involved / Mine*
 - [x] `app` crate: composition root, file logging, `--help` / `--version`
 - [x] TUI skeleton: event loop (Elm style), inbox screen with filter tabs, status bar, help modal, open in browser
-- [x] inbox CI column: the head commit's check rollup (passed / failed / running)
-- [x] sort menu (`s`): sort the inbox by any column but CI, either way; drafts stay last;
+- [x] inbox CI column: the required checks (passed / failed / running); where none are required, every
+      check, dimmed (the head commit's rollup, which can include checks a fork's author controls)
+- [x] sort menu (`s`): sort the inbox by any column, either way (CI by required checks only); drafts stay last;
       `Ctrl+S` saves the sort as the default (`[pr_list]` in the config file)
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 

@@ -6,10 +6,12 @@ mod sort_menu;
 mod update;
 mod view;
 
+use std::collections::HashMap;
+
 use revu_kernel::PullRequestRef;
 use revu_pull_requests::domain::inbox;
 use revu_pull_requests::domain::{
-    InboxFilter, InboxPage, InboxSort, PullRequestSummary, SortColumn,
+    InboxFilter, InboxPage, InboxSort, PullRequestSummary, RequiredCi, RequiredCiReport, SortColumn,
 };
 
 use super::app::LoadState;
@@ -181,21 +183,75 @@ impl Inbox {
         vec![Effect::LoadInbox(tab.filter)]
     }
 
-    pub fn receive(&mut self, filter: InboxFilter, result: Result<InboxPage, String>) {
+    /// Show a tab's new results, then read their required checks: the CI
+    /// column fills in a moment later, without holding the list back.
+    pub fn receive(
+        &mut self,
+        filter: InboxFilter,
+        result: Result<InboxPage, String>,
+    ) -> Vec<Effect> {
         let needle = self.needle();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
-            return;
+            return Vec::new();
         };
         match result {
-            Ok(page) => {
+            Ok(mut page) => {
                 let selected = tab.selected_item().map(|pr| pr.id.clone());
+                // Until the new reading arrives, a pull request keeps the
+                // last one, rather than the column blinking on a refresh.
+                let known: HashMap<PullRequestRef, RequiredCi> = tab
+                    .items()
+                    .iter()
+                    .filter_map(|pr| Some((pr.id.clone(), pr.required_ci?)))
+                    .collect();
+                for pr in &mut page.pull_requests {
+                    pr.required_ci = known.get(&pr.id).copied();
+                }
                 tab.page = page;
                 inbox::sort(&mut tab.page.pull_requests, self.sort);
                 tab.shown = shown(&tab.page.pull_requests, needle.as_ref());
                 tab.reselect(selected.as_ref());
                 tab.load = LoadState::Loaded;
+                // All of them, not only those the search shows.
+                let pull_requests: Vec<PullRequestRef> =
+                    tab.items().iter().map(|pr| pr.id.clone()).collect();
+                if pull_requests.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Effect::LoadRequiredCi {
+                        filter,
+                        pull_requests,
+                    }]
+                }
             }
-            Err(error) => tab.load = LoadState::Failed(error),
+            Err(error) => {
+                tab.load = LoadState::Failed(error);
+                Vec::new()
+            }
+        }
+    }
+
+    /// Fill in the required checks of a tab's pull requests, and sort again
+    /// if the list is sorted by them. A pull request no longer listed is
+    /// skipped; one not in the report keeps what it had.
+    pub fn receive_required_ci(&mut self, filter: InboxFilter, report: RequiredCiReport) {
+        let needle = self.needle();
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
+            return;
+        };
+        let results: HashMap<PullRequestRef, RequiredCi> = report.results.into_iter().collect();
+        for pr in &mut tab.page.pull_requests {
+            if let Some(&ci) = results.get(&pr.id) {
+                pr.required_ci = Some(ci);
+            }
+        }
+        for warning in report.warnings {
+            if !tab.page.warnings.contains(&warning) {
+                tab.page.warnings.push(warning);
+            }
+        }
+        if self.sort.column == SortColumn::Ci {
+            tab.sort(self.sort, needle.as_ref());
         }
     }
 }

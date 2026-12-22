@@ -42,7 +42,7 @@ CONFIG:
     Up to 100 in all. The PR list's sort (Ctrl+S in its sort menu saves it):
 
         [pr_list]
-        sort = \"review\"     # pull-request, title, author, changes, review, age
+        sort = \"review\"     # pull-request, title, author, changes, ci, review, age
         order = \"descending\" # optional: ascending if left out
 
     A mistake in the file stops revu and says where.
