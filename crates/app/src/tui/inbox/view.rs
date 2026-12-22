@@ -36,9 +36,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
 /// pull requests it finds.
 fn draw_search(frame: &mut Frame, area: Rect, app: &App, search: &Search) {
     let tab = app.inbox.active();
+    // Once kept, the line also says how to step through what it found.
     let count = match search.needle() {
         Some(_) if tab.load != LoadState::NotLoaded => {
-            format!(" {} of {} ", tab.shown_len(), tab.items().len())
+            let keys = if search.editing {
+                ""
+            } else {
+                " · n/N next/previous"
+            };
+            format!(" {} of {}{keys} ", tab.shown_len(), tab.items().len())
         }
         _ => String::new(),
     };
@@ -339,6 +345,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3 …", "jump to a filter by its number"),
     ("/", "search every filter; Enter keeps it"),
+    ("n / N", "next / previous match, once kept"),
     ("s", "sort by a column, or reverse it"),
     ("s, then Ctrl+S", "save the sort as your default"),
     ("o", "open a pull request by name or link"),
@@ -724,6 +731,7 @@ mod tests {
         let screen = render(&app);
         assert!(screen.contains("/ search"), "{screen}");
         assert!(screen.contains(" / grpc"), "{screen}");
+        assert!(screen.contains("2 of 3 · n/N next/previous"), "{screen}");
     }
 
     #[test]
