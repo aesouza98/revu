@@ -55,6 +55,8 @@ unicode-width = "0.2"
 # Grapheme clusters, the units a cursor moves by; the version ratatui uses.
 unicode-segmentation = "1"
 url = "2"
+# A fake GitHub on this machine, for tests only (dev-dependencies).
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

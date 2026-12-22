@@ -17,8 +17,16 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[features]
+# `GithubClient::for_test_server`: plain http to a fake GitHub on this
+# machine, for tests. Turn it on only under [dev-dependencies].
+test-server = []
+
 [dev-dependencies]
 http = "1"
+# Its own tests use the test server constructor too.
+revu-github = { path = ".", features = ["test-server"] }
+wiremock.workspace = true
 tempfile.workspace = true
 
 [lints]

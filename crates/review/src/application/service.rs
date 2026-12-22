@@ -317,6 +317,8 @@ mod tests {
         /// Replies, by thread: only the thread asked for answers.
         replies: Mutex<HashMap<u64, Answers<PostedComment>>>,
         counts: HashMap<u64, usize>,
+        /// Fails every count, if set.
+        count_error: Option<PostError>,
     }
 
     #[async_trait]
@@ -334,6 +336,9 @@ mod tests {
             _: &PullRequestRef,
             review: u64,
         ) -> Result<usize, PostError> {
+            if let Some(error) = &self.count_error {
+                return Err(error.clone());
+            }
             Ok(self.counts.get(&review).copied().unwrap_or(0))
         }
 
@@ -683,6 +688,77 @@ mod tests {
                 .await,
         );
         assert!(matches!(found, Arrival::NotFound(_)), "{found:?}");
+    }
+
+    #[tokio::test]
+    async fn a_count_that_fails_mid_look_leaves_it_unchecked() {
+        // A new approval like the one sent: only its inline comments are
+        // left to count, and counting fails.
+        let lookup = FakeLookup {
+            reviews: Mutex::new(VecDeque::from([Ok(vec![]), Ok(vec![approval(9, "")])])),
+            count_error: Some(PostError::Failed(
+                "too many inline comments to check".into(),
+            )),
+            ..FakeLookup::default()
+        };
+        let result = service(timed_out(), lookup).submit(review(), None).await;
+        assert_eq!(
+            arrival(result),
+            Arrival::Unchecked("too many inline comments to check".into()),
+            "never found, nor not found"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_sent_even_when_listing_yours_first_fails() {
+        let comments = || {
+            Mutex::new(VecDeque::from([Err(PostError::Failed(
+                "rate limited".into(),
+            ))]))
+        };
+        let gateway = Arc::new(FakeGateway::default());
+        let lookup = FakeLookup {
+            comments: comments(),
+            ..FakeLookup::default()
+        };
+        let body = CommentText::parse("thanks").unwrap();
+        service(gateway.clone(), lookup)
+            .comment(pr(), body.clone(), None)
+            .await
+            .unwrap();
+        assert_eq!(gateway.posted.lock().unwrap().len(), 1);
+
+        // With nothing to compare with, an unclear answer can't be checked.
+        let lookup = FakeLookup {
+            comments: comments(),
+            ..FakeLookup::default()
+        };
+        let result = service(timed_out(), lookup).comment(pr(), body, None).await;
+        assert_eq!(
+            arrival(result),
+            Arrival::Unchecked("what was there before couldn't be listed".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_comment_sent_again_after_not_found_is_posted_once_more() {
+        let gateway = Arc::new(FakeGateway::default());
+        let lookup = FakeLookup {
+            comments: Mutex::new(VecDeque::from([Ok(vec![comment(3, "other")])])),
+            ..FakeLookup::default()
+        };
+        service(gateway.clone(), lookup)
+            .comment(
+                pr(),
+                CommentText::parse("thanks").unwrap(),
+                Some(Seen(vec![3])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            *gateway.posted.lock().unwrap(),
+            ["comment on acme/api#7: thanks"]
+        );
     }
 
     #[test]

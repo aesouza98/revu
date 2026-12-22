@@ -207,6 +207,24 @@ A failure says whether anything may have been posted (`PostError::may_have_poste
 unreadable success leave it open, and then the screen reloads and looks before offering a retry.
 A refusal (401, 403, 404, 422, rate limit) or a request that never left posted nothing.
 
+### Testing against a fake GitHub
+
+Unit tests live next to the code they test: the domain, the adapters' mapping from canned JSON, the
+services against in-memory fakes of their ports, and the TUI through `update` and a `TestBackend`
+screen. Integration tests (`crates/*/tests/`) run the real chain below the UI, service → adapter →
+`GithubClient` → HTTP, against [`wiremock`](https://crates.io/crates/wiremock), a fake GitHub that
+each test starts on `127.0.0.1`. They check the requests revu sends (paths, bodies, headers), how it
+reads GitHub's answers (pages, cut lists, errors, rate limits), and that after no clear answer nothing
+is posted twice (`.expect(1)` on the POST). They need no account, no token and no network.
+
+The client sends its token over https only. Tests reach the fake through
+`GithubClient::for_test_server`, behind `revu-github`'s `test-server` feature: plain http to
+`127.0.0.1` or `localhost` with a port, nothing else. Crates turn it on only under
+`[dev-dependencies]`, so it never reaches the `revu` binary, and CI fails if it does.
+
+Checking against the real GitHub stays manual: live runs on a private sandbox repository, each with
+its owner's go-ahead, never in CI.
+
 ## 7. AI assistant
 
 Ports: `AssistReview::ask(context, ask, resume)` (inbound) builds the prompt and hands an `AgentTurn`
