@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use revu_kernel::PullRequestRef;
 use revu_pull_requests::domain::inbox;
 use revu_pull_requests::domain::{
-    InboxFilter, InboxPage, InboxSort, PullRequestSummary, RequiredCi, RequiredCiReport, SortColumn,
+    CiReading, InboxFilter, InboxPage, InboxSort, PullRequestSummary, RequiredCiReport, SortColumn,
 };
 
 use super::app::LoadState;
@@ -197,15 +197,25 @@ impl Inbox {
         match result {
             Ok(mut page) => {
                 let selected = tab.selected_item().map(|pr| pr.id.clone());
-                // Until the new reading arrives, a pull request keeps the
-                // last one, rather than the column blinking on a refresh.
-                let known: HashMap<PullRequestRef, RequiredCi> = tab
+                // CI comes with the checks read next. Until then, a pull
+                // request keeps its last reading, rather than the column
+                // blinking on a refresh.
+                let known: HashMap<PullRequestRef, CiReading> = tab
                     .items()
                     .iter()
-                    .filter_map(|pr| Some((pr.id.clone(), pr.required_ci?)))
+                    .map(|pr| {
+                        let reading = CiReading {
+                            required: pr.required_ci,
+                            all: pr.ci,
+                        };
+                        (pr.id.clone(), reading)
+                    })
                     .collect();
                 for pr in &mut page.pull_requests {
-                    pr.required_ci = known.get(&pr.id).copied();
+                    if let Some(last) = known.get(&pr.id) {
+                        pr.required_ci = pr.required_ci.or(last.required);
+                        pr.ci = pr.ci.or(last.all);
+                    }
                 }
                 tab.page = page;
                 inbox::sort(&mut tab.page.pull_requests, self.sort);
@@ -231,18 +241,19 @@ impl Inbox {
         }
     }
 
-    /// Fill in the required checks of a tab's pull requests, and sort again
-    /// if the list is sorted by them. A pull request no longer listed is
-    /// skipped; one not in the report keeps what it had.
+    /// Fill in the CI of a tab's pull requests, required and all checks, and
+    /// sort again if the list is sorted by CI. A pull request no longer
+    /// listed is skipped; one not in the report keeps what it had.
     pub fn receive_required_ci(&mut self, filter: InboxFilter, report: RequiredCiReport) {
         let needle = self.needle();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return;
         };
-        let results: HashMap<PullRequestRef, RequiredCi> = report.results.into_iter().collect();
+        let results: HashMap<PullRequestRef, CiReading> = report.results.into_iter().collect();
         for pr in &mut tab.page.pull_requests {
-            if let Some(&ci) = results.get(&pr.id) {
-                pr.required_ci = Some(ci);
+            if let Some(reading) = results.get(&pr.id) {
+                pr.required_ci = reading.required;
+                pr.ci = reading.all;
             }
         }
         for warning in report.warnings {

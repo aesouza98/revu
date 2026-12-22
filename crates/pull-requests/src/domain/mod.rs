@@ -14,8 +14,8 @@ pub use discussion::{
 pub use error::PullRequestError;
 pub use inbox::{InboxSort, SortColumn, SortDirection};
 pub use model::{
-    CiStatus, Favourites, FavouritesError, InboxFilter, InboxPage, PullRequestSummary, RequiredCi,
-    RequiredCiReport, ReviewDecision,
+    CiReading, CiStatus, Favourites, FavouritesError, InboxFilter, InboxPage, PullRequestSummary,
+    RequiredCi, RequiredCiReport, ReviewDecision,
 };
 pub use patch::{DiffLine, Hunk, LineKind, MAX_PATCH_LINES, Patch, PatchError, Problem};
 pub use pull_request::{
