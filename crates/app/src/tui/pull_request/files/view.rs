@@ -26,6 +26,7 @@ use revu_review::domain::{DraftComment, ReviewDraft};
 use super::{FilesTab, line_at};
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::pull_request::summary::association;
+use crate::tui::search::{self, Needle, marked};
 use crate::tui::view::ACCENT;
 use crate::tui::view::format::{self, plain, plain_start, quote, thousands, wrap};
 
@@ -50,6 +51,23 @@ pub fn draw(
     draft: Option<&ReviewDraft>,
 ) {
     let files = &screen.files;
+    // The search line, under the tab while a search is on.
+    let area = match &files.search {
+        Some(diff_search) => {
+            let [area, line] =
+                Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+            let note = diff_search.note((files.selected, files.cursor));
+            search::draw_line(
+                frame,
+                line,
+                &diff_search.search,
+                "find in the diff, every file",
+                &note,
+            );
+            area
+        }
+        None => area,
+    };
     let notes = Notes {
         refreshing,
         gap: files_gap(pr.incomplete.files),
@@ -292,11 +310,12 @@ fn draw_diff(
         .title(Line::from(title))
         .title(Line::from(format!("{position} ").dark_gray()).right_aligned());
 
+    let needle = files.search.as_ref().and_then(|s| s.search.needle());
     let rows: Vec<Line> = layout.rows[top..total.min(top + height)]
         .iter()
         .enumerate()
         .map(|(offset, row)| {
-            let line = layout.line(row, file);
+            let line = layout.line(row, file, needle.as_ref());
             if Some(top + offset) == cursor_row {
                 line.patch_style(CURSOR)
             } else {
@@ -554,7 +573,7 @@ impl DiffLayout {
         self.selectable.partition_point(|&r| r < row).checked_sub(1)
     }
 
-    fn line(&self, row: &DiffRow, file: &ChangedFile) -> Line<'static> {
+    fn line(&self, row: &DiffRow, file: &ChangedFile, needle: Option<&Needle>) -> Line<'static> {
         let FileDiff::Parsed(patch) = &file.diff else {
             return match row {
                 DiffRow::Text(line) => line.clone(),
@@ -563,7 +582,9 @@ impl DiffLayout {
         };
         match row {
             DiffRow::Header(h, section) => header_row(&patch.hunks[*h], section, self.digits),
-            DiffRow::Line(h, l, text) => line_row(&patch.hunks[*h].lines[*l], text, self.digits),
+            DiffRow::Line(h, l, text) => {
+                line_row(&patch.hunks[*h].lines[*l], text, self.digits, needle)
+            }
             DiffRow::Text(line) => line.clone(),
         }
     }
@@ -694,7 +715,10 @@ fn header_row(hunk: &Hunk, section: &str, digits: usize) -> Line<'static> {
     ])
 }
 
-fn line_row(line: &DiffLine, text: &str, digits: usize) -> Line<'static> {
+/// A diff line, with what a search found in it marked. The cursor's style
+/// is the line's, under its spans' own, so marks show on the cursor's line
+/// too.
+fn line_row(line: &DiffLine, text: &str, digits: usize, needle: Option<&Needle>) -> Line<'static> {
     let number = |n: Option<u32>| n.map_or(" ".repeat(digits), |n| format!("{n:>digits$}"));
     let (sign, color) = match line.kind {
         LineKind::Context { .. } => (" ", Color::Reset),
@@ -709,8 +733,8 @@ fn line_row(line: &DiffLine, text: &str, digits: usize) -> Line<'static> {
         ))
         .dark_gray(),
         Span::raw(format!("{sign} ")).fg(color),
-        Span::raw(text.to_owned()).fg(color),
     ];
+    spans.extend(marked(text.to_owned(), needle, Style::new().fg(color)).spans);
     if line.no_newline_at_end {
         spans.push(Span::raw(" ⊘ no newline at end of file").dark_gray());
     }
@@ -797,7 +821,7 @@ mod tests {
                 "│ 13     -         old();",
                 "│     13 +         new();",
                 "│ 41  42   c ⊘ no newline at end of file",
-                "j/k line  n/p file  f file list",
+                "j/k line  n/p file  c draft",
             ],
         );
     }

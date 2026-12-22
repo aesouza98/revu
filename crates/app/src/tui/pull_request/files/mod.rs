@@ -1,5 +1,6 @@
 //! The Files tab: its state, and how the cursor and the view move.
 
+mod search;
 mod update;
 mod view;
 
@@ -10,6 +11,8 @@ use revu_pull_requests::domain::{DiffLine, FileDiff, LineKind, Patch};
 
 use super::PullRequestScreen;
 
+pub use search::DiffSearch;
+pub(crate) use search::on_key as on_search_key;
 pub(super) use update::on_key;
 use view::DiffLayout;
 pub(super) use view::draw;
@@ -35,6 +38,8 @@ pub struct FilesTab {
     /// First file shown in the list, moved by the view to keep the
     /// selection in sight.
     pub list_top: Cell<usize>,
+    /// `/`: text to find in the diff, until it's cleared.
+    pub search: Option<DiffSearch>,
 }
 
 impl Default for FilesTab {
@@ -49,6 +54,7 @@ impl Default for FilesTab {
             free: false,
             height: Cell::new(0),
             list_top: Cell::new(0),
+            search: None,
         }
     }
 }

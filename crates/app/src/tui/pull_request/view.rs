@@ -119,14 +119,15 @@ pub const SUMMARY_HINTS: &[(&str, &str)] = &[
 ];
 
 /// The Files tab's keys in the status bar: all of them fit in 110 columns,
-/// with the version. `O` is in the help, and in the Summary tab's hints.
+/// with the version. `O` is in the help, and in the Summary tab's hints;
+/// `f` (the file list) is in the help.
 pub const FILES_HINTS: &[(&str, &str)] = &[
     ("j/k", "line"),
     ("n/p", "file"),
-    ("f", "file list"),
     ("c", "draft"),
     ("R", "reply"),
     ("h", "comments"),
+    ("/", "search"),
     ("Tab", "summary"),
     ("?", "help"),
     ("q", "back"),
@@ -156,6 +157,8 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("PgDn / PgUp, Space", "a page down / up"),
     ("g / G", "first / last line"),
     ("n / p, ] / [", "next / previous file"),
+    ("/", "find in the diff; Enter keeps it"),
+    ("n / N", "next / previous match, once kept"),
     ("f", "show or hide the file list"),
     ("c", "write or edit a draft on this line"),
     ("d", "delete your draft on this line"),
@@ -170,6 +173,9 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("O", "open the pull request on GitHub"),
     ("r", "refresh"),
     ("?", "this help"),
-    ("q, Esc", "back to the inbox"),
+    ("q, Esc", "back (Esc clears a search first)"),
     ("Ctrl+C", "quit"),
 ];
+
+/// The Files tab's keys in the status bar while typing a search.
+pub const FILES_SEARCH_HINTS: &[(&str, &str)] = &[("Enter", "keep"), ("Esc", "cancel")];

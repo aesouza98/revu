@@ -19,8 +19,9 @@ use super::msg::Effect;
 use files::FilesTab;
 use summary::SummaryCache;
 
+pub(crate) use files::on_search_key as on_files_search_key;
 pub(crate) use update::on_key;
-pub use view::{FILES_HELP, FILES_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
+pub use view::{FILES_HELP, FILES_HINTS, FILES_SEARCH_HINTS, SUMMARY_HELP, SUMMARY_HINTS, draw};
 
 /// One pull request, opened from the inbox or the command line.
 #[derive(Debug)]
@@ -137,6 +138,8 @@ impl PullRequestScreen {
                     }
                 }
                 self.files.cursor = self.files.cursor.min(self.diff_rows().saturating_sub(1));
+                // A search finds what the new diff has.
+                self.find_again();
                 self.load = LoadState::Loaded;
                 None
             }

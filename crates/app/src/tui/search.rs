@@ -10,8 +10,16 @@
 use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use revu_editor::Editor;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Style, Stylize};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+use revu_editor::{Editor, EditorView};
 use revu_kernel::text::plain;
+use unicode_width::UnicodeWidthStr;
+
+use crate::tui::view::ACCENT;
 
 /// Longer than anyone searches for.
 const MAX_CHARS: usize = 100;
@@ -94,6 +102,47 @@ impl Default for Search {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The search line: `/`, the text (with the cursor while typing), and
+/// `note` on the right.
+pub fn draw_line(frame: &mut Frame, area: Rect, search: &Search, placeholder: &str, note: &str) {
+    let [label, text, right] = Layout::horizontal([
+        Constraint::Length(3),
+        Constraint::Min(8),
+        Constraint::Length(note.width() as u16),
+    ])
+    .areas(area);
+    frame.render_widget(
+        Paragraph::new(" /").style(Style::new().fg(ACCENT).bold()),
+        label,
+    );
+    let mut editor =
+        EditorView::new(&search.editor).placeholder(placeholder, Style::new().dark_gray());
+    if !search.editing {
+        editor = editor.hide_cursor();
+    }
+    frame.render_widget(editor, text);
+    frame.render_widget(Paragraph::new(note.to_owned()).dark_gray(), right);
+}
+
+/// Where a search found something.
+pub const FOUND: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
+
+/// `shown` (already cleaned) in `style`, with what `needle` finds marked.
+pub fn marked(shown: String, needle: Option<&Needle>, style: Style) -> Line<'static> {
+    let Some(needle) = needle else {
+        return Line::styled(shown, style);
+    };
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for found in needle.find_in(&shown) {
+        spans.push(Span::styled(shown[from..found.start].to_string(), style));
+        spans.push(Span::styled(shown[found.clone()].to_string(), FOUND));
+        from = found.end;
+    }
+    spans.push(Span::styled(shown[from..].to_string(), style));
+    Line::from(spans)
 }
 
 /// Search text, ready to find: cleaned and folded to lower case.

@@ -4,7 +4,6 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
-use revu_editor::EditorView;
 use revu_pull_requests::domain::{
     CiStatus, InboxFilter, PullRequestSummary, RequiredCi, ReviewDecision, SortColumn,
 };
@@ -13,7 +12,7 @@ use unicode_width::UnicodeWidthStr;
 use super::InboxTab;
 use super::sort_menu::arrow;
 use crate::tui::app::{App, LoadState};
-use crate::tui::search::{Needle, Search};
+use crate::tui::search::{self, Needle, Search, marked};
 use crate::tui::view::format::{self, plain};
 use crate::tui::view::{ACCENT, spinner};
 
@@ -48,25 +47,13 @@ fn draw_search(frame: &mut Frame, area: Rect, app: &App, search: &Search) {
         }
         _ => String::new(),
     };
-    let [label, text, note] = Layout::horizontal([
-        Constraint::Length(3),
-        Constraint::Min(8),
-        Constraint::Length(count.width() as u16),
-    ])
-    .areas(area);
-    frame.render_widget(
-        Paragraph::new(" /").style(Style::new().fg(ACCENT).bold()),
-        label,
-    );
-    let mut editor = EditorView::new(&search.editor).placeholder(
+    search::draw_line(
+        frame,
+        area,
+        search,
         "search titles, repositories and authors",
-        Style::new().dark_gray(),
+        &count,
     );
-    if !search.editing {
-        editor = editor.hide_cursor();
-    }
-    frame.render_widget(editor, text);
-    frame.render_widget(Paragraph::new(count).dark_gray(), note);
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -258,25 +245,6 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Line::from(" Nothing here: no open pull requests match this filter.").dark_gray()
         }
     }
-}
-
-/// Where the search found something, in a row.
-const FOUND: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
-
-/// `shown` (already cleaned) in `style`, with what `needle` finds marked.
-fn marked(shown: String, needle: Option<&Needle>, style: Style) -> Line<'static> {
-    let Some(needle) = needle else {
-        return Line::styled(shown, style);
-    };
-    let mut spans = Vec::new();
-    let mut from = 0;
-    for found in needle.find_in(&shown) {
-        spans.push(Span::styled(shown[from..found.start].to_string(), style));
-        spans.push(Span::styled(shown[found.clone()].to_string(), FOUND));
-        from = found.end;
-    }
-    spans.push(Span::styled(shown[from..].to_string(), style));
-    Line::from(spans)
 }
 
 fn row(pr: &PullRequestSummary, now: Timestamp, needle: Option<&Needle>) -> Row<'static> {
