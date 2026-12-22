@@ -275,7 +275,7 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | Where | Keys |
 |---|---|
 | Global | `?` help · `Ctrl+C` quit (with an unsent comment or drafts, a second `Ctrl+C`) · `O` open in browser · `r` reload |
-| Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `o` open any pull request by name or link (the open box: the command line's parser, so the same checks; a paste is text, its line breaks dropped; a mistake keeps the box and says why) · `q` quit (with drafts, a second `q`) |
+| Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `o` open any pull request by name or link (the open box: the command line's parser, so the same checks; a paste is text, its line breaks dropped; a mistake keeps the box and says why) · `/` search: narrows every filter by name, title or author as typed (`↑/↓` and `Tab` still work; `Enter` keeps it, `Esc` clears it) · `q` quit (with drafts, a second `q`; `Esc` clears a search first) |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` comment: each opens the review window, which lists what it sends (verdict, commit, each draft) and keeps its summary on `Esc` · `C` conversation comment |
 | Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line, or edit its draft (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text or changes) · `d` delete the line's draft · `D` delete all of the PR's drafts (both ask first) · `R` reply to a thread on the line, posted at once (`R` again in an empty reply: the line's next thread; `Esc` keeps it, `R` brings it back) · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |
@@ -290,7 +290,8 @@ characters as `⟨U+XXXX⟩`, as the editor showed it.
 
 **Untrusted text.** PR titles, bodies, comments, logins, GitHub messages and agent output are written by
 other people. Views pass them through `format::plain` (the kernel's `text::plain`) before drawing, and
-sorting compares them the same way (`text::visible`), so a hidden character can't move a row. Each screen's tests render it with
+sorting compares them the same way (`text::visible`), so a hidden character can't move a row; a search
+finds them as drawn too, so one can't hide a word from it. Each screen's tests render it with
 `view::hostile::text(marker)` in every such field, each with its own marker, and call `hostile::assert_safe` with those markers: it fails if a hostile character is drawn or a marker is missing.
 
 ### Where the code lives
@@ -309,6 +310,7 @@ crates/app/src/tui/
 │                   the rest go to the screen shown
 ├── view/           what every screen draws with: status bar, help popup, spinner,
 │                   `format` (untrusted text) and `hostile` (its test helper)
+├── search.rs       the search box (`/`) and finding its text, for every screen
 ├── inbox/          the PR list (main page): mod.rs (state) · update.rs · view.rs · sort_menu.rs
 └── pull_request/   an opened PR: mod.rs (state) · update.rs · view.rs (header, tabs)
     ├── summary.rs  the Summary tab
