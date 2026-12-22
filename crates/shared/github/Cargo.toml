@@ -26,6 +26,7 @@ test-server = []
 http = "1"
 # Its own tests use the test server constructor too.
 revu-github = { path = ".", features = ["test-server"] }
+wiremock.workspace = true
 tempfile.workspace = true
 
 [lints]
