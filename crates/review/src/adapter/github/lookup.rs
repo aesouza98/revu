@@ -57,6 +57,23 @@ impl PostedLookup for GithubReviews {
             CommentDto::into_domain,
         ))
     }
+
+    async fn my_replies(
+        &self,
+        pull_request: &PullRequestRef,
+        thread: u64,
+    ) -> Result<Vec<PostedComment>, PostError> {
+        let me = self.viewer().await?;
+        let comments: Vec<CommentDto> = self
+            .whole_list(&path(pull_request, "pulls", "comments"), "inline comments")
+            .await?;
+        Ok(mine(
+            in_thread(comments, thread),
+            &me,
+            CommentDto::author,
+            CommentDto::into_domain,
+        ))
+    }
 }
 
 impl GithubReviews {
@@ -95,6 +112,15 @@ fn whole<T>(items: Vec<T>, complete: bool, what: &str) -> Result<Vec<T>, PostErr
     } else {
         Err(PostError::Failed(format!("too many {what} to check")))
     }
+}
+
+/// The replies in the thread whose first comment is `thread`: GitHub points
+/// every reply at it.
+fn in_thread(comments: Vec<CommentDto>, thread: u64) -> Vec<CommentDto> {
+    comments
+        .into_iter()
+        .filter(|c| c.in_reply_to_id == Some(thread))
+        .collect()
 }
 
 /// The items by `me`. Logins are compared without case, as GitHub does.
@@ -154,6 +180,9 @@ struct CommentDto {
     user: Option<UserDto>,
     #[serde(default)]
     body: Option<String>,
+    /// Inline comments only: the thread's first comment.
+    #[serde(default)]
+    in_reply_to_id: Option<u64>,
 }
 
 impl CommentDto {
@@ -198,6 +227,25 @@ mod tests {
             "a dismissed review isn't one revu sends"
         );
         assert_eq!(mine[1].body, "");
+    }
+
+    #[test]
+    fn replies_are_yours_in_that_thread() {
+        let comments: Vec<CommentDto> = serde_json::from_value(json!([
+            {"id": 41, "user": {"login": "bo"}, "body": "root"},
+            {"id": 50, "user": {"login": "ana"}, "body": "yes", "in_reply_to_id": 41},
+            {"id": 51, "user": {"login": "bo"}, "body": "yes", "in_reply_to_id": 41},
+            {"id": 52, "user": {"login": "ana"}, "body": "yes", "in_reply_to_id": 99},
+            {"id": 53, "user": {"login": "ana"}, "body": "yes"}
+        ]))
+        .unwrap();
+        let mine = mine(
+            in_thread(comments, 41),
+            "ana",
+            CommentDto::author,
+            CommentDto::into_domain,
+        );
+        assert_eq!(mine.iter().map(|c| c.id).collect::<Vec<_>>(), [50]);
     }
 
     #[test]

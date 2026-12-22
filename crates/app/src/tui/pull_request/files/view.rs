@@ -284,7 +284,7 @@ fn draw_diff(
     }
     if !files.show_comments && layout.threads > 0 {
         position.push_str(&format!(
-            " · {} hidden (c)",
+            " · {} hidden (h)",
             count(layout.threads, "thread", "threads")
         ));
     }
@@ -979,7 +979,7 @@ mod tests {
         let mut app = app_with(fixtures::with_comments(42));
         screen_mut(&mut app).files.show_comments = false;
         let shown = text(&app);
-        assert!(shown.contains("file 1/3 · 3 threads hidden (c)"), "{shown}");
+        assert!(shown.contains("file 1/3 · 3 threads hidden (h)"), "{shown}");
         assert!(!shown.contains("mona"), "{shown}");
         assert!(!shown.contains("not on a line"), "{shown}");
     }

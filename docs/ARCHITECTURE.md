@@ -277,7 +277,7 @@ Screens: **Inbox** → **Pull request** (tabs: *Summary*, *Files*, *Assistant*) 
 | Global | `?` help · `Ctrl+C` quit (with an unsent comment or drafts, a second `Ctrl+C`) · `o` open in browser · `r` reload |
 | Inbox | `j/k` move · `Tab`/`1 2 3…` filter (5 with favourites) · `Enter` open · `q` quit (with drafts, a second `q`) |
 | PR | `Tab`/`1-3` tabs · `q`/`Esc` back · `a` approve · `x` request changes · `s` comment: each opens the review window, which lists what it sends (verdict, commit, each draft) and keeps its summary on `Esc` · `C` conversation comment |
-| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line, or edit its draft (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text or changes) · `d` delete the line's draft · `D` delete all of the PR's drafts (both ask first) · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
+| Files | `j/k` line · `n/p` file · `Ctrl+d/u` page · `c` draft a comment on the line, or edit its draft (`Ctrl+S` saves it, nothing is sent; `Esc` asks before dropping text or changes) · `d` delete the line's draft · `D` delete all of the PR's drafts (both ask first) · `R` reply to a thread on the line, posted at once (`R` again in an empty reply: the line's next thread; `Esc` keeps it, `R` brings it back) · `h` hide or show others' comments (drafts stay) · `A` ask AI about this line |
 | Assistant | type + `Enter` send (empty Enter on a new session = full review) · `Esc` cancel/leave · `PgUp/PgDn` scroll |
 | Compose modal | `Ctrl+S` post, or send the review (asks first about hidden characters, for a review on an older commit than the head, and after no clear answer from GitHub unless a look found it missing; then it looks once more before sending, as it may arrive late) · after no clear answer, the window says what a look at the pull request found, and `Ctrl+Y` takes it as arrived (a review's drafts that went with it are cleared) · `Esc` close, keeping the comment for `C` · `Ctrl+D` discard (asks first if there is text) · every other key edits; a paste is text. Leaving the pull request with a kept comment asks first |
 
@@ -312,6 +312,8 @@ crates/app/src/tui/
 ├── inbox/          the PR list (main page): mod.rs (state) · update.rs · view.rs · sort_menu.rs
 └── pull_request/   an opened PR: mod.rs (state) · update.rs · view.rs (header, tabs)
     ├── summary.rs  the Summary tab
+    ├── drafts.rs · review.rs · reply.rs   writing: drafts on lines, sending the review,
+    │               replies in threads (the window itself is `compose/`)
     └── files/      the Files tab: mod.rs (state, cursor) · update.rs · view.rs
 ```
 

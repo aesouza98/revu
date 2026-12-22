@@ -5,7 +5,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use crate::domain::{Arrival, CommentText, PostError, ReviewSubmission, Seen, new_ids};
+use crate::domain::{
+    Arrival, CommentText, PostError, PostedComment, ReviewSubmission, Seen, new_ids,
+};
 use crate::port::inbound::ReviewCommands;
 use crate::port::outbound::{PostedLookup, ReviewGateway};
 
@@ -64,14 +66,28 @@ impl ReviewService {
         Arrival::NotFound(Seen(before.to_vec()))
     }
 
-    /// Whether `body` is among your comments now and wasn't among `before`.
+    /// Your comments where `thread` says: the conversation, or a thread.
+    async fn my_comments_in(
+        &self,
+        pull_request: &PullRequestRef,
+        thread: Option<u64>,
+    ) -> Result<Vec<PostedComment>, PostError> {
+        match thread {
+            None => self.lookup.my_comments(pull_request).await,
+            Some(thread) => self.lookup.my_replies(pull_request, thread).await,
+        }
+    }
+
+    /// Whether `body` is among your comments there now and wasn't among
+    /// `before`.
     async fn find_comment(
         &self,
         pull_request: &PullRequestRef,
+        thread: Option<u64>,
         body: &CommentText,
         before: &[u64],
     ) -> Arrival {
-        let after = match self.lookup.my_comments(pull_request).await {
+        let after = match self.my_comments_in(pull_request, thread).await {
             Ok(after) => after,
             Err(error) => return Arrival::Unchecked(error.to_string()),
         };
@@ -83,6 +99,53 @@ impl ReviewService {
             Arrival::Found
         } else {
             Arrival::NotFound(Seen(before.to_vec()))
+        }
+    }
+
+    /// Post a comment on the conversation (`thread` `None`) or a reply in a
+    /// thread, once, looking afterwards if the answer is unclear.
+    async fn post_comment(
+        &self,
+        pull_request: PullRequestRef,
+        thread: Option<u64>,
+        body: CommentText,
+        recheck: Option<Seen>,
+    ) -> Result<(), PostError> {
+        let before = match recheck {
+            Some(Seen(before)) => {
+                match self
+                    .find_comment(&pull_request, thread, &body, &before)
+                    .await
+                {
+                    Arrival::NotFound(_) => Some(before),
+                    arrival => return Err(not_sent(arrival)),
+                }
+            }
+            None => match self.my_comments_in(&pull_request, thread).await {
+                Ok(comments) => Some(comments.iter().map(|c| c.id).collect()),
+                Err(error) => {
+                    tracing::warn!(%error, "couldn't list your comments before sending");
+                    None
+                }
+            },
+        };
+        let sent = match thread {
+            None => self.gateway.comment(&pull_request, &body).await,
+            Some(thread) => self.gateway.reply(&pull_request, thread, &body).await,
+        };
+        match sent {
+            Err(PostError::Unknown(reason)) => {
+                let before = before.as_deref();
+                let arrival = self
+                    .look(
+                        before,
+                        self.find_comment(&pull_request, thread, &body, before.unwrap_or(&[])),
+                    )
+                    .await;
+                tracing::info!(%arrival, "looked for a comment after no clear answer");
+                Err(PostError::Unclear { reason, arrival })
+            }
+            other => other,
         }
     }
 
@@ -171,33 +234,19 @@ impl ReviewCommands for ReviewService {
         recheck: Option<Seen>,
     ) -> Result<(), PostError> {
         tracing::info!(%pull_request, recheck = recheck.is_some(), "posting a comment");
-        let before = match recheck {
-            Some(Seen(before)) => match self.find_comment(&pull_request, &body, &before).await {
-                Arrival::NotFound(_) => Some(before),
-                arrival => return Err(not_sent(arrival)),
-            },
-            None => match self.lookup.my_comments(&pull_request).await {
-                Ok(comments) => Some(comments.iter().map(|c| c.id).collect()),
-                Err(error) => {
-                    tracing::warn!(%error, "couldn't list your comments before sending");
-                    None
-                }
-            },
-        };
-        match self.gateway.comment(&pull_request, &body).await {
-            Err(PostError::Unknown(reason)) => {
-                let before = before.as_deref();
-                let arrival = self
-                    .look(
-                        before,
-                        self.find_comment(&pull_request, &body, before.unwrap_or(&[])),
-                    )
-                    .await;
-                tracing::info!(%arrival, "looked for a comment after no clear answer");
-                Err(PostError::Unclear { reason, arrival })
-            }
-            other => other,
-        }
+        self.post_comment(pull_request, None, body, recheck).await
+    }
+
+    async fn reply(
+        &self,
+        pull_request: PullRequestRef,
+        thread: u64,
+        body: CommentText,
+        recheck: Option<Seen>,
+    ) -> Result<(), PostError> {
+        tracing::info!(%pull_request, thread, recheck = recheck.is_some(), "posting a reply");
+        self.post_comment(pull_request, Some(thread), body, recheck)
+            .await
     }
 }
 
@@ -241,14 +290,32 @@ mod tests {
                 .push(format!("comment on {pull_request}: {body}"));
             self.error.clone().map_or(Ok(()), Err)
         }
+
+        async fn reply(
+            &self,
+            pull_request: &PullRequestRef,
+            thread: u64,
+            body: &CommentText,
+        ) -> Result<(), PostError> {
+            self.posted
+                .lock()
+                .unwrap()
+                .push(format!("reply on {pull_request} in {thread}: {body}"));
+            self.error.clone().map_or(Ok(()), Err)
+        }
     }
+
+    /// Answers to list calls, in order.
+    type Answers<T> = VecDeque<Result<Vec<T>, PostError>>;
 
     /// Answers each list call with the next answer in line: the one before
     /// sending, then the one after.
     #[derive(Default)]
     struct FakeLookup {
-        reviews: Mutex<VecDeque<Result<Vec<PostedReview>, PostError>>>,
-        comments: Mutex<VecDeque<Result<Vec<PostedComment>, PostError>>>,
+        reviews: Mutex<Answers<PostedReview>>,
+        comments: Mutex<Answers<PostedComment>>,
+        /// Replies, by thread: only the thread asked for answers.
+        replies: Mutex<HashMap<u64, Answers<PostedComment>>>,
         counts: HashMap<u64, usize>,
     }
 
@@ -275,6 +342,19 @@ mod tests {
                 .lock()
                 .unwrap()
                 .pop_front()
+                .unwrap_or(Ok(Vec::new()))
+        }
+
+        async fn my_replies(
+            &self,
+            _: &PullRequestRef,
+            thread: u64,
+        ) -> Result<Vec<PostedComment>, PostError> {
+            self.replies
+                .lock()
+                .unwrap()
+                .get_mut(&thread)
+                .and_then(VecDeque::pop_front)
                 .unwrap_or(Ok(Vec::new()))
         }
     }
@@ -551,6 +631,58 @@ mod tests {
             "{again:?}"
         );
         assert!(gateway.posted.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reply_goes_to_its_thread_once() {
+        let gateway = Arc::new(FakeGateway::default());
+        let service = service(gateway.clone(), FakeLookup::default());
+        let text = CommentText::parse("good point").unwrap();
+        service.reply(pr(), 41, text, None).await.unwrap();
+        assert_eq!(
+            *gateway.posted.lock().unwrap(),
+            ["reply on acme/api#7 in 41: good point"]
+        );
+    }
+
+    #[tokio::test]
+    async fn after_no_clear_answer_a_reply_is_looked_for_in_its_own_thread() {
+        let text = CommentText::parse("good point").unwrap();
+        let in_thread_41 = || {
+            Mutex::new(HashMap::from([(
+                41,
+                VecDeque::from([Ok(vec![]), Ok(vec![comment(5, "good point")])]),
+            )]))
+        };
+
+        // There, in its thread.
+        let lookup = FakeLookup {
+            replies: in_thread_41(),
+            ..FakeLookup::default()
+        };
+        let found = arrival(
+            service(timed_out(), lookup)
+                .reply(pr(), 41, text.clone(), None)
+                .await,
+        );
+        assert_eq!(found, Arrival::Found);
+
+        // Not in this thread: the same text in the conversation, or in
+        // another thread, isn't it.
+        let lookup = FakeLookup {
+            comments: Mutex::new(VecDeque::from([
+                Ok(vec![]),
+                Ok(vec![comment(3, "good point")]),
+            ])),
+            replies: in_thread_41(),
+            ..FakeLookup::default()
+        };
+        let found = arrival(
+            service(timed_out(), lookup)
+                .reply(pr(), 42, text, None)
+                .await,
+        );
+        assert!(matches!(found, Arrival::NotFound(_)), "{found:?}");
     }
 
     #[test]

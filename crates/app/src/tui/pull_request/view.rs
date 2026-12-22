@@ -118,15 +118,16 @@ pub const SUMMARY_HINTS: &[(&str, &str)] = &[
     ("q", "back"),
 ];
 
-/// The Files tab's keys in the status bar.
+/// The Files tab's keys in the status bar: all of them fit in 110 columns,
+/// with the version. `o` is in the help, and in the Summary tab's hints.
 pub const FILES_HINTS: &[(&str, &str)] = &[
     ("j/k", "line"),
     ("n/p", "file"),
     ("f", "file list"),
     ("c", "draft"),
+    ("R", "reply"),
     ("h", "comments"),
     ("Tab", "summary"),
-    ("o", "browser"),
     ("?", "help"),
     ("q", "back"),
 ];
@@ -159,6 +160,7 @@ pub const FILES_HELP: &[(&str, &str)] = &[
     ("c", "write or edit a draft on this line"),
     ("d", "delete your draft on this line"),
     ("D", "delete all your drafts here"),
+    ("R", "reply to a thread on this line"),
     ("h", "show or hide others' comments"),
     ("Tab, 1 2", "switch tabs"),
     ("C", "comment (or reopen the kept one)"),

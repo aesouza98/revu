@@ -8,7 +8,7 @@ use revu_review::domain::{CommentText, PostError, Verdict};
 use super::app::{App, Confirm, Screen, Status};
 use super::compose::{Compose, Next, Purpose};
 use super::msg::{Effect, Msg};
-use super::pull_request::{PullRequestTab, drafts, review};
+use super::pull_request::{PullRequestTab, drafts, reply, review};
 use super::{inbox, pull_request};
 
 /// Rows a page key moves in lists and the Summary.
@@ -32,6 +32,7 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::CommentPosted { id, result } => comment_posted(app, id, result),
+        Msg::ReplyPosted { id, result } => reply_posted(app, id, result),
         Msg::ReviewSubmitted {
             id,
             verdict,
@@ -92,11 +93,18 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         && let Some(compose) = screen.open_window_mut()
     {
         let reviewing = matches!(compose.purpose, Purpose::Review(_));
+        let replying = matches!(compose.purpose, Purpose::Reply(_));
         return match compose.on_key(key) {
             Next::Stay => Vec::new(),
+            Next::OtherThread => {
+                reply::next(screen);
+                Vec::new()
+            }
             Next::Hide => {
                 app.status = Some(Status::info(if reviewing {
                     "Review summary kept, not sent: a, x or s to go back to it."
+                } else if replying {
+                    "Reply kept, not posted: R to go back to it."
                 } else {
                     "Comment kept, not posted: C to go back to it."
                 }));
@@ -108,6 +116,10 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             }
             Next::Discard if screen.review.as_ref().is_some_and(|r| r.open) => {
                 screen.review = None;
+                Vec::new()
+            }
+            Next::Discard if replying => {
+                screen.reply = None;
                 Vec::new()
             }
             Next::Submit {
@@ -137,6 +149,11 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                              it carried are cleared."
                         ),
                     }));
+                } else if replying {
+                    screen.reply = None;
+                    app.status = Some(Status::info(format!(
+                        "Taken as posted: the reply on {id} is closed."
+                    )));
                 } else {
                     screen.compose = None;
                     app.status = Some(Status::info(format!(
@@ -195,6 +212,19 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 }
                 Vec::new()
             }
+            KeyCode::Char('R') => {
+                // A kept reply comes back from either tab; a new one starts
+                // on a line of the Files tab.
+                let result = if screen.reply.is_some() || screen.tab == PullRequestTab::Files {
+                    reply::open(screen)
+                } else {
+                    Err("Replies start on the Files tab: R on a line with a comment thread.".into())
+                };
+                if let Err(why) = result {
+                    app.status = Some(Status::error(why));
+                }
+                Vec::new()
+            }
             KeyCode::Char('c') if screen.tab == PullRequestTab::Files => {
                 if let Err(why) = drafts::start(screen, app.drafts.get(&screen.id)) {
                     app.status = Some(Status::error(why));
@@ -246,36 +276,91 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 // A kept comment belongs to this pull request: leaving
                 // drops it, so that asks first. Drafts stay.
                 let keeps = |w: &Option<Compose>| w.as_ref().is_some_and(Compose::keeps);
-                let (comment, summary) = (keeps(&screen.compose), keeps(&screen.review));
                 let bare = screen.review.as_ref().is_some_and(|w| !w.has_text());
-                if armed == Some(Confirm::Leave) || !(comment || summary) {
+                let kept: Vec<(&str, &str)> = [
+                    (keeps(&screen.compose), ("comment", "C")),
+                    (keeps(&screen.reply), ("reply", "R")),
+                    (keeps(&screen.review), ("review summary", "a, x or s")),
+                ]
+                .into_iter()
+                .filter_map(|(kept, what)| kept.then_some(what))
+                .collect();
+                if armed == Some(Confirm::Leave) || kept.is_empty() {
                     app.screen = Screen::Inbox;
                 } else {
                     app.armed = Some(Confirm::Leave);
-                    let what = match (comment, summary) {
-                        (true, true) => {
-                            "Your comment and review summary aren't sent: q again to leave and \
-                             lose them, or C or a, x, s to go back to them."
-                        }
-                        (false, true) if bare => {
-                            "Your review got no clear answer from GitHub: q again to leave and \
-                             forget that, or a, x or s to go back to it."
-                        }
-                        (false, true) => {
-                            "Your review summary isn't sent: q again to leave and lose it, or \
-                             a, x or s to go back to it."
-                        }
-                        _ => {
-                            "Your comment isn't posted: q again to leave and lose it, or C to \
-                             go back to it."
-                        }
-                    };
-                    app.status = Some(Status::error(what));
+                    app.status = Some(Status::error(leave_question(&kept, bare)));
                 }
                 Vec::new()
             }
             _ => pull_request::on_key(screen, key),
         },
+    }
+}
+
+/// What leaving would lose, and how to go back: `kept` names each kept
+/// text and its key. A review with no summary is kept only for its unclear
+/// answer (`bare`).
+fn leave_question(kept: &[(&str, &str)], bare: bool) -> String {
+    match kept {
+        [("review summary", _)] if bare => "Your review got no clear answer from GitHub: q again \
+                                            to leave and forget that, or a, x or s to go back \
+                                            to it."
+            .to_owned(),
+        [(what, key)] => {
+            let verb = if *what == "review summary" {
+                "sent"
+            } else {
+                "posted"
+            };
+            format!(
+                "Your {what} isn't {verb}: q again to leave and lose it, or {key} to go back to \
+                 it."
+            )
+        }
+        _ => {
+            let whats: Vec<&str> = kept.iter().map(|(what, _)| *what).collect();
+            let keys: Vec<&str> = kept.iter().map(|(_, key)| *key).collect();
+            format!(
+                "Your {} aren't sent: q again to leave and lose them, or {} to go back to them.",
+                whats.join(" and "),
+                keys.join("; ")
+            )
+        }
+    }
+}
+
+/// GitHub's answer to a reply, like [`comment_posted`] for the reply
+/// window.
+fn reply_posted(
+    app: &mut App,
+    id: revu_kernel::PullRequestRef,
+    result: Result<(), PostError>,
+) -> Vec<Effect> {
+    let shown = match &mut app.screen {
+        Screen::PullRequest(screen) if screen.id == id && screen.reply.is_some() => Some(screen),
+        _ => None,
+    };
+    let Some(screen) = shown else {
+        app.status = Some(match &result {
+            Ok(()) => Status::info(format!("Reply posted on {id}.")),
+            Err(error) => Status::error(format!("Reply on {id} not posted: {error}")),
+        });
+        return Vec::new();
+    };
+    match result {
+        Ok(()) => {
+            screen.reply = None;
+            app.status = Some(Status::info(format!("Reply posted on {id}.")));
+            screen.reload()
+        }
+        Err(error) => {
+            let reload = error.may_have_posted();
+            if let Some(window) = &mut screen.reply {
+                window.failed(&error, Vec::new());
+            }
+            if reload { screen.reload() } else { Vec::new() }
+        }
     }
 }
 

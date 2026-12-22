@@ -27,4 +27,12 @@ pub trait PostedLookup: Send + Sync {
         &self,
         pull_request: &PullRequestRef,
     ) -> Result<Vec<PostedComment>, PostError>;
+
+    /// Your replies in the inline thread whose first comment is `thread`,
+    /// whole, or an error.
+    async fn my_replies(
+        &self,
+        pull_request: &PullRequestRef,
+        thread: u64,
+    ) -> Result<Vec<PostedComment>, PostError>;
 }

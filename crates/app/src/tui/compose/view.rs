@@ -9,7 +9,7 @@ use revu_editor::{EditorView, reveal};
 use revu_review::domain::{ReviewDraft, Verdict};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Compose, Look, NoticeKind, Purpose, ReviewContext};
+use super::{Compose, Look, NoticeKind, Purpose, ReplyTo, ReviewContext};
 use crate::tui::app::App;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, centered, spinner};
@@ -33,6 +33,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
             Verdict::RequestChanges => format!(" Request changes on {target} "),
             Verdict::Comment => format!(" Review {target}: comment "),
         },
+        Purpose::Reply(to) => format!(" Reply to {} on {} ", plain(&to.author), plain(&to.place)),
     };
     let missing = compose
         .unclear
@@ -62,6 +63,14 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
         Purpose::Review(_) => {
             format!(" Ctrl+S send to {target} · Esc close (kept) · Ctrl+D discard ")
         }
+        Purpose::Reply(to) if compose.can_switch_thread() => format!(
+            " R next thread ({} of {}) · Ctrl+S post reply now · Esc close (kept) ",
+            to.index + 1,
+            to.of
+        ),
+        Purpose::Reply(_) => {
+            " Ctrl+S post reply now · Esc close (kept) · Ctrl+D discard ".to_owned()
+        }
     };
     let block = Block::bordered()
         .title(title.bold())
@@ -82,6 +91,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
                 room,
             )
         }
+        Purpose::Reply(to) => answering(to, usize::from(inner.width)),
         _ => Vec::new(),
     };
     // GitHub's answer and the questions can be long: as many rows as the
@@ -101,6 +111,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
             Verdict::RequestChanges => "Say what needs to change. Markdown works.",
             _ => "A summary, if you like. Markdown works.",
         },
+        Purpose::Reply(_) => "Write a reply. Markdown works.",
         _ => "Write a comment. Markdown works.",
     };
     let mut editor =
@@ -130,6 +141,29 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, compose: &Compose) {
         },
     };
     frame.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), notice);
+}
+
+/// What a reply answers, under the editor: the thread, and its last
+/// comment's first line. Other people's text, cleaned.
+fn answering(to: &ReplyTo, width: usize) -> Vec<Line<'static>> {
+    let comments = if to.comments == 1 {
+        "1 comment".to_owned()
+    } else {
+        format!("{} comments", to.comments)
+    };
+    let (last_author, last) = &to.last;
+    vec![
+        Line::from(cut(
+            &format!("Thread by {}, {comments}. Last:", plain(&to.author)),
+            width,
+        ))
+        .dark_gray(),
+        Line::from(cut(
+            &format!("{}: {}", plain(last_author), plain(last)),
+            width,
+        ))
+        .dark_gray(),
+    ]
 }
 
 /// How many rows `text` takes wrapped at word breaks to `width` columns, as
@@ -352,6 +386,40 @@ mod tests {
             };
             assert!(shown.contains(last), "{arrival:?}: {shown}");
         }
+    }
+
+    fn reply_to(of: usize) -> crate::tui::compose::ReplyTo {
+        crate::tui::compose::ReplyTo {
+            thread: 41,
+            place: hostile::text("«place»"),
+            author: hostile::text("«author»"),
+            last: (hostile::text("«last»"), hostile::text("«said»")),
+            comments: 3,
+            index: 0,
+            of,
+        }
+    }
+
+    #[test]
+    fn a_reply_window_names_the_thread_and_cleans_others_text() {
+        let compose = Compose::reply(fixtures::id(7), reply_to(1));
+        let buffer = render(&compose);
+        hostile::assert_safe(&buffer, &["«author»", "«place»", "«last»", "«said»"]);
+        let shown = screen(&buffer);
+        assert!(shown.contains("Reply to"), "{shown}");
+        assert!(shown.contains("3 comments. Last:"), "{shown}");
+        assert!(shown.contains("Ctrl+S post reply now"), "{shown}");
+        assert!(shown.contains("Write a reply."), "{shown}");
+    }
+
+    #[test]
+    fn a_reply_on_a_line_with_threads_offers_the_next() {
+        let mut compose = Compose::reply(fixtures::id(7), reply_to(2));
+        let shown = screen(&render(&compose));
+        assert!(shown.contains("R next thread (1 of 2)"), "{shown}");
+        compose.paste("ok");
+        let shown = screen(&render(&compose));
+        assert!(!shown.contains("next thread"), "{shown}");
     }
 
     #[test]

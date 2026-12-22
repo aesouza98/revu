@@ -65,6 +65,22 @@ impl EffectRunner {
                     let _ = tx.send(Msg::CommentPosted { id, result });
                 });
             }
+            Effect::PostReply {
+                id,
+                thread,
+                body,
+                recheck,
+            } => {
+                let review = self.services.review.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = review.reply(id.clone(), thread, body, recheck).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, thread, %error, "posting a reply failed");
+                    }
+                    let _ = tx.send(Msg::ReplyPosted { id, result });
+                });
+            }
             Effect::SaveSort(sort) => {
                 let tx = self.tx.clone();
                 tokio::task::spawn_blocking(move || {
