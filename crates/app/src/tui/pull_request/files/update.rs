@@ -27,6 +27,15 @@ fn on_other_files_key(screen: &mut PullRequestScreen, code: KeyCode) {
     match code {
         KeyCode::Char('g') | KeyCode::Home => screen.files.cursor = 0,
         KeyCode::Char('G') | KeyCode::End => screen.cursor_to_end(),
+        KeyCode::Char('/') => screen.start_diff_search(),
+        // While a search is on, n and N go through what it found; ] still
+        // goes to the next file.
+        KeyCode::Char('n') if screen.files.search.is_some() => {
+            screen.step_diff_search(true);
+        }
+        KeyCode::Char('N') if screen.files.search.is_some() => {
+            screen.step_diff_search(false);
+        }
         KeyCode::Char('n') | KeyCode::Char(']') => screen.next_file(),
         KeyCode::Char('p') | KeyCode::Char('[') => screen.previous_file(),
         KeyCode::Char('f') => screen.files.show_list = !screen.files.show_list,

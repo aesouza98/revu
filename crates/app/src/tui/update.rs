@@ -36,6 +36,11 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             {
                 search.paste(&text);
                 app.inbox.refilter();
+            } else if let Screen::PullRequest(screen) = &mut app.screen
+                && screen.tab == PullRequestTab::Files
+                && screen.is_typing_diff_search()
+            {
+                screen.paste_in_diff_search(&text);
             }
             Vec::new()
         }
@@ -204,6 +209,13 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     if matches!(app.screen, Screen::Inbox) && app.inbox.is_typing_search() {
         return inbox::on_search_key(app, key);
     }
+    if let Screen::PullRequest(screen) = &mut app.screen
+        && screen.tab == PullRequestTab::Files
+        && screen.is_typing_diff_search()
+    {
+        pull_request::on_files_search_key(screen, key);
+        return Vec::new();
+    }
     if key.code == KeyCode::Char('?') {
         app.show_help = true;
         return Vec::new();
@@ -293,6 +305,13 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                         "D again to delete {what} on this pull request."
                     )));
                 }
+                Vec::new()
+            }
+            // Esc clears a search before it leaves.
+            KeyCode::Esc
+                if screen.tab == PullRequestTab::Files && screen.files.search.is_some() =>
+            {
+                screen.files.search = None;
                 Vec::new()
             }
             KeyCode::Char('q') | KeyCode::Esc => {
