@@ -16,6 +16,7 @@ mod fixtures;
 mod inbox;
 mod msg;
 mod pull_request;
+mod search;
 mod update;
 mod view;
 

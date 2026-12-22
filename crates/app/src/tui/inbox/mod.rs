@@ -1,5 +1,5 @@
-//! The PR list (main page): one tab per filter, the sort menu and the open
-//! box.
+//! The PR list (main page): one tab per filter, the sort menu, the open
+//! box, and the search that narrows every tab.
 
 mod open_box;
 mod sort_menu;
@@ -14,13 +14,15 @@ use revu_pull_requests::domain::{
 
 use super::app::LoadState;
 use super::msg::Effect;
+use super::search::{Needle, Search};
+use crate::tui::view::format::plain;
 
 pub use open_box::OpenBox;
 pub use open_box::draw as draw_open_box;
 pub(crate) use open_box::on_key as on_open_box_key;
 pub use sort_menu::draw as draw_sort_menu;
-pub(crate) use update::{on_key, on_sort_menu_key};
-pub use view::{HELP, HINTS, draw};
+pub(crate) use update::{on_key, on_search_key, on_sort_menu_key};
+pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
 
 /// The inbox: one tab per filter.
 #[derive(Debug)]
@@ -33,6 +35,8 @@ pub struct Inbox {
     pub sort_menu: Option<SortMenu>,
     /// Open while the user names a pull request to open.
     pub open_box: Option<OpenBox>,
+    /// Narrows every tab, until it's cleared.
+    pub search: Option<Search>,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -65,6 +69,40 @@ impl Inbox {
             sort: InboxSort::default(),
             sort_menu: None,
             open_box: None,
+            search: None,
+        }
+    }
+
+    /// Whether the search box takes the keys.
+    pub fn is_typing_search(&self) -> bool {
+        self.search.as_ref().is_some_and(|search| search.editing)
+    }
+
+    /// Open the search box: a new search, or the one on, to change it.
+    pub fn start_search(&mut self) {
+        match &mut self.search {
+            Some(search) => search.editing = true,
+            None => self.search = Some(Search::new()),
+        }
+    }
+
+    /// Drop the search: every tab shows all it has.
+    pub fn clear_search(&mut self) {
+        self.search = None;
+        self.refilter();
+    }
+
+    /// What every tab is narrowed by, if anything.
+    pub fn needle(&self) -> Option<Needle> {
+        self.search.as_ref().and_then(Search::needle)
+    }
+
+    /// Narrow every tab by the search as it now is, keeping each tab's
+    /// selection where it can.
+    pub fn refilter(&mut self) {
+        let needle = self.needle();
+        for tab in &mut self.tabs {
+            tab.refilter(needle.as_ref());
         }
     }
 
@@ -82,8 +120,9 @@ impl Inbox {
     pub fn sort_by(&mut self, column: SortColumn) {
         self.sort = self.sort.pick(column);
         self.sort_menu = None;
+        let needle = self.needle();
         for tab in &mut self.tabs {
-            tab.sort(self.sort);
+            tab.sort(self.sort, needle.as_ref());
         }
     }
 
@@ -129,6 +168,7 @@ impl Inbox {
     }
 
     pub fn receive(&mut self, filter: InboxFilter, result: Result<InboxPage, String>) {
+        let needle = self.needle();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return;
         };
@@ -137,6 +177,7 @@ impl Inbox {
                 let selected = tab.selected_item().map(|pr| pr.id.clone());
                 tab.page = page;
                 inbox::sort(&mut tab.page.pull_requests, self.sort);
+                tab.shown = shown(&tab.page.pull_requests, needle.as_ref());
                 tab.reselect(selected.as_ref());
                 tab.load = LoadState::Loaded;
             }
@@ -150,6 +191,10 @@ pub struct InboxTab {
     pub filter: InboxFilter,
     /// The last page loaded; kept while a reload is in flight.
     pub page: InboxPage,
+    /// Where the rows shown are in the page: those the search matches,
+    /// in order.
+    shown: Vec<usize>,
+    /// The row selected, among those shown.
     pub selected: usize,
     pub load: LoadState,
 }
@@ -159,22 +204,34 @@ impl InboxTab {
         Self {
             filter,
             page: InboxPage::default(),
+            shown: Vec::new(),
             selected: 0,
             load: LoadState::NotLoaded,
         }
     }
 
+    /// Every pull request loaded, searched or not.
     pub fn items(&self) -> &[PullRequestSummary] {
         &self.page.pull_requests
     }
 
+    /// The pull requests shown: those the search matches.
+    pub fn shown(&self) -> impl Iterator<Item = &PullRequestSummary> {
+        self.shown.iter().map(|&at| &self.page.pull_requests[at])
+    }
+
+    pub fn shown_len(&self) -> usize {
+        self.shown.len()
+    }
+
     pub fn selected_item(&self) -> Option<&PullRequestSummary> {
-        self.items().get(self.selected)
+        let at = *self.shown.get(self.selected)?;
+        self.page.pull_requests.get(at)
     }
 
     /// Move the selection by `delta`, staying within the list.
     pub fn move_selection(&mut self, delta: isize) {
-        let last = self.items().len().saturating_sub(1);
+        let last = self.shown.len().saturating_sub(1);
         self.selected = self.selected.saturating_add_signed(delta).min(last);
     }
 
@@ -183,20 +240,45 @@ impl InboxTab {
     }
 
     pub fn select_last(&mut self) {
-        self.selected = self.items().len().saturating_sub(1);
+        self.selected = self.shown.len().saturating_sub(1);
     }
 
     /// Reorder the list, keeping the same pull request selected.
-    fn sort(&mut self, order: InboxSort) {
+    fn sort(&mut self, order: InboxSort, needle: Option<&Needle>) {
         let selected = self.selected_item().map(|pr| pr.id.clone());
         inbox::sort(&mut self.page.pull_requests, order);
+        self.shown = shown(&self.page.pull_requests, needle);
         self.reselect(selected.as_ref());
     }
 
-    /// Select `id` if it's in the list; otherwise keep the row index,
-    /// within the list.
-    fn reselect(&mut self, id: Option<&PullRequestRef>) {
-        let found = id.and_then(|id| self.items().iter().position(|pr| &pr.id == id));
-        self.selected = found.unwrap_or(self.selected.min(self.items().len().saturating_sub(1)));
+    /// Show what `needle` matches, keeping the same pull request selected
+    /// if it's still shown.
+    fn refilter(&mut self, needle: Option<&Needle>) {
+        let selected = self.selected_item().map(|pr| pr.id.clone());
+        self.shown = shown(&self.page.pull_requests, needle);
+        self.reselect(selected.as_ref());
     }
+
+    /// Select `id` if it's shown; otherwise keep the row index, within the
+    /// list.
+    fn reselect(&mut self, id: Option<&PullRequestRef>) {
+        let found = id.and_then(|id| self.shown().position(|pr| &pr.id == id));
+        self.selected = found.unwrap_or(self.selected.min(self.shown.len().saturating_sub(1)));
+    }
+}
+
+/// Where in `all` the pull requests `needle` matches are: all of them
+/// without one.
+fn shown(all: &[PullRequestSummary], needle: Option<&Needle>) -> Vec<usize> {
+    (0..all.len())
+        .filter(|&at| needle.is_none_or(|needle| matches(&all[at], needle)))
+        .collect()
+}
+
+/// Whether the search finds `pr` by what the list shows of it: its name
+/// (`owner/repo#123`), title or author, as drawn.
+fn matches(pr: &PullRequestSummary, needle: &Needle) -> bool {
+    needle.is_in(&pr.id.to_string())
+        || needle.is_in(&plain(&pr.title))
+        || needle.is_in(&plain(&pr.author))
 }

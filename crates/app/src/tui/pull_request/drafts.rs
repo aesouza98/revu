@@ -378,6 +378,23 @@ mod tests {
     }
 
     #[test]
+    fn with_drafts_esc_on_the_list_clears_a_search_without_asking() {
+        let mut app = saved(3, "nit");
+        press(&mut app, KeyCode::Char('q'));
+        assert!(matches!(app.screen, Screen::Inbox));
+        press(&mut app, KeyCode::Char('/'));
+        press(&mut app, KeyCode::Char('x'));
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.inbox.search.is_none());
+        assert!(app.status.is_none(), "{}", status(&app));
+        // Then Esc asks, as q does.
+        press(&mut app, KeyCode::Esc);
+        assert!(status(&app).contains("q again to quit"), "{}", status(&app));
+        assert!(!app.should_quit);
+    }
+
+    #[test]
     fn quitting_with_drafts_asks_first() {
         let mut app = saved(3, "nit");
         ctrl(&mut app, 'c');

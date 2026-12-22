@@ -4,6 +4,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use revu_editor::EditorView;
 use revu_pull_requests::domain::{
     CiStatus, InboxFilter, PullRequestSummary, ReviewDecision, SortColumn,
 };
@@ -12,13 +13,54 @@ use unicode_width::UnicodeWidthStr;
 use super::InboxTab;
 use super::sort_menu::arrow;
 use crate::tui::app::{App, LoadState};
+use crate::tui::search::{Needle, Search};
 use crate::tui::view::format::{self, plain};
 use crate::tui::view::{ACCENT, spinner};
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+    let search_rows = u16::from(app.inbox.search.is_some());
+    let [header, list, search] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(search_rows),
+    ])
+    .areas(area);
     draw_header(frame, header, app);
     draw_list(frame, list, app);
+    if let Some(box_) = &app.inbox.search {
+        draw_search(frame, search, app, box_);
+    }
+}
+
+/// The search line: what's searched for, and how many of the active tab's
+/// pull requests it finds.
+fn draw_search(frame: &mut Frame, area: Rect, app: &App, search: &Search) {
+    let tab = app.inbox.active();
+    let count = match search.needle() {
+        Some(_) if tab.load != LoadState::NotLoaded => {
+            format!(" {} of {} ", tab.shown_len(), tab.items().len())
+        }
+        _ => String::new(),
+    };
+    let [label, text, note] = Layout::horizontal([
+        Constraint::Length(3),
+        Constraint::Min(8),
+        Constraint::Length(count.width() as u16),
+    ])
+    .areas(area);
+    frame.render_widget(
+        Paragraph::new(" /").style(Style::new().fg(ACCENT).bold()),
+        label,
+    );
+    let mut editor = EditorView::new(&search.editor).placeholder(
+        "search titles, repositories and authors",
+        Style::new().dark_gray(),
+    );
+    if !search.editing {
+        editor = editor.hide_cursor();
+    }
+    frame.render_widget(editor, text);
+    frame.render_widget(Paragraph::new(count).dark_gray(), note);
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
@@ -29,18 +71,25 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     );
 
     // `all_counts`: every tab shows its count, or only the active one.
+    // While searching, a count says how many match of how many loaded.
+    let searching = app.inbox.needle().is_some();
     let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
         app.inbox
             .tabs
             .iter()
             .enumerate()
             .map(|(i, tab)| {
+                let of = if searching {
+                    format!("{}/", tab.shown_len())
+                } else {
+                    String::new()
+                };
                 let count = match tab.load {
                     _ if !all_counts && i != app.inbox.active => String::new(),
                     LoadState::Loaded if tab.page.is_complete() => {
-                        format!(" ({})", tab.items().len())
+                        format!(" ({of}{})", tab.items().len())
                     }
-                    LoadState::Loaded => format!(" ({}+)", tab.items().len()),
+                    LoadState::Loaded => format!(" ({of}{}+)", tab.items().len()),
                     _ => String::new(),
                 };
                 format!("{} {}{count}", i + 1, label(tab.filter))
@@ -94,7 +143,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         block = block.title_bottom(note);
     }
 
-    if tab.items().is_empty() {
+    if tab.shown_len() == 0 {
         let message = empty_message(tab, app);
         frame.render_widget(
             Paragraph::new(message)
@@ -106,7 +155,18 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     }
 
     let now = Timestamp::now();
-    let rows = tab.items().iter().map(|pr| row(pr, now));
+    let needle = app.inbox.needle();
+    // The selected row's style is its own, not the table's highlight: the
+    // table paints that over the cells, which would hide what a search
+    // marked there.
+    let rows = tab.shown().enumerate().map(|(i, pr)| {
+        let row = row(pr, now, needle.as_ref());
+        if i == tab.selected {
+            row.style(Style::new().bg(Color::DarkGray).bold())
+        } else {
+            row
+        }
+    });
     let widths = [
         Constraint::Max(28),
         Constraint::Min(24),
@@ -139,7 +199,6 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         .header(header)
         .block(block)
         .column_spacing(2)
-        .row_highlight_style(Style::new().bg(Color::DarkGray).bold())
         .highlight_symbol("▌");
     let mut state = TableState::default().with_selected(Some(tab.selected));
     frame.render_stateful_widget(table, area, &mut state);
@@ -177,21 +236,52 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Span::raw(format!(" Could not load pull requests: {}. ", plain(error))).red(),
             Span::raw("Press r to retry.").dark_gray(),
         ]),
+        LoadState::Loaded if !tab.items().is_empty() => {
+            // Only a search hides what was loaded.
+            let searched = app
+                .inbox
+                .search
+                .as_ref()
+                .map(Search::shown)
+                .unwrap_or_default();
+            Line::from(format!(
+                " Nothing in this filter matches “{searched}”. Esc clears the search."
+            ))
+            .dark_gray()
+        }
         LoadState::Loaded => {
             Line::from(" Nothing here: no open pull requests match this filter.").dark_gray()
         }
     }
 }
 
-fn row(pr: &PullRequestSummary, now: Timestamp) -> Row<'static> {
-    let id = Cell::from(pr.id.to_string()).style(Style::new().fg(ACCENT));
+/// Where the search found something, in a row.
+const FOUND: Style = Style::new().fg(Color::Black).bg(Color::Yellow);
+
+/// `shown` (already cleaned) in `style`, with what `needle` finds marked.
+fn marked(shown: String, needle: Option<&Needle>, style: Style) -> Line<'static> {
+    let Some(needle) = needle else {
+        return Line::styled(shown, style);
+    };
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for found in needle.find_in(&shown) {
+        spans.push(Span::styled(shown[from..found.start].to_string(), style));
+        spans.push(Span::styled(shown[found.clone()].to_string(), FOUND));
+        from = found.end;
+    }
+    spans.push(Span::styled(shown[from..].to_string(), style));
+    Line::from(spans)
+}
+
+fn row(pr: &PullRequestSummary, now: Timestamp, needle: Option<&Needle>) -> Row<'static> {
+    let id = Cell::from(marked(pr.id.to_string(), needle, Style::new().fg(ACCENT)));
     let title = if pr.is_draft {
-        Cell::from(Line::from(vec![
-            Span::raw("[draft] ").dark_gray(),
-            Span::raw(plain(&pr.title)).dark_gray(),
-        ]))
+        let mut line = marked(plain(&pr.title), needle, Style::new().dark_gray());
+        line.spans.insert(0, Span::raw("[draft] ").dark_gray());
+        Cell::from(line)
     } else {
-        Cell::from(plain(&pr.title))
+        Cell::from(marked(plain(&pr.title), needle, Style::new()))
     };
     let changes = Cell::from(Line::from(vec![
         Span::raw(format!("+{}", pr.additions)).green(),
@@ -201,7 +291,7 @@ fn row(pr: &PullRequestSummary, now: Timestamp) -> Row<'static> {
     Row::new([
         id,
         title,
-        Cell::from(plain(&pr.author)),
+        Cell::from(marked(plain(&pr.author), needle, Style::new())),
         changes,
         ci_cell(pr.ci),
         review_cell(pr.review_decision),
@@ -231,6 +321,7 @@ fn review_cell(decision: Option<ReviewDecision>) -> Cell<'static> {
 pub const HINTS: &[(&str, &str)] = &[
     ("Enter", "open"),
     ("Tab", "filter"),
+    ("/", "search"),
     ("s", "sort"),
     ("o", "go to PR"),
     ("O", "browser"),
@@ -247,13 +338,22 @@ pub const HELP: &[(&str, &str)] = &[
     ("Enter", "open the pull request"),
     ("Tab / Shift+Tab", "next / previous filter"),
     ("1 2 3 …", "jump to a filter by its number"),
+    ("/", "search every filter; Enter keeps it"),
     ("s", "sort by a column, or reverse it"),
     ("s, then Ctrl+S", "save the sort as your default"),
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("r", "refresh this filter"),
     ("?", "this help"),
-    ("q, Esc, Ctrl+C", "quit"),
+    ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
+];
+
+/// The keys in the status bar while typing a search.
+pub const SEARCH_HINTS: &[(&str, &str)] = &[
+    ("↑/↓", "move"),
+    ("Tab", "filter"),
+    ("Enter", "done"),
+    ("Esc", "clear"),
 ];
 
 #[cfg(test)]
@@ -552,5 +652,108 @@ mod tests {
         assert!(tabs.contains("1 Favourites (50+)"), "{tabs:?}");
         assert!(tabs.contains("5 My repos"), "{tabs:?}");
         assert!(!tabs.contains("My repos ("), "{tabs:?}");
+    }
+
+    fn searched(app: &mut App, text: &str) {
+        app.inbox.start_search();
+        app.inbox.search.as_mut().unwrap().editor.set_text(text);
+        app.inbox.refilter();
+    }
+
+    fn three() -> App {
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![
+                    pr(1, "Move to gRPC", None, false),
+                    pr(2, "Fix the cache", None, false),
+                    pr(3, "[wip] grpc retries", None, true),
+                ],
+                total_matches: 3,
+                warnings: vec![],
+            },
+        );
+        app
+    }
+
+    #[test]
+    fn a_search_shows_its_line_counts_and_marks() {
+        let mut app = three();
+        searched(&mut app, "grpc");
+        let screen = render(&app);
+        for expected in [
+            "1 Review requested (2/3)",
+            "Move to gRPC",
+            "[draft] [wip] grpc",
+            " / grpc",
+            "2 of 3",
+            "↑/↓ move  Tab filter  Enter done  Esc clear",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected:?} in:\n{screen}"
+            );
+        }
+        assert!(!screen.contains("Fix the cache"));
+
+        // What was found is marked, as it's shown.
+        let buffer = render_buffer(&app);
+        let row = (0..buffer.area.height)
+            .find(|&y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains("Move to gRPC")
+            })
+            .unwrap();
+        let marked: String = (0..buffer.area.width)
+            .filter(|&x| buffer[(x, row)].bg == ratatui::style::Color::Yellow)
+            .map(|x| buffer[(x, row)].symbol().to_owned())
+            .collect();
+        assert_eq!(marked, "gRPC");
+        // On the selected row, the rest is still highlighted.
+        let selected_bg = (0..buffer.area.width)
+            .filter(|&x| buffer[(x, row)].bg == ratatui::style::Color::DarkGray)
+            .count();
+        assert!(selected_bg > 100, "the selected row lost its highlight");
+
+        // Kept: the list's hints again, and the line stays.
+        app.inbox.search.as_mut().unwrap().editing = false;
+        let screen = render(&app);
+        assert!(screen.contains("/ search"), "{screen}");
+        assert!(screen.contains(" / grpc"), "{screen}");
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_says_so() {
+        let mut app = three();
+        searched(&mut app, "  nope ");
+        let screen = render(&app);
+        assert!(
+            screen.contains("Nothing in this filter matches “  nope ”. Esc clears the search."),
+            "{screen}"
+        );
+        assert!(screen.contains("1 Review requested (0/3)"), "{screen}");
+
+        // An empty box narrows nothing and counts nothing.
+        searched(&mut app, "");
+        let screen = render(&app);
+        assert!(screen.contains("1 Review requested (3)"), "{screen}");
+        assert!(screen.contains("search titles, repositories and authors"));
+    }
+
+    #[test]
+    fn the_search_text_is_drawn_clean() {
+        let mut app = three();
+        let typed = hostile::text("«se»");
+        app.inbox.start_search();
+        app.inbox.search.as_mut().unwrap().paste(&typed);
+        app.inbox.refilter();
+        // Both where it's typed and where nothing matches it.
+        hostile::assert_safe(&render_buffer(&app), &["«se»"]);
+        let screen = render(&app);
+        assert!(screen.contains("matches “«se»"), "{screen}");
     }
 }

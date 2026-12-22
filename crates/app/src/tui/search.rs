@@ -1,0 +1,226 @@
+//! Search: the one-line box `/` opens, and finding its text in what revu
+//! shows.
+//!
+//! The text is literal (no patterns, so nothing typed can make a search
+//! slow) and its case doesn't matter. It is matched against text as it is
+//! drawn, cleaned with [`plain`]: an invisible character can't hide a word
+//! from a search, nor make one match where nothing shows. Nothing leaves the
+//! machine.
+
+use std::ops::Range;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use revu_editor::Editor;
+use revu_kernel::text::plain;
+
+/// Longer than anyone searches for.
+const MAX_CHARS: usize = 100;
+
+/// The search box and its text. While `editing`, it takes the keys;
+/// otherwise the search stays applied until it's cleared.
+#[derive(Debug)]
+pub struct Search {
+    pub editor: Editor,
+    pub editing: bool,
+}
+
+/// What a key in the search box means for the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The text may have changed: search again.
+    Typed,
+    /// `Enter`: stop typing, keep the search.
+    Keep,
+    /// `Esc`: drop the search.
+    Clear,
+    /// A key the box doesn't take: the screen may use it (moving through
+    /// the results while typing).
+    Pass,
+}
+
+impl Search {
+    pub fn new() -> Self {
+        Self {
+            editor: Editor::new()
+                .with_invisible(revu_kernel::text::is_hidden)
+                .with_max_chars(MAX_CHARS),
+            editing: true,
+        }
+    }
+
+    /// What to look for; `None` while there's nothing visible to look for.
+    pub fn needle(&self) -> Option<Needle> {
+        Needle::new(self.editor.text())
+    }
+
+    /// The text as typed, cleaned: for saying what was searched.
+    pub fn shown(&self) -> String {
+        plain(self.editor.text())
+    }
+
+    /// One line: pasted line breaks go.
+    pub fn paste(&mut self, text: &str) {
+        let line: String = text.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+        self.editor.insert_str(&line);
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Outcome {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            // The editor's own Ctrl keys (word moves, undo) still work.
+            return if self.editor.handle_key(key) {
+                Outcome::Typed
+            } else {
+                Outcome::Pass
+            };
+        }
+        match key.code {
+            KeyCode::Enter => Outcome::Keep,
+            KeyCode::Esc => Outcome::Clear,
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Tab
+            | KeyCode::BackTab => Outcome::Pass,
+            _ => {
+                self.editor.handle_key(key);
+                Outcome::Typed
+            }
+        }
+    }
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Search text, ready to find: cleaned and folded to lower case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Needle(String);
+
+impl Needle {
+    /// `None` when `text` has nothing visible.
+    pub fn new(text: &str) -> Option<Self> {
+        let folded = fold(&plain(text)).0;
+        (!folded.trim().is_empty()).then_some(Self(folded))
+    }
+
+    /// Whether `shown` (text as drawn, already cleaned) contains it.
+    pub fn is_in(&self, shown: &str) -> bool {
+        fold(shown).0.contains(&self.0)
+    }
+
+    /// Where it is in `shown`, as byte ranges of `shown`, in order and
+    /// apart.
+    pub fn find_in(&self, shown: &str) -> Vec<Range<usize>> {
+        let (folded, starts) = fold(shown);
+        let mut found = Vec::new();
+        let mut from = 0;
+        while let Some(at) = folded[from..].find(&self.0) {
+            let start = from + at;
+            let end = start + self.0.len();
+            // `starts` maps each folded byte back to the character it came
+            // from, so a match covers whole characters of `shown`.
+            let to = starts.get(end).copied().unwrap_or(shown.len());
+            found.push(starts[start]..to);
+            from = end;
+        }
+        found
+    }
+}
+
+/// `text` in lower case, and for each of its bytes (and one past the end)
+/// where the character it came from starts in `text`. Lower-casing can
+/// change a character's length, so ranges are mapped through this.
+fn fold(text: &str) -> (String, Vec<usize>) {
+    let mut folded = String::with_capacity(text.len());
+    let mut starts = Vec::with_capacity(text.len() + 1);
+    for (at, c) in text.char_indices() {
+        for lower in c.to_lowercase() {
+            let before = folded.len();
+            folded.push(lower);
+            starts.extend(std::iter::repeat_n(at, folded.len() - before));
+        }
+    }
+    starts.push(text.len());
+    (folded, starts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn case_doesnt_matter_and_text_is_literal() {
+        let needle = Needle::new("GRPC").unwrap();
+        assert!(needle.is_in("Move to gRPC"));
+        assert!(!needle.is_in("Move to rpc"));
+        let pattern = Needle::new("a.*b").unwrap();
+        assert!(!pattern.is_in("axxb"));
+        assert!(pattern.is_in("see a.*b"));
+    }
+
+    #[test]
+    fn nothing_visible_is_no_search() {
+        assert_eq!(Needle::new(""), None);
+        assert_eq!(Needle::new("   "), None);
+        assert_eq!(Needle::new("\u{200B}\u{202E}"), None);
+    }
+
+    #[test]
+    fn hidden_characters_neither_hide_nor_make_a_match() {
+        // Typed with a zero-width space, it still finds the shown word.
+        let needle = Needle::new("gr\u{200B}pc").unwrap();
+        assert!(needle.is_in(&plain("g\u{200B}rpc")));
+        // A title that hides a word between invisible characters shows it
+        // joined, and is found as shown.
+        assert!(Needle::new("grpc").unwrap().is_in(&plain("gr\u{2060}pc")));
+    }
+
+    #[test]
+    fn matches_are_ranges_of_the_shown_text() {
+        let needle = Needle::new("ab").unwrap();
+        assert_eq!(needle.find_in("xAbyab"), [1..3, 4..6]);
+        assert_eq!(needle.find_in("ababab"), [0..2, 2..4, 4..6]);
+        assert!(needle.find_in("a b").is_empty());
+    }
+
+    #[test]
+    fn ranges_hold_when_lower_case_changes_length() {
+        // 'İ' (2 bytes) lowers to "i̇" (3 bytes): ranges still land on
+        // character boundaries of the original.
+        let shown = "İstanbul and istanbul";
+        let needle = Needle::new("stanbul").unwrap();
+        let found = needle.find_in(shown);
+        assert_eq!(found.len(), 2);
+        for range in &found {
+            assert_eq!(&shown[range.clone()], "stanbul");
+        }
+        let whole = Needle::new("i̇stanbul").unwrap();
+        assert_eq!(&shown[whole.find_in(shown)[0].clone()], "İstanbul");
+    }
+
+    #[test]
+    fn the_box_takes_text_enter_keeps_esc_clears() {
+        let mut search = Search::new();
+        assert_eq!(search.on_key(key(KeyCode::Char('q'))), Outcome::Typed);
+        assert_eq!(search.editor.text(), "q", "q is text here, not quit");
+        assert_eq!(search.on_key(key(KeyCode::Down)), Outcome::Pass);
+        assert_eq!(search.on_key(key(KeyCode::Enter)), Outcome::Keep);
+        assert_eq!(search.on_key(key(KeyCode::Esc)), Outcome::Clear);
+    }
+
+    #[test]
+    fn a_paste_is_one_line() {
+        let mut search = Search::new();
+        search.paste("one\ntwo\r\n");
+        assert_eq!(search.editor.text(), "onetwo");
+        assert_eq!(search.shown(), "onetwo");
+    }
+}
