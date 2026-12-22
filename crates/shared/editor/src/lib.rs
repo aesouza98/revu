@@ -13,7 +13,8 @@
 //! - [`Editor`]: the text, the cursor and undo; changed with [`Action`]s,
 //!   [`Editor::insert_str`] for pastes, or `Editor::handle_key` for
 //!   crossterm key events (feature `crossterm`, on by default).
-//! - [`EditorView`]: draws an editor, wrapping lines at word boundaries.
+//! - [`EditorView`]: draws an editor, wrapping lines at word boundaries,
+//!   with line numbers if asked.
 //! - [`is_invisible`]: the default test for characters drawn as tokens.
 //! - [`reveal`]: text as the editor draws it, to show it elsewhere.
 //!
