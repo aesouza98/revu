@@ -85,14 +85,14 @@ Decisions:
   author approve or request changes on their own PR, so those two verdicts need a second account.
 - **Demo:** leave inline comments and submit a real review
 
-## Search (before Phase 4)
+## Search (before Phase 4) ✅
 `/` everywhere, literal text, any case, matched as drawn; nothing leaves the machine. Searching GitHub
 for pull requests is out: `o` on the PR list opens any pull request by name or link instead.
 - [x] PR list: narrows every filter by name, title or author, and marks what it found; `n`/`N` step
       through the matches once the search is kept
 - [x] Files tab: find in the diff's lines, every file; `n`/`N` to the next or previous line while a
       search is on (`]` still goes to the next file)
-- [ ] Summary tab: find in the description, reviews and comments, `n`/`N` the same way
+- [x] Summary tab: find in the description, reviews and comments as drawn, `n`/`N` the same way
 
 ## Phase 4 — AI review assistant
 - [ ] `ai-assistant` domain: `ReviewContext`, `PromptPolicy` (untrusted-data framing, large-diff fallback),

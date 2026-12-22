@@ -40,6 +40,11 @@ fn on_summary_key(screen: &mut PullRequestScreen, code: KeyCode) {
         KeyCode::PageUp => screen.scroll_by(-PAGE),
         KeyCode::Char('g') | KeyCode::Home => screen.scroll = 0,
         KeyCode::Char('G') | KeyCode::End => screen.scroll_to_end(),
+        KeyCode::Char('/') => screen.start_summary_search(),
+        KeyCode::Char('n') if screen.summary_search.is_some() => screen.step_summary_search(true),
+        KeyCode::Char('N') if screen.summary_search.is_some() => {
+            screen.step_summary_search(false);
+        }
         _ => {}
     }
 }

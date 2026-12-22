@@ -63,9 +63,12 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
             Screen::Inbox if app.inbox.is_typing_search() => inbox::SEARCH_HINTS,
             Screen::Inbox => inbox::HINTS,
             Screen::PullRequest(ref screen) => match screen.tab {
+                PullRequestTab::Summary if screen.is_typing_summary_search() => {
+                    pull_request::SEARCH_TYPING_HINTS
+                }
                 PullRequestTab::Summary => pull_request::SUMMARY_HINTS,
                 PullRequestTab::Files if screen.is_typing_diff_search() => {
-                    pull_request::FILES_SEARCH_HINTS
+                    pull_request::SEARCH_TYPING_HINTS
                 }
                 PullRequestTab::Files => pull_request::FILES_HINTS,
             },

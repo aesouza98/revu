@@ -145,6 +145,51 @@ pub fn marked(shown: String, needle: Option<&Needle>, style: Style) -> Line<'sta
     Line::from(spans)
 }
 
+/// A row's text, as drawn: its spans, end to end.
+pub fn row_text(line: &Line<'_>) -> String {
+    line.spans
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+}
+
+/// `line` (already cleaned) with what `needle` finds marked, its spans'
+/// own styles kept around the marks. A mark may cross spans.
+pub fn mark_line(line: &Line<'static>, needle: &Needle) -> Line<'static> {
+    let text = row_text(line);
+    let found = needle.find_in(&text);
+    if found.is_empty() {
+        return line.clone();
+    }
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for span in &line.spans {
+        let (start, end) = (at, at + span.content.len());
+        at = end;
+        let mut cut = start;
+        for range in &found {
+            let (from, to) = (range.start.max(start), range.end.min(end));
+            if from >= to {
+                continue;
+            }
+            if cut < from {
+                spans.push(Span::styled(text[cut..from].to_owned(), span.style));
+            }
+            spans.push(Span::styled(
+                text[from..to].to_owned(),
+                span.style.patch(FOUND),
+            ));
+            cut = to;
+        }
+        if cut < end {
+            spans.push(Span::styled(text[cut..end].to_owned(), span.style));
+        }
+    }
+    let mut marked = line.clone();
+    marked.spans = spans;
+    marked
+}
+
 /// Search text, ready to find: cleaned and folded to lower case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Needle(String);
@@ -263,6 +308,41 @@ mod tests {
         assert_eq!(search.on_key(key(KeyCode::Down)), Outcome::Pass);
         assert_eq!(search.on_key(key(KeyCode::Enter)), Outcome::Keep);
         assert_eq!(search.on_key(key(KeyCode::Esc)), Outcome::Clear);
+    }
+
+    #[test]
+    fn marks_keep_each_spans_style_and_may_cross_spans() {
+        let line = Line::from(vec![
+            Span::raw("ab").bold(),
+            Span::raw("cd").green(),
+            Span::raw("ab"),
+        ]);
+        let marked = mark_line(&line, &Needle::new("bc").unwrap());
+        let parts: Vec<(&str, bool)> = marked
+            .spans
+            .iter()
+            .map(|s| (s.content.as_ref(), s.style.bg == Some(Color::Yellow)))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("a", false),
+                ("b", true),
+                ("c", true),
+                ("d", false),
+                ("ab", false)
+            ]
+        );
+        assert!(
+            marked.spans[1]
+                .style
+                .add_modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
+        assert_eq!(marked.spans[3].style.fg, Some(Color::Green));
+        assert_eq!(row_text(&marked), "abcdab");
+        // Nothing found: the line as it was.
+        assert_eq!(mark_line(&line, &Needle::new("zz").unwrap()), line);
     }
 
     #[test]
