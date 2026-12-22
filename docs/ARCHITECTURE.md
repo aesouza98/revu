@@ -243,20 +243,33 @@ First adapter is **Claude Code headless**: `claude -p --output-format stream-jso
 Later, a second adapter could call the Claude Messages API directly over raw HTTP,
 because Rust has no official SDK. That would be a new adapter behind the same port.
 
-### 7.1 Security design (not implemented yet)
+### 7.1 Security design
 
 **Threat.** PR text, code and comments are written by people we don't trust, and the agent reads all of it.
 A prompt injection could make it read secrets (`~/.config/gh`, `~/.ssh`, `.env` files, cloud credentials).
 It could then leak them through a network tool, or hide them in a review comment the user posts without reading closely.
 We assume the injection will sometimes work, so the defences below limit what the agent *can do*. The prompt alone is not a defence.
 
+How it's done is in `ai-assistant`'s `adapter/claude_code/`: `command.rs` holds the options, settings and
+environment in one place, with tests; `mod.rs` checks and runs `claude`; `tests.rs` drives a fake `claude`.
+
+**Which `claude`.** revu runs `claude -p` and first checks its `--help` for every option the lock-down needs
+(`--restricted`, `--tools`, `--strict-mcp-config`, `--permission-mode` with `dontAsk`, `--max-budget-usd`,
+`--disable-slash-commands`). A `claude` lacking one is refused, with its version and what to update; there is
+no second, weaker setup.
+
 **What the agent can read.**
-- `Read`, `Grep` and `Glob` work only inside the working directory (the checkout or the scratch dir).
-  Everything else is blocked with deny rules in a settings file that revu generates for each session.
-- Deny rules always win over allow rules. So if "only this directory" can't be expressed directly, revu also denies the known secret locations by name:
-  `~/.ssh`, `~/.config/gh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.kube`, `~/.netrc`, `~/.git-credentials`, and `**/.env*` inside the checkout.
-  Where the platform supports it, revu adds OS-level sandboxing as well.
-- A test starts a session and checks that these paths are refused.
+- Its tools are `Read`, `Grep` and `Glob` (`--tools`), and `--restricted` confines them to the working
+  directory: a fresh folder only the user can open (0700), holding only the files revu wrote, removed when revu
+  exits. A follow-up turn runs in its session's folder, where `claude --resume` finds it.
+- Deny rules always win over allow rules. So, though `--restricted` already keeps reads in the folder, the settings
+  revu passes (`--settings`) also deny the known secret locations by name:
+  `~/.ssh`, `~/.config/gh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.kube`, `~/.netrc`, `~/.git-credentials`
+  (and, with checkouts in 4e, `**/.env*` inside the checkout). The same settings turn off every hook.
+- `--permission-mode dontAsk`: nobody is there to approve anything, so whatever would need approval is refused.
+- revu checks what `claude` reports: the session's first event must list no tool but those three and the `dontAsk`
+  mode, and a use of any other tool stops the turn. Both kill the process.
+- Where the platform supports it, revu may add OS-level sandboxing later.
 
 **What the agent can run: nothing.**
 - The agent gets **no Bash**. A git allowlist that blocks dangerous options one by one can be bypassed:
@@ -274,12 +287,19 @@ We assume the injection will sometimes work, so the defences below limit what th
 - So nothing that builds or runs project code (`cargo`, `npm`, `make`, test runners, build scripts) can run either.
 - **`gh` is not available to the agent.** It would give it the user's GitHub identity and a way to post.
   revu fetches PR data itself and passes it in the prompt, or writes it to the scratch dir.
-- `Edit`, `Write`, `WebFetch` and `WebSearch` are disallowed, and no MCP servers are loaded. Without a network tool, the agent has no direct way to leak data.
+- `Edit`, `Write`, `WebFetch` and `WebSearch` are disallowed, and no MCP servers are loaded (`--strict-mcp-config`,
+  `--no-chrome`, `--disable-slash-commands`). Without a network tool, the agent has no direct way to leak data.
 
 **Environment.**
-- The child starts from an empty environment plus an allowlist: `PATH`, `HOME`, `LANG`, `TERM`, and the variables Claude Code needs for its own sign-in.
-- `GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and every other credential are therefore absent.
-- The child gets a time limit and a turn limit.
+- The child starts from an empty environment plus an allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, the locale,
+  the temporary folder (and their Windows names), what Claude Code needs to sign in to Anthropic
+  (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR`), and proxy settings.
+  revu adds `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
+- `GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and every other credential are therefore absent. Claude on
+  Bedrock, Vertex or Foundry would need its cloud credentials passed; that isn't supported yet.
+- Limits on each turn: spending (`--max-budget-usd`, $2 by default), time (15 minutes) and tool uses (100);
+  revu kills the process past either of the last two, and when the reviewer cancels.
+- The prompt goes on stdin, never on the command line, where other programs could read it.
 
 **Output.**
 - AI text always becomes an **editable draft** in the review composer, marked as AI-written. Nothing is ever posted automatically.

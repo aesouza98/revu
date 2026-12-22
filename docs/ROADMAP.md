@@ -102,9 +102,10 @@ Claude asks the owner first.
 - [x] 4a `ai-assistant` domain: `ReviewContext`, `Ask`, `PromptPolicy` (untrusted-data framing with a
       per-run random tag, text cleaned line by line, large diffs into files revu names), `AgentSession` +
       `AgentEvent`; ports `AssistReview` (in), `ReviewAgent` (out); `AssistantService`
-- [ ] 4b Claude Code adapter: `claude -p` locked down (`--restricted`, `--tools Read,Grep,Glob`,
-      `--strict-mcp-config`, `--permission-mode dontAsk`, deny rules, empty environment, time, turn and
-      spending limits), version check, prompt on stdin, stream-json events, cancel; tested with a fake `claude`
+- [x] 4b Claude Code adapter: `claude -p` locked down (`--restricted`, `--tools Read,Grep,Glob`,
+      `--strict-mcp-config`, `--permission-mode dontAsk`, deny rules, an environment of only what it needs,
+      spending, time and tool-use limits), its options checked first, prompt on stdin, stream-json events,
+      cancel; tested with a fake `claude`
 - [ ] 4c TUI: *Assistant* tab with streaming transcript, spinner, cancel; `app/context.rs` mapping
       (anti-corruption layer)
 - [ ] 4d "ask AI about this line" (`A` on the Files tab)
