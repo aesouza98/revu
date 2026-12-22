@@ -28,6 +28,8 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
                 && let Some(compose) = screen.open_window_mut()
             {
                 compose.paste(&text);
+            } else if let (Screen::Inbox, Some(open_box)) = (&app.screen, &mut app.inbox.open_box) {
+                open_box.paste(&text);
             }
             Vec::new()
         }
@@ -179,6 +181,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 Vec::new()
             }
         };
+    }
+    if matches!(app.screen, Screen::Inbox) && app.inbox.open_box.is_some() {
+        return inbox::on_open_box_key(app, key);
     }
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
         return inbox::on_sort_menu_key(app, key);
@@ -487,7 +492,7 @@ mod tests {
             [Effect::LoadInbox(InboxFilter::ReviewRequested)]
         );
         assert!(matches!(&app.screen, Screen::PullRequest(s) if s.id == id));
-        assert_eq!(press(&mut app, KeyCode::Char('o')), [Effect::OpenUrl(url)]);
+        assert_eq!(press(&mut app, KeyCode::Char('O')), [Effect::OpenUrl(url)]);
 
         // The list arriving doesn't take over; `q` goes back to it.
         update(

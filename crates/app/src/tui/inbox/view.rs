@@ -229,11 +229,11 @@ fn review_cell(decision: Option<ReviewDecision>) -> Cell<'static> {
 
 /// The keys in the status bar.
 pub const HINTS: &[(&str, &str)] = &[
-    ("j/k", "move"),
     ("Enter", "open"),
     ("Tab", "filter"),
     ("s", "sort"),
-    ("o", "open in browser"),
+    ("o", "go to PR"),
+    ("O", "browser"),
     ("r", "refresh"),
     ("?", "help"),
     ("q", "quit"),
@@ -249,7 +249,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("1 2 3 …", "jump to a filter by its number"),
     ("s", "sort by a column, or reverse it"),
     ("s, then Ctrl+S", "save the sort as your default"),
-    ("o", "open the pull request on GitHub"),
+    ("o", "open a pull request by name or link"),
+    ("O", "open the selected one on GitHub"),
     ("r", "refresh this filter"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit"),
@@ -345,7 +346,7 @@ mod tests {
             "✗ changes",
             "3h",
             "[draft] Spike: new cache",
-            "j/k move",
+            "o go to PR",
             "revu v0.1.0",
         ] {
             assert!(

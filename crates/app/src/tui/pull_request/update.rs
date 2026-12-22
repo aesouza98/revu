@@ -10,7 +10,7 @@ use crate::tui::update::PAGE;
 pub(crate) fn on_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effect> {
     match key.code {
         KeyCode::Char('r') => return screen.reload(),
-        KeyCode::Char('o') => return vec![Effect::OpenUrl(screen.url.clone())],
+        KeyCode::Char('O') => return vec![Effect::OpenUrl(screen.url.clone())],
         // A kept comment comes back as it was: text, questions and all.
         KeyCode::Char('C') => match &mut screen.compose {
             Some(compose) => compose.open = true,
@@ -82,10 +82,11 @@ mod tests {
     }
 
     #[test]
-    fn o_opens_the_open_pull_request() {
+    fn shift_o_opens_the_pull_request_in_the_browser() {
         let mut app = open_pr(&[7]);
+        assert_eq!(press(&mut app, KeyCode::Char('o')), [], "o is the list's");
         assert_eq!(
-            press(&mut app, KeyCode::Char('o')),
+            press(&mut app, KeyCode::Char('O')),
             [Effect::OpenUrl(
                 WebUrl::parse("https://github.com/o/r/pull/7", "github.com").unwrap()
             )]

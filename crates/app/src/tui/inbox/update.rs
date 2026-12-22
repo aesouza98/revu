@@ -8,6 +8,8 @@ use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::update::PAGE;
 
+use super::OpenBox;
+
 pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
     match key.code {
@@ -23,7 +25,8 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         KeyCode::Char(c @ '1'..='9') => return inbox.activate(c as usize - '1' as usize),
         KeyCode::Char('r') => return inbox.reload(),
         KeyCode::Char('s') => inbox.open_sort_menu(),
-        KeyCode::Char('o') => {
+        KeyCode::Char('o') => inbox.open_box = Some(OpenBox::new()),
+        KeyCode::Char('O') => {
             // `WebUrl` was checked where it entered: https on github.com only.
             return match inbox.active().selected_item() {
                 Some(pr) => vec![Effect::OpenUrl(pr.url.clone())],
@@ -169,11 +172,11 @@ mod tests {
     }
 
     #[test]
-    fn o_opens_the_selected_pull_request() {
+    fn shift_o_opens_the_selected_pull_request_in_the_browser() {
         let mut app = loaded_app(&[7, 8]);
         press(&mut app, KeyCode::Char('j'));
         assert_eq!(
-            press(&mut app, KeyCode::Char('o')),
+            press(&mut app, KeyCode::Char('O')),
             [Effect::OpenUrl(
                 WebUrl::parse("https://github.com/o/r/pull/8", "github.com").unwrap()
             )]
