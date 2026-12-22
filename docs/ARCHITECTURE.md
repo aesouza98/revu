@@ -269,6 +269,8 @@ We assume the injection will sometimes work, so the defences below limit what th
 **Prompt** (`PromptPolicy`, in the `ai-assistant` domain).
 - PR text goes through the same `plain` filter **before it enters the prompt**, not only before it is shown.
   Text of several lines (the description, diffs) is cleaned line by line, tabs as four spaces, so code keeps its lines.
+  The reviewer's own question is cleaned the same way: it sits outside the frame as the reviewer's words, and a
+  snippet pasted from the PR could carry hidden characters.
   Tag characters (U+E0000–E007F) are invisible on screen but readable by the model, so a hidden instruction
   would otherwise reach the agent while the user sees nothing. The filter lives in the kernel
   (`revu_kernel::text::plain`), so the AI crate can use it as well.

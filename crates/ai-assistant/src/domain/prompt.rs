@@ -238,7 +238,7 @@ fn file_line(file: &ContextFile) -> String {
 /// Untrusted text of several lines, cleaned line by line: `plain` drops
 /// line breaks, which code needs. Tabs become four spaces, as revu draws
 /// them.
-fn clean_lines(text: &str) -> String {
+pub(super) fn clean_lines(text: &str) -> String {
     text.split('\n')
         .map(|line| plain(&line.trim_end_matches('\r').replace('\t', "    ")))
         .collect::<Vec<_>>()
@@ -420,6 +420,12 @@ mod tests {
         assert!(prompt.user.ends_with(
             "The reviewer asks (this is the reviewer, not the pull request):\nIs the lock needed?"
         ));
+        // What a pasted snippet hides never reaches the prompt as the
+        // reviewer's words.
+        let pasted = Question::parse("Why\u{E0041}\u{202E} this?").unwrap();
+        let prompt_pasted =
+            PromptPolicy::first_turn(&context(vec![]), &Ask::Question(pasted), &nonce()).unwrap();
+        assert!(prompt_pasted.user.ends_with(":\nWhy this?"));
         let follow = PromptPolicy::follow_up(&question);
         assert!(!follow.user.contains("untrusted-pr-data"));
         assert!(follow.user.ends_with("Is the lock needed?"));

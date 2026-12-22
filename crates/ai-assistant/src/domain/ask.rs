@@ -2,6 +2,8 @@
 
 use thiserror::Error;
 
+use super::prompt::clean_lines;
+
 /// Longer than anyone types into a question box.
 pub const MAX_QUESTION_CHARS: usize = 4_000;
 
@@ -15,7 +17,13 @@ pub enum Ask {
     Question(Question),
 }
 
-/// A question the user typed: not empty, and not huge.
+/// A question the user typed: cleaned, not empty, and not huge.
+///
+/// It goes into the prompt outside the data frame, as the reviewer's own
+/// words, so it is cleaned like the pull request's text: a snippet pasted
+/// from the pull request could carry hidden characters, such as tag
+/// characters, that would otherwise reach the agent as the reviewer's
+/// instructions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question(String);
 
@@ -29,6 +37,7 @@ pub enum QuestionError {
 
 impl Question {
     pub fn parse(text: &str) -> Result<Self, QuestionError> {
+        let text = clean_lines(text);
         let text = text.trim();
         if text.is_empty() {
             return Err(QuestionError::Empty);
@@ -56,6 +65,18 @@ mod tests {
         assert_eq!(
             Question::parse(&"x".repeat(MAX_QUESTION_CHARS + 1)),
             Err(QuestionError::TooLong)
+        );
+    }
+
+    #[test]
+    fn a_question_is_cleaned_keeping_its_lines() {
+        // "A" as a tag character, a bidi override and a zero-width space.
+        let question = Question::parse("Is\u{E0041} this\u{202E} safe?\u{200B}\nline 2").unwrap();
+        assert_eq!(question.as_str(), "Is this safe?\nline 2");
+        // Nothing but hidden characters is nothing.
+        assert_eq!(
+            Question::parse("\u{E0041}\u{202E}"),
+            Err(QuestionError::Empty)
         );
     }
 }
