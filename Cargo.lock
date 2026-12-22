@@ -1993,6 +1993,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "revu-ai-assistant"
+version = "0.1.0"
+dependencies = [
+ "revu-kernel",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "revu-editor"
 version = "0.1.0"
 dependencies = [

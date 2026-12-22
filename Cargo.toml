@@ -6,6 +6,7 @@ members = [
     "crates/shared/editor",
     "crates/pull-requests",
     "crates/review",
+    "crates/ai-assistant",
     "crates/app",
 ]
 
@@ -22,6 +23,7 @@ revu-github = { path = "crates/shared/github" }
 revu-editor = { path = "crates/shared/editor" }
 revu-pull-requests = { path = "crates/pull-requests" }
 revu-review = { path = "crates/review" }
+revu-ai-assistant = { path = "crates/ai-assistant" }
 
 # third party
 anyhow = "1"

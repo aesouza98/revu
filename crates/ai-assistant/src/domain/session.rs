@@ -1,0 +1,284 @@
+//! A session with the agent: what was asked and answered, and whether it's
+//! working. It changes only by beginning a turn and by applying the agent's
+//! events, so the screen can't drift from what happened.
+
+use thiserror::Error;
+
+use super::ask::Ask;
+
+/// The agent's own id for a session, used to continue it. It comes from
+/// the agent's output and is passed back on its command line, so it is
+/// checked: letters, digits, `-` and `_`, at most 100, starting with a
+/// letter or digit (a leading `-` would be read as an option).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionId(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("a session id is 1 to 100 letters, digits, '-' or '_', starting with a letter or digit")]
+pub struct SessionIdError;
+
+impl SessionId {
+    pub fn parse(id: &str) -> Result<Self, SessionIdError> {
+        let valid = (1..=100).contains(&id.len())
+            && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if valid {
+            Ok(Self(id.to_owned()))
+        } else {
+            Err(SessionIdError)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What the agent reports while it runs, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentEvent {
+    /// The session it runs in: new, or the one continued.
+    Started(SessionId),
+    /// Text it wrote: untrusted, cleaned where it's drawn.
+    Text(String),
+    /// A tool it used, and on what, for the transcript.
+    ToolUse { tool: String, detail: String },
+    /// It finished the turn.
+    Finished {
+        turns: Option<u32>,
+        cost_usd: Option<f64>,
+    },
+    /// The turn failed, and why.
+    Failed(String),
+}
+
+/// One line of the transcript.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    /// What the reviewer asked, in revu's words or theirs.
+    You(String),
+    /// What the agent wrote.
+    Agent(String),
+    Tool {
+        tool: String,
+        detail: String,
+    },
+    Finished {
+        turns: Option<u32>,
+        cost_usd: Option<f64>,
+    },
+    Failed(String),
+    /// The reviewer stopped the turn.
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Idle,
+    Working,
+}
+
+/// A turn is already running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("The assistant is still working: wait, or Esc to stop it.")]
+pub struct Busy;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentSession {
+    transcript: Vec<Entry>,
+    status: Status,
+    session: Option<SessionId>,
+}
+
+impl Default for AgentSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AgentSession {
+    pub fn new() -> Self {
+        Self {
+            transcript: Vec::new(),
+            status: Status::Idle,
+            session: None,
+        }
+    }
+
+    pub fn transcript(&self) -> &[Entry] {
+        &self.transcript
+    }
+
+    pub fn status(&self) -> Status {
+        self.status
+    }
+
+    /// The session to continue, once the agent has started one.
+    pub fn session(&self) -> Option<&SessionId> {
+        self.session.as_ref()
+    }
+
+    /// Start a turn asking `ask`: one at a time. Returns the session to
+    /// continue, if there is one.
+    pub fn begin(&mut self, ask: &Ask) -> Result<Option<SessionId>, Busy> {
+        if self.status == Status::Working {
+            return Err(Busy);
+        }
+        self.transcript.push(Entry::You(match ask {
+            Ask::FullReview => "Review this pull request.".to_owned(),
+            Ask::Question(question) => question.as_str().to_owned(),
+        }));
+        self.status = Status::Working;
+        Ok(self.session.clone())
+    }
+
+    /// Take an event of the running turn. Events after the turn ended (a
+    /// cancelled turn's last words) are dropped.
+    pub fn apply(&mut self, event: AgentEvent) {
+        if self.status != Status::Working {
+            return;
+        }
+        match event {
+            AgentEvent::Started(id) => self.session = Some(id),
+            AgentEvent::Text(text) => self.transcript.push(Entry::Agent(text)),
+            AgentEvent::ToolUse { tool, detail } => {
+                self.transcript.push(Entry::Tool { tool, detail });
+            }
+            AgentEvent::Finished { turns, cost_usd } => {
+                self.transcript.push(Entry::Finished { turns, cost_usd });
+                self.status = Status::Idle;
+            }
+            AgentEvent::Failed(why) => {
+                self.transcript.push(Entry::Failed(why));
+                self.status = Status::Idle;
+            }
+        }
+    }
+
+    /// Stop the running turn, if there is one.
+    pub fn cancel(&mut self) {
+        if self.status == Status::Working {
+            self.transcript.push(Entry::Cancelled);
+            self.status = Status::Idle;
+        }
+    }
+
+    /// The turn's events stopped without saying how it ended: the agent
+    /// exited or the channel closed.
+    pub fn ended_unexpectedly(&mut self) {
+        if self.status == Status::Working {
+            self.transcript.push(Entry::Failed(
+                "The assistant stopped without finishing.".into(),
+            ));
+            self.status = Status::Idle;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Question;
+
+    fn id(s: &str) -> SessionId {
+        SessionId::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_turn_runs_from_ask_to_finish() {
+        let mut session = AgentSession::new();
+        assert_eq!(session.begin(&Ask::FullReview), Ok(None));
+        assert_eq!(session.status(), Status::Working);
+        session.apply(AgentEvent::Started(id("s-1")));
+        session.apply(AgentEvent::ToolUse {
+            tool: "Read".into(),
+            detail: "diff/0001.diff".into(),
+        });
+        session.apply(AgentEvent::Text("Looks fine.".into()));
+        session.apply(AgentEvent::Finished {
+            turns: Some(2),
+            cost_usd: Some(0.01),
+        });
+        assert_eq!(session.status(), Status::Idle);
+        assert_eq!(session.session(), Some(&id("s-1")));
+        assert_eq!(
+            session.transcript(),
+            [
+                Entry::You("Review this pull request.".into()),
+                Entry::Tool {
+                    tool: "Read".into(),
+                    detail: "diff/0001.diff".into()
+                },
+                Entry::Agent("Looks fine.".into()),
+                Entry::Finished {
+                    turns: Some(2),
+                    cost_usd: Some(0.01)
+                },
+            ]
+        );
+
+        // A follow-up continues that session.
+        let question = Question::parse("Why?").unwrap();
+        assert_eq!(session.begin(&Ask::Question(question)), Ok(Some(id("s-1"))));
+        assert_eq!(
+            session.transcript().last(),
+            Some(&Entry::You("Why?".into()))
+        );
+    }
+
+    #[test]
+    fn one_turn_at_a_time() {
+        let mut session = AgentSession::new();
+        session.begin(&Ask::FullReview).unwrap();
+        assert_eq!(session.begin(&Ask::FullReview), Err(Busy));
+        assert_eq!(session.transcript().len(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_turn_ignores_what_comes_after() {
+        let mut session = AgentSession::new();
+        session.begin(&Ask::FullReview).unwrap();
+        session.cancel();
+        session.apply(AgentEvent::Text("late".into()));
+        session.apply(AgentEvent::Started(id("late")));
+        assert_eq!(session.status(), Status::Idle);
+        assert_eq!(session.session(), None);
+        assert_eq!(session.transcript().last(), Some(&Entry::Cancelled));
+        session.cancel();
+        assert_eq!(session.transcript().len(), 2, "nothing to cancel twice");
+    }
+
+    #[test]
+    fn a_failure_or_a_silent_end_frees_the_session() {
+        let mut session = AgentSession::new();
+        session.begin(&Ask::FullReview).unwrap();
+        session.apply(AgentEvent::Failed("budget reached".into()));
+        assert_eq!(session.status(), Status::Idle);
+        session.begin(&Ask::FullReview).unwrap();
+        session.ended_unexpectedly();
+        assert_eq!(session.status(), Status::Idle);
+        assert!(matches!(
+            session.transcript().last(),
+            Some(Entry::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn a_session_id_is_checked() {
+        assert!(SessionId::parse("2f1c-aa_9").is_ok());
+        for bad in [
+            "",
+            "a b",
+            "--fork",
+            "-1",
+            "_a",
+            &"a".repeat(101),
+            "id;rm",
+            "ü",
+        ] {
+            assert_eq!(SessionId::parse(bad), Err(SessionIdError), "{bad:?}");
+        }
+    }
+}

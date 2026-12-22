@@ -1,0 +1,14 @@
+mod ask;
+mod context;
+mod error;
+mod prompt;
+mod session;
+
+pub use ask::{Ask, MAX_QUESTION_CHARS, Question, QuestionError};
+pub use context::{ContextFile, ReviewContext};
+pub use error::AssistError;
+pub use prompt::{
+    AgentTurn, MAX_INLINE_DIFF_BYTES, Nonce, NonceError, Prompt, PromptError, PromptPolicy,
+    ScratchFile,
+};
+pub use session::{AgentEvent, AgentSession, Busy, Entry, SessionId, SessionIdError, Status};
