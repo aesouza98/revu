@@ -42,6 +42,23 @@ With revu running, `o` on the PR list does the same: type the name or paste the 
 
 `R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
 
+## Releases
+
+Each release has `revu-<tag>-x86_64-unknown-linux-gnu.tar.gz`, `revu-<tag>-x86_64-pc-windows-msvc.zip`
+and `SHA256SUMS`. On macOS, build from source.
+
+To cut one, set `version` under `[workspace.package]` in `Cargo.toml`, then:
+
+```sh
+cargo check                  # updates Cargo.lock
+git add Cargo.toml Cargo.lock
+git commit -m "Release 0.2.0"
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+The workflow fails if the tag and the version differ.
+
 ## Configuration (optional)
 
 `revu` runs without a config file. To add a *Favourites* tab, the first one, with the open pull requests
