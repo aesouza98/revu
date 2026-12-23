@@ -124,10 +124,14 @@ fn short_label(filter: InboxFilter) -> &'static str {
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
     let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
+    let mut label = tab.filter.label().to_owned();
+    if !app.inbox.auto_refresh {
+        label.push_str(" · auto-refresh paused");
+    }
     let title = if refreshing {
-        format!(" {} {} refreshing ", tab.filter.label(), spinner(app))
+        format!(" {label} {} refreshing ", spinner(app))
     } else {
-        format!(" {} ", tab.filter.label())
+        format!(" {label} ")
     };
     let mut block = Block::bordered()
         .title(title)
@@ -327,6 +331,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("r", "refresh this filter"),
+    ("p", "pause or resume the auto-refresh"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
 ];
@@ -808,5 +813,17 @@ mod tests {
         hostile::assert_safe(&render_buffer(&app), &["«se»"]);
         let screen = render(&app);
         assert!(screen.contains("matches “«se»"), "{screen}");
+    }
+
+    #[test]
+    fn a_paused_list_says_so_in_its_title() {
+        let mut app = three();
+        assert!(!render(&app).contains("auto-refresh paused"));
+        app.inbox.auto_refresh = false;
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · auto-refresh paused"),
+            "{screen}"
+        );
     }
 }

@@ -41,9 +41,6 @@ use msg::Msg;
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);
 
-/// How often the PR list refreshes its active tab on its own.
-const REFRESH: Duration = Duration::from_secs(30);
-
 /// A draw slower than one frame at 60 Hz is logged at debug level
 /// (`REVU_LOG=debug`), with the screen it was on.
 const SLOW_DRAW: Duration = Duration::from_millis(16);
@@ -54,6 +51,7 @@ pub async fn run(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
+    auto_refresh: bool,
 ) -> anyhow::Result<()> {
     let mut terminal = ratatui::init();
     // A paste arrives as one event of text, so a pasted line break can't
@@ -69,7 +67,7 @@ pub async fn run(
     if let Err(error) = execute!(stdout(), EnableBracketedPaste) {
         tracing::warn!(%error, "could not turn on bracketed paste");
     }
-    let result = event_loop(&mut terminal, services, pull_request, sort).await;
+    let result = event_loop(&mut terminal, services, pull_request, sort, auto_refresh).await;
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
@@ -80,9 +78,12 @@ async fn event_loop(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
+    auto_refresh: bool,
 ) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut app = App::with_filters(services.inbox.filters()).with_sort(sort);
+    let mut app = App::with_filters(services.inbox.filters())
+        .with_sort(sort)
+        .with_auto_refresh(auto_refresh);
     let runner = EffectRunner::new(services, tx);
     if let Some((id, url)) = pull_request {
         runner.run_all(app.open(id, url));
@@ -91,7 +92,8 @@ async fn event_loop(
 
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(TICK);
-    let mut refresh = tokio::time::interval_at(tokio::time::Instant::now() + REFRESH, REFRESH);
+    let mut refresh =
+        tokio::time::interval_at(tokio::time::Instant::now() + inbox::REFRESH, inbox::REFRESH);
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !app.should_quit {
         let started = Instant::now();

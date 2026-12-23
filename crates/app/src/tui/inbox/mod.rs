@@ -32,6 +32,9 @@ pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
 /// go back can still show the list as it was.
 pub const CATCH_UP: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// How often the PR list refreshes its active tab on its own.
+pub const REFRESH: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The inbox: one tab per filter.
 #[derive(Debug)]
 pub struct Inbox {
@@ -45,6 +48,8 @@ pub struct Inbox {
     pub open_box: Option<OpenBox>,
     /// Narrows every tab, until it's cleared.
     pub search: Option<Search>,
+    /// Whether the list refreshes on its own.
+    pub auto_refresh: bool,
     /// Something may have changed on GitHub since the tabs loaded (a
     /// review, comment or reply was posted): they refresh when the list is
     /// shown again.
@@ -84,6 +89,7 @@ impl Inbox {
             sort_menu: None,
             open_box: None,
             search: None,
+            auto_refresh: true,
             stale: false,
             catch_up: 0,
         }
