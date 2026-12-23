@@ -15,7 +15,7 @@ pub fn init() -> Result<PathBuf, String> {
         .ok_or("no cache directory for this user")?
         .join("revu");
     let (path, file) = open_log(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-    let filter = EnvFilter::try_from_env("REVU_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
+    let filter = filter(std::env::var("REVU_LOG").ok().as_deref());
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(Mutex::new(file))
@@ -23,6 +23,32 @@ pub fn init() -> Result<PathBuf, String> {
         .try_init()
         .map_err(|error| error.to_string())?;
     Ok(path)
+}
+
+/// The filter for `REVU_LOG`'s value (`info` without one): see
+/// [`directives`]. A value that isn't a filter falls back to `info`.
+fn filter(value: Option<&str>) -> EnvFilter {
+    EnvFilter::try_new(directives(value)).unwrap_or_else(|_| EnvFilter::new(directives(None)))
+}
+
+/// A bare level, such as `debug`, is for revu's own code: libraries (the
+/// HTTP client, HTTP/2, the connection pool) stay at warnings, or quieter,
+/// as their debug output buries revu's (about 6 lines of theirs for every
+/// one of revu's). `revu` covers every revu crate, as targets match by
+/// prefix (`revu_github::client`). Any other value is a full filter, used as
+/// written: `debug,h2=debug` for everything.
+fn directives(value: Option<&str>) -> String {
+    let value = value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("info");
+    let level = value.to_ascii_lowercase();
+    let libraries = match level.as_str() {
+        "off" | "error" => level.as_str(),
+        "warn" | "info" | "debug" | "trace" => "warn",
+        _ => return value.to_owned(),
+    };
+    format!("{libraries},revu={level}")
 }
 
 /// The log names private repositories and quotes GitHub errors, so on Unix
@@ -82,6 +108,77 @@ mod tests {
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&path), 0o600);
+    }
+
+    #[test]
+    fn a_bare_level_is_for_revus_own_code() {
+        assert_eq!(directives(Some("debug")), "warn,revu=debug");
+        assert_eq!(directives(Some(" TRACE ")), "warn,revu=trace");
+        assert_eq!(directives(None), "warn,revu=info");
+        assert_eq!(directives(Some("")), "warn,revu=info");
+        // Quieter than warnings: libraries too.
+        assert_eq!(directives(Some("error")), "error,revu=error");
+        assert_eq!(directives(Some("off")), "off,revu=off");
+        // A full filter is used as written.
+        assert_eq!(directives(Some("debug,h2=debug")), "debug,h2=debug");
+        assert_eq!(directives(Some("revu_github=trace")), "revu_github=trace");
+    }
+
+    /// The lines `filter` lets through, of a debug and a warning line from
+    /// one of revu's crates and from a library.
+    fn kept(value: Option<&str>) -> String {
+        use std::sync::Arc;
+        let out = Arc::new(Mutex::new(Vec::new()));
+        let writer = {
+            let out = out.clone();
+            move || Sink(out.clone())
+        };
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(filter(value))
+            .with_writer(writer)
+            .with_ansi(false)
+            .without_time()
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "revu_github::client", "revu debug");
+            tracing::warn!(target: "revu_github::client", "revu warn");
+            tracing::debug!(target: "h2::codec::framed_write", "library debug");
+            tracing::warn!(target: "h2::codec::framed_write", "library warn");
+        });
+        let bytes = out.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    struct Sink(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn debug_shows_revus_lines_and_only_the_libraries_warnings() {
+        let debug = kept(Some("debug"));
+        assert!(
+            debug.contains("revu debug") && debug.contains("revu warn"),
+            "{debug}"
+        );
+        assert!(debug.contains("library warn"), "{debug}");
+        assert!(!debug.contains("library debug"), "{debug}");
+        // Asked for in full, the libraries' debug lines are there.
+        let everything = kept(Some("debug,h2=debug"));
+        assert!(everything.contains("library debug"), "{everything}");
+        // By default: info for revu, warnings for all.
+        let default = kept(None);
+        assert!(
+            !default.contains("revu debug") && default.contains("library warn"),
+            "{default}"
+        );
     }
 
     #[test]
