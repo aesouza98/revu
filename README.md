@@ -39,7 +39,7 @@ cargo run --release -- https://github.com/owner/repo/pull/123
 
 With revu running, `o` on the PR list does the same: type the name or paste the link, then `Enter`.
 `O` opens the selected pull request on GitHub.
-The PR list refreshes its active tab on its own every 30 seconds while it is on screen; `r` still refreshes at once.
+The PR list refreshes its active tab on its own every 30 seconds while it is on screen; `r` still refreshes at once. `p` pauses and resumes that refresh.
 
 ## Configuration (optional)
 
@@ -65,7 +65,10 @@ The PR list starts sorted by age, youngest first. To start with another sort, pi
 [pr_list]
 sort = "review"       # pull-request, title, author, changes, ci, review or age
 order = "descending"  # optional: ascending if left out
+auto_refresh = true   # false: start without the refresh on its own
 ```
+
+`auto_refresh = false` starts revu without the 30-second refresh; `p` turns it on for the session.
 
 Saving changes only those two lines: your comments, layout and other sections stay as you wrote them.
 
