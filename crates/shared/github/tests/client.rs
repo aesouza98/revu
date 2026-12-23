@@ -64,6 +64,64 @@ async fn a_post_sends_its_body_as_json_and_reads_the_answer() {
     assert_eq!(answer, json!({ "id": 7 }));
 }
 
+#[tokio::test]
+async fn a_put_and_a_patch_send_their_body_and_read_the_answer() {
+    let (server, client) = github().await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/api/pulls/7/merge"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .and(body_json(json!({ "merge_method": "squash" })))
+        .respond_with(ok(json!({ "merged": true })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/repos/acme/api/pulls/7"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .and(body_json(json!({ "state": "closed" })))
+        .respond_with(ok(json!({ "state": "closed" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let merged: Value = client
+        .put(
+            "/repos/acme/api/pulls/7/merge",
+            &json!({ "merge_method": "squash" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(merged, json!({ "merged": true }));
+    let closed: Value = client
+        .patch("/repos/acme/api/pulls/7", &json!({ "state": "closed" }))
+        .await
+        .unwrap();
+    assert_eq!(closed, json!({ "state": "closed" }));
+}
+
+#[tokio::test]
+async fn a_put_refused_with_405_is_a_refusal_not_an_unknown_outcome() {
+    let (server, client) = github().await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/api/pulls/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(405)
+                .set_body_json(json!({ "message": "Pull Request is not mergeable" })),
+        )
+        .mount(&server)
+        .await;
+
+    let error = client
+        .put::<_, Value>("/repos/acme/api/pulls/7/merge", &json!({}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, GithubError::Http { status: 405, message } if message == "Pull Request is not mergeable"),
+        "{error:?}"
+    );
+    assert!(!error.outcome_unknown());
+}
+
 /// Whether an error is the one expected.
 type Expected = fn(&GithubError) -> bool;
 
