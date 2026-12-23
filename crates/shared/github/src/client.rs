@@ -54,9 +54,10 @@ impl GithubClient {
 
     /// A client for a fake GitHub that a test runs on this machine, such
     /// as a `wiremock` server: plain http, to `127.0.0.1` or `localhost`
-    /// with a port, and nowhere else, never through a proxy. Only with the `test-server` feature,
-    /// which only tests turn on (as a dev-dependency feature, it never
-    /// reaches the `revu` binary; CI checks that).
+    /// with a port, and nowhere else, never through a proxy. Only with
+    /// the `test-server` feature, which only tests turn on (as a
+    /// dev-dependency feature, it never reaches the `revu` binary; CI
+    /// checks that).
     #[cfg(feature = "test-server")]
     pub fn for_test_server(
         token: &SecretString,
