@@ -25,6 +25,10 @@ pub struct DiffSearch {
     origin: Place,
     /// Every line with the text, in order.
     matches: Vec<Place>,
+    /// Every diff line as searched (drawn, then folded), with its place:
+    /// made on the first search, not on every key, as that is slow on a
+    /// large diff. `None` until then, and after a refresh.
+    lines: Option<Vec<(Place, String)>>,
     /// The last `n` or `N` went around an end.
     wrapped: bool,
 }
@@ -69,9 +73,9 @@ impl PullRequestScreen {
         self.diff_search().is_some_and(|s| s.search.editing)
     }
 
-    /// The lines with `needle`, in every file, in order.
-    fn lines_with(&self, needle: &Needle) -> Vec<Place> {
-        let mut found = Vec::new();
+    /// Every diff line, in every file, in order, as searched.
+    fn searched_lines(&self) -> Vec<(Place, String)> {
+        let mut lines = Vec::new();
         for (f, file) in self.changed_files().iter().enumerate() {
             let FileDiff::Parsed(patch) = &file.diff else {
                 continue;
@@ -81,14 +85,19 @@ impl PullRequestScreen {
             for hunk in &patch.hunks {
                 at += 1;
                 for line in &hunk.lines {
-                    if needle.is_in(&drawn(&line.text)) {
-                        found.push((f, at));
-                    }
+                    lines.push(((f, at), Needle::fold(&drawn(&line.text))));
                     at += 1;
                 }
             }
         }
-        found
+        lines
+    }
+
+    /// The diff changed: its lines are folded again on the next search.
+    pub(crate) fn forget_searched_lines(&mut self) {
+        if let Some(search) = &mut self.files.search {
+            search.lines = None;
+        }
     }
 
     fn place(&self) -> Place {
@@ -109,9 +118,21 @@ impl PullRequestScreen {
             }
             return;
         };
-        let matches = self.lines_with(&needle);
+        let lines = match self.diff_search().and_then(|s| s.lines.as_ref()) {
+            Some(_) => None,
+            None => Some(self.searched_lines()),
+        };
         if let Some(search) = &mut self.files.search {
-            search.matches = matches;
+            if lines.is_some() {
+                search.lines = lines;
+            }
+            search.matches = search
+                .lines
+                .iter()
+                .flatten()
+                .filter(|(_, text)| needle.is_in_folded(text))
+                .map(|&(place, _)| place)
+                .collect();
             search.wrapped = false;
         }
     }
@@ -146,6 +167,7 @@ impl PullRequestScreen {
                     search: Search::new(),
                     origin,
                     matches: Vec::new(),
+                    lines: None,
                     wrapped: false,
                 });
             }

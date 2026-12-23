@@ -149,6 +149,7 @@ impl PullRequestScreen {
                 }
                 self.files.cursor = self.files.cursor.min(self.diff_rows().saturating_sub(1));
                 // A search finds what the new diff has.
+                self.forget_searched_lines();
                 self.find_again();
                 self.load = LoadState::Loaded;
                 None
