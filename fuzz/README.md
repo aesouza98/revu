@@ -1,0 +1,35 @@
+# Fuzzing
+
+Fuzz targets for the parsers of text that other people write. Each one
+passes when the parser returns a value or an error, never a panic, within
+the time limit, and the value keeps the promises noted in the target.
+
+| Target | Parses | Written by |
+|---|---|---|
+| `patch` | a file's diff (`Patch::parse`, `FileDiff::from_patch`) | the pull request's author |
+| `pull_request_ref` | `owner/name#number` | whoever types it, or a link |
+| `web_url` | a link before it reaches the browser (`WebUrl::parse`) | GitHub data, from other people |
+
+This is its own Cargo workspace, so the app's builds, MSRV and checks never
+see it.
+
+## Running
+
+Needs the nightly toolchain and `cargo-fuzz`:
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install cargo-fuzz --locked
+```
+
+From the repository's root:
+
+```sh
+cargo +nightly fuzz run patch -- -max_total_time=300 -timeout=2
+```
+
+`fuzz/corpus/` keeps the inputs found so far and `fuzz/artifacts/` the
+ones that failed; neither is committed. A failure is reproduced with
+`cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>`, then
+fixed with a regular unit test beside the parser, so it stays fixed
+without the fuzzer.
