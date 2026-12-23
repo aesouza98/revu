@@ -540,6 +540,36 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_from_the_last_run_narrows_the_first_load() {
+        let saved = RepoFilter::Hidden(BTreeSet::from([repo("acme/web")]));
+        let mut app = App::new().with_repos(saved.clone());
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![
+                    pr_in("acme/api", 1),
+                    pr_in("acme/api", 2),
+                    pr_in("acme/web", 3),
+                    pr_in("zeta/cli", 4),
+                ])),
+            },
+        );
+        assert_eq!(app.inbox.repos, saved);
+        assert_eq!(numbers(&app), [1, 2, 4]);
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(
+            menu(&app).entries,
+            [
+                (repo("acme/api"), 2),
+                (repo("acme/web"), 1),
+                (repo("zeta/cli"), 1),
+            ]
+        );
+    }
+
+    #[test]
     fn the_menu_lists_each_repository_with_its_count_and_state() {
         let mut app = repos_app();
         press(&mut app, KeyCode::Char('f'));

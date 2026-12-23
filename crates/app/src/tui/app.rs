@@ -7,7 +7,7 @@ use revu_pull_requests::domain::{InboxFilter, InboxSort, Picked};
 use revu_review::domain::ReviewDraft;
 
 use super::change::ChangeBox;
-use super::inbox::Inbox;
+use super::inbox::{Inbox, RepoFilter};
 use super::msg::Effect;
 use super::pull_request::PullRequestScreen;
 
@@ -80,6 +80,11 @@ impl App {
     /// The PR list refreshes on its own only if `on`, until `p` changes it.
     pub fn with_auto_refresh(mut self, on: bool) -> Self {
         self.inbox.auto_refresh = on;
+        self
+    }
+
+    pub fn with_repos(mut self, repos: RepoFilter) -> Self {
+        self.inbox.repos = repos;
         self
     }
 

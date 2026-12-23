@@ -164,7 +164,7 @@ Rules:
 - **Recent filter:** a pull request is recent when it was updated in the last 14 days (`inbox::is_recent`); the list applies it to every tab on `R`, without fetching.
 - **Draft change:** a pull request is marked ready or a draft only if it is open and yours, or picked on *My repos*; `ChangeOptions::toggle_draft` is the only way to build a `DraftChange`.
 - **Merge and close:** a pull request is merged or closed only if it is open and yours, or picked on *My repos*. `ChangeOptions::merge` and `close` are the only way to build a `Merge` or a `Close`; a `Merge` carries the head commit read before it, so a later push is never merged.
-- **Repo filter:** `f` on the PR list picks the repositories every tab shows (`inbox::RepoFilter`); the list applies it to every tab without fetching, and it lasts only for the session.
+- **Repo filter:** `f` on the PR list picks the repositories every tab shows (`inbox::RepoFilter`); the list applies it to every tab without fetching, saved on quit to `state.toml` next to the config file (`state.rs`), read at start; a mistake in that file is logged and ignored.
 - **Favourites:** repositories and organizations from the config file, at most 100, each once.
 - **Patch / DiffLine:** a parsed unified diff, with old and new line numbers for
   each line. `DiffLine::anchor()` gives the GitHub `(path, line, side)`

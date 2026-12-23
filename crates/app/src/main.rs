@@ -7,6 +7,7 @@ mod bootstrap;
 mod cli;
 mod config;
 mod logging;
+mod state;
 mod target;
 mod tui;
 
@@ -49,6 +50,10 @@ CONFIG:
 
     A mistake in the file stops revu and says where.
 
+STATE:
+    The repositories the PR list hides or shows (f) are saved when revu
+    quits, in state.toml next to the config file.
+
 LOGS:
     Written to the user cache directory (revu/revu.log).
     Set REVU_LOG (e.g. REVU_LOG=debug) to change the level of revu's own
@@ -83,6 +88,14 @@ async fn main() -> anyhow::Result<()> {
     let config = config::load()?;
     let sort = config.sort;
     let auto_refresh = config.auto_refresh;
+    let repos = state::load();
     let services = bootstrap::wire(config).await?;
-    tui::run(services, pull_request, sort, auto_refresh).await
+    let shown = tui::run(services, pull_request, sort, auto_refresh, repos.clone()).await?;
+    if shown != repos
+        && let Err(error) = state::save(&shown)
+    {
+        tracing::warn!("the repository filter was not saved: {error:#}");
+        eprintln!("revu: the repository filter was not saved ({error:#})");
+    }
+    Ok(())
 }

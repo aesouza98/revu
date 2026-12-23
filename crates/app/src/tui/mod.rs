@@ -39,6 +39,8 @@ use app::App;
 use effects::EffectRunner;
 use msg::Msg;
 
+pub use inbox::RepoFilter;
+
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);
 
@@ -47,13 +49,15 @@ const TICK: Duration = Duration::from_millis(120);
 const SLOW_DRAW: Duration = Duration::from_millis(16);
 
 /// Run the UI until the user quits. It starts on `pull_request` if given,
-/// with the list loading behind it, else on the list.
+/// with the list loading behind it, else on the list. Returns the repository
+/// filter the user quit with.
 pub async fn run(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
     auto_refresh: bool,
-) -> anyhow::Result<()> {
+    repos: RepoFilter,
+) -> anyhow::Result<RepoFilter> {
     let mut terminal = ratatui::init();
     // A paste arrives as one event of text, so a pasted line break can't
     // act as Enter, nor pasted letters as keys. Turned off again on the way
@@ -68,7 +72,15 @@ pub async fn run(
     if let Err(error) = execute!(stdout(), EnableBracketedPaste) {
         tracing::warn!(%error, "could not turn on bracketed paste");
     }
-    let result = event_loop(&mut terminal, services, pull_request, sort, auto_refresh).await;
+    let result = event_loop(
+        &mut terminal,
+        services,
+        pull_request,
+        sort,
+        auto_refresh,
+        repos,
+    )
+    .await;
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
@@ -80,11 +92,13 @@ async fn event_loop(
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
     auto_refresh: bool,
-) -> anyhow::Result<()> {
+    repos: RepoFilter,
+) -> anyhow::Result<RepoFilter> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut app = App::with_filters(services.inbox.filters())
         .with_sort(sort)
-        .with_auto_refresh(auto_refresh);
+        .with_auto_refresh(auto_refresh)
+        .with_repos(repos);
     let runner = EffectRunner::new(services, tx);
     if let Some((id, url)) = pull_request {
         runner.run_all(app.open(id, url));
@@ -114,7 +128,7 @@ async fn event_loop(
             runner.run_all(update::update(&mut app, msg));
         }
     }
-    Ok(())
+    Ok(app.inbox.repos)
 }
 
 fn log_slow_draw(app: &App, started: Instant) {

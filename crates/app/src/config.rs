@@ -76,14 +76,14 @@ fn read(path: &Path) -> anyhow::Result<Config> {
 }
 
 /// The file's text; `None` if there is no file.
-fn read_text(path: &Path) -> anyhow::Result<Option<String>> {
+pub(crate) fn read_text(path: &Path) -> anyhow::Result<Option<String>> {
     let size = match fs::metadata(path) {
         Ok(meta) => meta.len(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     if size > MAX_BYTES {
-        bail!("{size} bytes: a config file is at most {MAX_BYTES}");
+        bail!("{size} bytes: a file is at most {MAX_BYTES}");
     }
     Ok(Some(fs::read_to_string(path)?))
 }
@@ -112,7 +112,7 @@ pub fn save_sort_to(path: &Path, sort: InboxSort) -> anyhow::Result<PathBuf> {
 /// The file `path` links to, if it is a link; else `path` itself, also when
 /// there is nothing there yet. A link to a missing file is refused rather
 /// than replaced.
-fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
+pub(crate) fn resolve(path: &Path) -> anyhow::Result<PathBuf> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => match fs::canonicalize(path) {
             Ok(target) => Ok(target),
@@ -143,14 +143,21 @@ fn write_sort(path: &Path, sort: InboxSort) -> anyhow::Result<()> {
     set(section, "order", direction_key(sort.direction));
     let new = doc.to_string();
     debug_assert_eq!(parse(&new)?.sort, sort);
+    replace_file(path, &new)
+}
 
+/// Replace the file at `path` with `text`, creating it and its directory if
+/// needed. The text goes to a temporary file in the same directory first, so
+/// a crash can't leave half a file; the file's permissions are kept.
+pub(crate) fn replace_file(path: &Path, text: &str) -> anyhow::Result<()> {
     let dir = path.parent().context("no parent directory")?;
     fs::create_dir_all(dir)?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(new.as_bytes())?;
-    if old.is_some() {
-        file.as_file()
-            .set_permissions(fs::metadata(path)?.permissions())?;
+    file.write_all(text.as_bytes())?;
+    match fs::metadata(path) {
+        Ok(meta) => file.as_file().set_permissions(meta.permissions())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
     file.as_file().sync_all()?;
     file.persist(path)?;
@@ -383,7 +390,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(&path, "#".repeat(MAX_BYTES as usize + 1)).unwrap();
         let message = format!("{:#}", load_from(&path).unwrap_err());
-        assert!(message.contains("a config file is at most"), "{message}");
+        assert!(message.contains("a file is at most"), "{message}");
     }
 
     #[test]
