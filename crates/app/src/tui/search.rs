@@ -228,10 +228,19 @@ impl Needle {
             let start = from + at;
             let end = start + self.0.len();
             // `starts` maps each folded byte back to the character it came
-            // from, so a match covers whole characters of `shown`.
-            let to = starts.get(end).copied().unwrap_or(shown.len());
+            // from, so a match covers whole characters of `shown`: up to
+            // the end of the one its last byte came from, even when the
+            // match ends inside what that character lowered to ('İ' is
+            // "i̇": a search for "i" marks the whole 'İ').
+            let last = starts[end - 1];
+            let to = last + shown[last..].chars().next().map_or(0, char::len_utf8);
             found.push(starts[start]..to);
+            // Go on after that character: a match starting inside it would
+            // overlap this one.
             from = end;
+            while from < folded.len() && starts[from] < to {
+                from += 1;
+            }
         }
         found
     }
@@ -310,6 +319,75 @@ mod tests {
         }
         let whole = Needle::new("i̇stanbul").unwrap();
         assert_eq!(&shown[whole.find_in(shown)[0].clone()], "İstanbul");
+    }
+
+    #[test]
+    fn a_match_ending_inside_a_character_marks_all_of_it() {
+        // 'İ' lowers to "i̇": "i" matches its first part only. The mark
+        // still covers the whole 'İ', not nothing.
+        let marks = |needle: &Needle, shown: &'static str| -> Vec<&'static str> {
+            needle
+                .find_in(shown)
+                .into_iter()
+                .map(|r| &shown[r])
+                .collect()
+        };
+        let needle = Needle::new("i").unwrap();
+        assert_eq!(marks(&needle, "İstanbul"), ["İ"]);
+        assert_eq!(needle.find_in("İİ"), [0..2, 2..4]);
+        assert_eq!(needle.find_in("xİi"), [1..3, 3..4]);
+        // A match starting inside a character already marked is skipped,
+        // so the marks stay in order and apart.
+        let across = Needle::new("i̇i").unwrap();
+        assert_eq!(marks(&across, "İİİ"), ["İİ"]);
+        let line = marked("aİb".to_owned(), Some(&needle), Style::new());
+        let texts: Vec<&str> = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(texts, ["a", "İ", "b"]);
+    }
+
+    /// A small pseudo-random generator, so the test is the same every run.
+    fn pick(seed: &mut u64, n: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed % n as u64) as usize
+    }
+
+    #[test]
+    fn marks_are_whole_characters_in_order_and_apart() {
+        // Characters whose lower case is longer ('İ'), shorter (the Kelvin
+        // sign), different ('ẞ', 'Σ') or the same, and a combining dot.
+        let alphabet = [
+            'İ', 'i', '\u{307}', 'a', 'A', 'ß', 'ẞ', 'Σ', 'σ', '\u{212A}', 'k', ' ',
+        ];
+        let mut seed = 0x2545_F491_4F6C_DD1D;
+        for _ in 0..20_000 {
+            let len = 1 + pick(&mut seed, 12);
+            let shown: String = (0..len)
+                .map(|_| alphabet[pick(&mut seed, alphabet.len())])
+                .collect();
+            let len = 1 + pick(&mut seed, 3);
+            let text: String = (0..len)
+                .map(|_| alphabet[pick(&mut seed, alphabet.len())])
+                .collect();
+            let Some(needle) = Needle::new(&text) else {
+                continue;
+            };
+            let found = needle.find_in(&shown);
+            let mut after = 0;
+            for range in &found {
+                let case = format!("{text:?} in {shown:?}: {found:?}");
+                assert!(range.start >= after && range.start < range.end, "{case}");
+                assert!(shown.is_char_boundary(range.start), "{case}");
+                assert!(shown.is_char_boundary(range.end), "{case}");
+                after = range.end;
+            }
+            assert_eq!(
+                needle.is_in(&shown),
+                !found.is_empty(),
+                "{text:?} in {shown:?}"
+            );
+        }
     }
 
     #[test]
