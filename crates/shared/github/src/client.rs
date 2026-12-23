@@ -49,12 +49,12 @@ impl GithubClient {
         if !base_url.starts_with("https://") || base_url.len() == "https://".len() {
             return Err(GithubError::InsecureUrl(base_url));
         }
-        Self::build(token, base_url, true)
+        Self::build(token, base_url, false)
     }
 
     /// A client for a fake GitHub that a test runs on this machine, such
     /// as a `wiremock` server: plain http, to `127.0.0.1` or `localhost`
-    /// with a port, and nowhere else. Only with the `test-server` feature,
+    /// with a port, and nowhere else, never through a proxy. Only with the `test-server` feature,
     /// which only tests turn on (as a dev-dependency feature, it never
     /// reaches the `revu` binary; CI checks that).
     #[cfg(feature = "test-server")]
@@ -76,14 +76,12 @@ impl GithubClient {
         if !local {
             return Err(GithubError::ForeignUrl(base_url));
         }
-        Self::build(token, base_url, false)
+        Self::build(token, base_url, true)
     }
 
-    fn build(
-        token: &SecretString,
-        base_url: String,
-        https_only: bool,
-    ) -> Result<Self, GithubError> {
+    /// `local`: the test server on this machine (plain http, no proxy);
+    /// otherwise GitHub (https only, the system's proxy if set).
+    fn build(token: &SecretString, base_url: String, local: bool) -> Result<Self, GithubError> {
         // The only place the token is exposed: straight into a header that is
         // itself marked sensitive (redacted from Debug output).
         let bearer = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
@@ -101,13 +99,19 @@ impl GithubClient {
             HeaderValue::from_static("2022-11-28"),
         );
 
-        let http = reqwest::Client::builder()
+        let mut http = reqwest::Client::builder()
             .user_agent(concat!("revu/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .timeout(Duration::from_secs(30))
             // Also covers redirects: never follow one to plain http.
-            .https_only(https_only)
-            .build()?;
+            .https_only(!local);
+        if local {
+            // reqwest uses $HTTP_PROXY for plain http, and makes no exception
+            // for 127.0.0.1: the requests, token and all, would go to the
+            // proxy instead of the test server on this machine.
+            http = http.no_proxy();
+        }
+        let http = http.build()?;
         Ok(Self { http, base_url })
     }
 
