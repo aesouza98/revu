@@ -1,7 +1,8 @@
 //! The PR list (main page): one tab per filter, the sort menu, the open
-//! box, and the search that narrows every tab.
+//! box, the repo menu, and the search and filters that narrow every tab.
 
 mod open_box;
+mod repo_menu;
 mod sort_menu;
 mod update;
 mod view;
@@ -23,6 +24,9 @@ use crate::tui::view::format::plain;
 pub use open_box::OpenBox;
 pub use open_box::draw as draw_open_box;
 pub(crate) use open_box::on_key as on_open_box_key;
+pub use repo_menu::draw as draw_repo_menu;
+pub(crate) use repo_menu::on_key as on_repo_menu_key;
+pub use repo_menu::{RepoFilter, RepoMenu};
 pub use sort_menu::draw as draw_sort_menu;
 pub(crate) use update::{on_key, on_search_key, on_sort_menu_key};
 pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
@@ -51,6 +55,10 @@ pub struct Inbox {
     pub search: Option<Search>,
     /// Only pull requests updated in the last two weeks.
     pub recent: bool,
+    /// Which repositories every tab shows.
+    pub repos: RepoFilter,
+    /// Open while the user picks the repositories to show.
+    pub repo_menu: Option<RepoMenu>,
     /// Whether the list refreshes on its own.
     pub auto_refresh: bool,
     /// Something may have changed on GitHub since the tabs loaded (a
@@ -61,10 +69,12 @@ pub struct Inbox {
     pub catch_up: u64,
 }
 
-/// What narrows the tabs: the search, and the recent filter's clock.
+/// What narrows the tabs: the search, the recent filter's clock, and the
+/// repositories shown.
 struct Narrow {
     needle: Option<Needle>,
     recent_at: Option<Timestamp>,
+    repos: RepoFilter,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -99,6 +109,8 @@ impl Inbox {
             open_box: None,
             search: None,
             recent: false,
+            repos: RepoFilter::All,
+            repo_menu: None,
             auto_refresh: true,
             stale: false,
             catch_up: 0,
@@ -134,6 +146,7 @@ impl Inbox {
         Narrow {
             needle: self.needle(),
             recent_at: self.recent.then(Timestamp::now),
+            repos: self.repos.clone(),
         }
     }
 
@@ -428,7 +441,7 @@ impl InboxTab {
         &self.page.pull_requests
     }
 
-    /// The pull requests shown: those the search matches.
+    /// The pull requests shown: those the search, the recent filter and the repo filter keep.
     pub fn shown(&self) -> impl Iterator<Item = &PullRequestSummary> {
         self.shown.iter().map(|&at| &self.page.pull_requests[at])
     }
@@ -505,6 +518,7 @@ fn shown(all: &[PullRequestSummary], narrow: &Narrow) -> Vec<usize> {
                 .as_ref()
                 .is_none_or(|needle| matches(pr, needle))
                 && narrow.recent_at.is_none_or(|now| inbox::is_recent(pr, now))
+                && narrow.repos.keeps(pr.id.repo())
         })
         .collect()
 }

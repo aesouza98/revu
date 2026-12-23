@@ -53,6 +53,13 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 "Showing every pull request."
             }));
         }
+        KeyCode::Char('f') => {
+            if !inbox.open_repo_menu() {
+                app.status = Some(Status::info(
+                    "Nothing loaded here yet: no repositories to pick from.",
+                ));
+            }
+        }
         KeyCode::Char('o') => inbox.open_box = Some(OpenBox::new()),
         KeyCode::Char('O') => {
             // `WebUrl` was checked where it entered: https on github.com only.

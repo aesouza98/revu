@@ -64,8 +64,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     );
 
     // `all_counts`: every tab shows its count, or only the active one.
-    // While searching or recent, a count says how many match of how many loaded.
-    let searching = app.inbox.needle().is_some() || app.inbox.recent;
+    // While searching, recent or on a repo filter, a count says how many match of how many loaded.
+    let searching = app.inbox.needle().is_some() || app.inbox.recent || app.inbox.repos.is_on();
     let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
         app.inbox
             .tabs
@@ -124,14 +124,15 @@ fn short_label(filter: InboxFilter) -> &'static str {
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
     let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
-    let mut label = if app.inbox.recent {
-        format!("{} · last 2 weeks", tab.filter.label())
-    } else {
-        tab.filter.label().to_owned()
-    };
-    if !app.inbox.auto_refresh {
-        label.push_str(" · auto-refresh paused");
+    let mut parts = vec![tab.filter.label().to_owned()];
+    if app.inbox.recent {
+        parts.push("last 2 weeks".to_owned());
     }
+    parts.extend(app.inbox.repos.label());
+    if !app.inbox.auto_refresh {
+        parts.push("auto-refresh paused".to_owned());
+    }
+    let label = parts.join(" · ");
     let title = if refreshing {
         format!(" {label} {} refreshing ", spinner(app))
     } else {
@@ -237,20 +238,28 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Span::raw("Press r to retry.").dark_gray(),
         ]),
         LoadState::Loaded if !tab.items().is_empty() => {
-            // What hides what was loaded: the search, the recent filter, or both.
+            // What hides what was loaded: the search, the recent filter, the repositories, or any of them.
             let searched = app
                 .inbox
                 .search
                 .as_ref()
                 .and_then(|search| search.needle().map(|_| search.shown()));
-            let text = match (searched, app.inbox.recent) {
-                (Some(searched), true) => format!(
+            let text = match (searched, app.inbox.recent, app.inbox.repos.is_on()) {
+                (Some(searched), true, true) => format!(
+                    " Nothing updated in the last 2 weeks in the repositories shown matches “{searched}”. Esc clears the search; R shows all; f picks repositories."
+                ),
+                (Some(searched), false, true) => format!(
+                    " Nothing in the repositories shown matches “{searched}”. Esc clears the search; f picks repositories."
+                ),
+                (None, true, true) => " Nothing here in the repositories shown was updated in the last 2 weeks. R shows every pull request; f picks repositories.".to_owned(),
+                (None, false, true) => " Nothing here in the repositories shown. f picks repositories.".to_owned(),
+                (Some(searched), true, false) => format!(
                     " Nothing updated in the last 2 weeks matches “{searched}”. Esc clears the search; R shows all."
                 ),
-                (Some(searched), false) => {
+                (Some(searched), false, false) => {
                     format!(" Nothing in this filter matches “{searched}”. Esc clears the search.")
                 }
-                (None, _) => {
+                (None, _, _) => {
                     " Nothing here was updated in the last 2 weeks. R shows every pull request."
                         .to_owned()
                 }
@@ -322,6 +331,7 @@ pub const HINTS: &[(&str, &str)] = &[
     ("/", "search"),
     ("s", "sort"),
     ("R", "recent"),
+    ("f", "repos"),
     ("o", "go to PR"),
     ("O", "browser"),
     ("r", "refresh"),
@@ -342,6 +352,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("s", "sort by a column, or reverse it"),
     ("s, then Ctrl+S", "save the sort as your default"),
     ("R", "only the last 2 weeks, or all"),
+    ("f", "pick the repositories shown"),
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("W", "ready for review, or a draft again"),
@@ -373,13 +384,20 @@ mod tests {
 
     use ratatui::style::Color;
 
+    use crossterm::event::KeyCode;
+
     use crate::tui::app::{App, Status};
+    use crate::tui::fixtures::{pr_in, press, repos_app};
     use crate::tui::msg::Msg;
     use crate::tui::update::update;
     use crate::tui::view::{draw, hostile};
 
     fn render(app: &App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
+        render_sized(app, 120, 12)
+    }
+
+    fn render_sized(app: &App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| draw(frame, app)).unwrap();
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
@@ -869,5 +887,139 @@ mod tests {
             screen.contains("Review requested · auto-refresh paused"),
             "{screen}"
         );
+    }
+
+    /// #1 in acme/api, updated now; #2 in acme/web, 20 days ago.
+    fn two_repos() -> App {
+        let mut old = pr_in("acme/web", 2);
+        old.updated_at = Timestamp::now() - SignedDuration::from_hours(24 * 20);
+        let mut recent = pr_in("acme/api", 1);
+        recent.updated_at = Timestamp::now();
+        let mut app = App::new();
+        app.start();
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![recent, old],
+                total_matches: 2,
+                warnings: vec![],
+            },
+        );
+        app
+    }
+
+    /// Show only acme/web, from the repo menu.
+    fn only_web(app: &mut App) {
+        press(app, KeyCode::Char('f'));
+        press(app, KeyCode::Char('g'));
+        press(app, KeyCode::Char('j'));
+        press(app, KeyCode::Enter);
+    }
+
+    #[test]
+    fn the_title_and_counts_say_which_repositories_are_shown() {
+        let mut app = repos_app();
+        only_web(&mut app);
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · only acme/web"),
+            "{screen}"
+        );
+        assert!(screen.contains("1 Review requested (1/4)"), "{screen}");
+
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('g'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · 1 repo hidden"),
+            "{screen}"
+        );
+        assert!(screen.contains("1 Review requested (2/4)"), "{screen}");
+
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · 2 repos hidden"),
+            "{screen}"
+        );
+        assert!(screen.contains("1 Review requested (1/4)"), "{screen}");
+    }
+
+    #[test]
+    fn an_empty_list_says_what_hides_its_pull_requests() {
+        let mut app = repos_app();
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('g'));
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char(' '));
+            press(&mut app, KeyCode::Char('j'));
+        }
+        press(&mut app, KeyCode::Esc);
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains("Nothing here in the repositories shown. f picks repositories."),
+            "{screen}"
+        );
+
+        let mut app = two_repos();
+        only_web(&mut app);
+        press(&mut app, KeyCode::Char('R'));
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains(
+                "Nothing here in the repositories shown was updated in the last 2 weeks. R shows every pull request; f picks repositories."
+            ),
+            "{screen}"
+        );
+
+        let mut app = two_repos();
+        only_web(&mut app);
+        searched(&mut app, "zzz");
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains(
+                "Nothing in the repositories shown matches “zzz”. Esc clears the search; f picks repositories."
+            ),
+            "{screen}"
+        );
+
+        let mut app = two_repos();
+        only_web(&mut app);
+        press(&mut app, KeyCode::Char('R'));
+        searched(&mut app, "zzz");
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains(
+                "Nothing updated in the last 2 weeks in the repositories shown matches “zzz”. Esc clears the search; R shows all; f picks repositories."
+            ),
+            "{screen}"
+        );
+
+        // With the repository filter off, the older texts stay.
+        let mut app = two_repos();
+        press(&mut app, KeyCode::Char('R'));
+        searched(&mut app, "zzz");
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains(
+                "Nothing updated in the last 2 weeks matches “zzz”. Esc clears the search; R shows all."
+            ),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn f_is_in_the_status_bar_and_the_help() {
+        let mut app = repos_app();
+        assert!(render(&app).contains("f repos"));
+        app.show_help = true;
+        let screen = render_sized(&app, 120, 30);
+        assert!(screen.contains("pick the repositories shown"), "{screen}");
     }
 }

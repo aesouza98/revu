@@ -1,7 +1,7 @@
 # revu - agent instructions
 
 ## Branches
-- `main`: the fork's main. It has fork-only changes: the release workflow, the recent filter (`R`), this file.
+- `main`: the fork's main. It has fork-only changes: the release workflow, the recent filter (`R`), the repo filter (`f`), this file.
 - `feat/polling`, `feat/draft-toggle`: for pull requests to the upstream repository (`lucian-augusto/revu`). They start from the upstream `main`. Keep fork-only changes out of them.
 - `feat/merge-close`: fork only. It is stacked on `feat/draft-toggle`.
 - `integration`: `main`, the upstream `main`, the upstream pull request #91 and every `feat/` branch, merged. The local binary is built from it.
