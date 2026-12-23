@@ -1132,4 +1132,44 @@ mod tests {
             "the one shown first, then a failed one, tried again"
         );
     }
+
+    /// Asked before the post, still loading when you go back: its answer
+    /// may show the pull request as it was, so the tab is asked once more.
+    #[test]
+    fn a_tab_still_loading_from_before_the_post_is_asked_again() {
+        let mut app = on_a_pull_request();
+        app.inbox.tabs[3].load = LoadState::Loading;
+        update(
+            &mut app,
+            Msg::ReviewSubmitted {
+                id: fixtures::id(42),
+                verdict: Verdict::Comment,
+                comments: Vec::new(),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(
+            list_loads(&press(&mut app, KeyCode::Char('q'))),
+            [
+                InboxFilter::Involved,
+                InboxFilter::ReviewRequested,
+                InboxFilter::Authored
+            ],
+            "not twice at once"
+        );
+
+        let before = || Msg::InboxLoaded {
+            filter: InboxFilter::MyRepos,
+            result: Ok(page(vec![pr(1), pr(2)])),
+        };
+        let effects = update(&mut app, before());
+        assert_eq!(effects, [Effect::LoadInbox(InboxFilter::MyRepos)]);
+        assert_eq!(app.inbox.tabs[3].items().len(), 2, "shown meanwhile");
+        assert_eq!(app.inbox.tabs[3].load, LoadState::Loading);
+
+        // The answer to that second request is taken as it is.
+        let effects = update(&mut app, before());
+        assert_eq!(list_loads(&effects), []);
+        assert_eq!(app.inbox.tabs[3].load, LoadState::Loaded);
+    }
 }

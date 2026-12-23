@@ -190,7 +190,8 @@ impl Inbox {
 
     /// Fetch every tab that has loaded again, the one shown first, keeping
     /// what's shown until results arrive. A tab never loaded loads fresh
-    /// when it's shown; one loading isn't asked twice.
+    /// when it's shown. One still loading isn't asked twice at once: its
+    /// answer may predate the post, so it's asked again once that arrives.
     pub fn refresh_all(&mut self) -> Vec<Effect> {
         self.stale = false;
         let active = self.active;
@@ -198,6 +199,9 @@ impl Inbox {
         order
             .filter_map(|i| {
                 let tab = &mut self.tabs[i];
+                if tab.load == LoadState::Loading {
+                    tab.reload_when_done = true;
+                }
                 matches!(tab.load, LoadState::Loaded | LoadState::Failed(_)).then(|| {
                     tab.load = LoadState::Loading;
                     Effect::LoadInbox(tab.filter)
@@ -217,7 +221,7 @@ impl Inbox {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return Vec::new();
         };
-        match result {
+        let effects = match result {
             Ok(mut page) => {
                 let selected = tab.selected_item().map(|pr| pr.id.clone());
                 // CI comes with the checks read next. Until then, a pull
@@ -261,7 +265,14 @@ impl Inbox {
                 tab.load = LoadState::Failed(error);
                 Vec::new()
             }
+        };
+        // Shown all the same, then asked again: its checks come with the
+        // next answer.
+        if std::mem::take(&mut tab.reload_when_done) {
+            tab.load = LoadState::Loading;
+            return vec![Effect::LoadInbox(filter)];
         }
+        effects
     }
 
     /// Fill in the CI of a tab's pull requests, required and all checks, and
@@ -301,6 +312,10 @@ pub struct InboxTab {
     /// The row selected, among those shown.
     pub selected: usize,
     pub load: LoadState,
+    /// Asked before something was posted, and still loading when the list
+    /// was refreshed: its answer may predate the post, so the tab is asked
+    /// once more when it arrives.
+    reload_when_done: bool,
 }
 
 impl InboxTab {
@@ -311,6 +326,7 @@ impl InboxTab {
             shown: Vec::new(),
             selected: 0,
             load: LoadState::NotLoaded,
+            reload_when_done: false,
         }
     }
 
