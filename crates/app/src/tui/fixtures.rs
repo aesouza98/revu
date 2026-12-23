@@ -254,6 +254,34 @@ pub fn loaded_app(numbers: &[u64]) -> App {
     app
 }
 
+/// Pull request `number` of `repo`.
+pub fn pr_in(repo: &str, number: u64) -> PullRequestSummary {
+    let mut item = pr(number);
+    item.id = PullRequestRef::new(repo.parse().unwrap(), number).unwrap();
+    item.url = WebUrl::pull_request("github.com", &item.id).unwrap();
+    item
+}
+
+/// Four pull requests in three repositories, the first tab loaded.
+pub fn repos_app() -> App {
+    let mut app = App::new();
+    app.start();
+    let items = vec![
+        pr_in("acme/api", 1),
+        pr_in("acme/api", 2),
+        pr_in("acme/web", 3),
+        pr_in("zeta/cli", 4),
+    ];
+    update(
+        &mut app,
+        Msg::InboxLoaded {
+            filter: InboxFilter::ReviewRequested,
+            result: Ok(page(items)),
+        },
+    );
+    app
+}
+
 pub fn open_pr(numbers: &[u64]) -> App {
     let mut app = loaded_app(numbers);
     press(&mut app, KeyCode::Enter);
