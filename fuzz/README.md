@@ -25,6 +25,7 @@ cargo install cargo-fuzz --locked
 From the repository's root:
 
 ```sh
+mkdir -p fuzz/corpus/patch
 cargo +nightly fuzz run patch fuzz/corpus/patch fuzz/seeds/patch -- -max_total_time=300 -timeout=2
 ```
 
