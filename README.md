@@ -40,6 +40,7 @@ cargo run --release -- https://github.com/owner/repo/pull/123
 With revu running, `o` on the PR list does the same: type the name or paste the link, then `Enter`.
 `O` opens the selected pull request on GitHub.
 `W` marks a pull request you opened, or one picked on the *My repos* tab, ready for review, or a draft again; revu reads it from GitHub first and asks for the key again.
+`M` merges and `X` closes a pull request you opened, or one picked on the *My repos* tab. revu reads it from GitHub first and asks for the key again.
 
 ## Configuration (optional)
 
@@ -80,7 +81,8 @@ where.
 - **Fine-grained token (recommended)**: [create one](https://github.com/settings/personal-access-tokens/new)
   with *Pull requests: Read and write* and *Contents: Read* (*Metadata: Read* is added automatically), an
   expiry date, and only the repositories you review. A fine-grained token covers one account or
-  organization, and some organizations must approve it first.
+  organization, and some organizations must approve it first. To merge, it also needs *Contents: Read and
+  write*; closing needs only *Pull requests: Read and write*. A token without it still does everything else.
 - **Classic token**, if you review across many organizations: `repo` scope (`public_repo` if you only review
   public repositories).
 

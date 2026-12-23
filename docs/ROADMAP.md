@@ -123,4 +123,5 @@ Claude asks the owner first.
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
 - [x] `W` on the PR list and on the PR screen: mark a pull request ready for review, or a draft again (yours, or in *My repos*), sent once
+- [x] `M` merges and `X` closes a pull request you opened, or one picked on *My repos*: read from GitHub first, sent once, and gone from the list after
 - [ ] release builds (prebuilt binaries, install instructions)
