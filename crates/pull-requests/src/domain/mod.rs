@@ -8,7 +8,10 @@ mod model;
 mod patch;
 mod pull_request;
 
-pub use change::{ChangeError, ChangeOptions, DraftChange, Picked, Refusal};
+pub use change::{
+    ChangeError, ChangeOptions, Close, DraftChange, Merge, MergeMethod, MergeReadiness, Picked,
+    Refusal,
+};
 pub use discussion::{
     Association, Comment, DELETED_ACCOUNT, Review, ReviewComment, ReviewState, ReviewThread,
     ReviewerVerdict, Verdict,

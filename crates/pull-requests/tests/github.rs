@@ -11,14 +11,16 @@ use revu_pull_requests::application::{
     PullRequestInspector, PullRequestManager, PullRequestService,
 };
 use revu_pull_requests::domain::{
-    ChangeError, CiStatus, Favourites, FileDiff, FileStatus, InboxFilter, Picked, PullRequestError,
-    PullRequestState, RequiredCi,
+    ChangeError, CiStatus, Favourites, FileDiff, FileStatus, InboxFilter, MergeMethod,
+    MergeReadiness, Picked, PullRequestError, PullRequestState, RequiredCi,
 };
 use revu_pull_requests::port::inbound::{
     BrowsePullRequests, InspectPullRequest, ManagePullRequest,
 };
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, body_string_contains, method, path, query_param};
+use wiremock::matchers::{
+    body_json, body_partial_json, body_string_contains, method, path, query_param,
+};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -587,13 +589,22 @@ async fn a_list_github_wont_show_fails_the_load() {
 
 /// What GitHub answers for PR #7: its node id, mine, drafted or not.
 fn options_answer(is_draft: bool) -> Value {
-    json!({ "data": { "repository": { "pullRequest": {
-        "id": "PR_kwDO7",
-        "title": "Add rate limiting",
-        "state": "OPEN",
-        "isDraft": is_draft,
-        "viewerDidAuthor": true,
-    } } } })
+    json!({ "data": { "repository": {
+        "mergeCommitAllowed": true,
+        "squashMergeAllowed": true,
+        "rebaseMergeAllowed": false,
+        "viewerDefaultMergeMethod": "MERGE",
+        "pullRequest": {
+            "id": "PR_kwDO7",
+            "title": "Add rate limiting",
+            "state": "OPEN",
+            "isDraft": is_draft,
+            "baseRefName": "main",
+            "headRefOid": HEAD,
+            "viewerDidAuthor": true,
+            "mergeStateStatus": "CLEAN",
+        },
+    } } })
 }
 
 /// The manager, with GitHub's options for PR #7 answered.
@@ -724,4 +735,88 @@ async fn an_unclear_change_is_sent_once_and_may_have_changed() {
     let error = manager.set_draft(change).await.unwrap_err();
     assert!(matches!(error, ChangeError::Unknown(_)), "{error:?}");
     assert!(error.may_have_changed());
+}
+
+#[tokio::test]
+async fn a_merge_sends_one_put_with_its_method_and_head() {
+    let (server, adapter) = github().await;
+    let manager = manager(&server, &adapter, false).await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/api/pulls/7/merge"))
+        .and(body_json(json!({ "merge_method": "squash", "sha": HEAD })))
+        .respond_with(ok(json!({ "merged": true, "sha": HEAD })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let options = manager.options(&acme(7)).await.unwrap();
+    assert_eq!(options.methods, [MergeMethod::Merge, MergeMethod::Squash]);
+    assert_eq!(options.readiness, MergeReadiness::Ready);
+    let merge = options
+        .merge(MergeMethod::Squash, Picked::Elsewhere)
+        .unwrap();
+    manager.merge(merge).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_merge_githubs_refuses_says_why_and_changed_nothing() {
+    let (server, adapter) = github().await;
+    let manager = manager(&server, &adapter, false).await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/api/pulls/7/merge"))
+        .respond_with(
+            ResponseTemplate::new(405)
+                .set_body_json(json!({ "message": "Pull Request is not mergeable" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let options = manager.options(&acme(7)).await.unwrap();
+    let merge = options
+        .merge(MergeMethod::Merge, Picked::Elsewhere)
+        .unwrap();
+    let error = manager.merge(merge).await.unwrap_err();
+    assert_eq!(
+        error,
+        ChangeError::Refused("Pull Request is not mergeable".into())
+    );
+    assert!(!error.may_have_changed());
+}
+
+#[tokio::test]
+async fn an_unclear_merge_is_sent_once_and_may_have_changed() {
+    let (server, adapter) = github().await;
+    let manager = manager(&server, &adapter, false).await;
+    Mock::given(method("PUT"))
+        .and(path("/repos/acme/api/pulls/7/merge"))
+        .respond_with(ResponseTemplate::new(502).set_body_json(json!({ "message": "Bad Gateway" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let options = manager.options(&acme(7)).await.unwrap();
+    let merge = options
+        .merge(MergeMethod::Merge, Picked::Elsewhere)
+        .unwrap();
+    let error = manager.merge(merge).await.unwrap_err();
+    assert!(matches!(error, ChangeError::Unknown(_)), "{error:?}");
+    assert!(error.may_have_changed());
+}
+
+#[tokio::test]
+async fn a_close_sends_one_patch_with_the_state() {
+    let (server, adapter) = github().await;
+    let manager = manager(&server, &adapter, false).await;
+    Mock::given(method("PATCH"))
+        .and(path("/repos/acme/api/pulls/7"))
+        .and(body_json(json!({ "state": "closed" })))
+        .respond_with(ok(json!({ "state": "closed" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let options = manager.options(&acme(7)).await.unwrap();
+    let close = options.close(Picked::Elsewhere).unwrap();
+    manager.close(close).await.unwrap();
 }

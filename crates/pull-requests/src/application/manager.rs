@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use revu_kernel::PullRequestRef;
 
-use crate::domain::{ChangeError, ChangeOptions, DraftChange, PullRequestError};
+use crate::domain::{ChangeError, ChangeOptions, Close, DraftChange, Merge, PullRequestError};
 use crate::port::inbound::ManagePullRequest;
 use crate::port::outbound::PullRequestWriter;
 
@@ -33,5 +33,13 @@ impl ManagePullRequest for PullRequestManager {
 
     async fn set_draft(&self, change: DraftChange) -> Result<(), ChangeError> {
         self.writer.set_draft(&change).await
+    }
+
+    async fn merge(&self, merge: Merge) -> Result<(), ChangeError> {
+        self.writer.merge(&merge).await
+    }
+
+    async fn close(&self, close: Close) -> Result<(), ChangeError> {
+        self.writer.close(&close).await
     }
 }
