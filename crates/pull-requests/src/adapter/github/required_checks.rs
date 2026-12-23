@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use revu_github::{GithubError, GraphQlResponse};
 use revu_kernel::{PullRequestRef, RepoName};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,8 +29,17 @@ use crate::port::outbound::RequiredChecksReader;
 /// value is unknown then, unless a required one already failed.
 const CONTEXTS: u32 = 100;
 
-/// Pull requests asked about in one query.
-const CHUNK: usize = 50;
+/// Pull requests asked about in one query. The queries for a page go out
+/// together, at most [`PARALLEL_QUERIES`] at a time. Measured with 50 pull
+/// requests: two queries of 25 returned in half the time of one of 50
+/// (1.15 s against 2.38 s) for the same rate-limit cost (2 points); five
+/// of 10 cost 5 points for no further gain.
+const CHUNK: usize = 25;
+
+/// Checks queries in flight at once. A page (50 pull requests) needs two;
+/// the cap holds if pages grow, as GitHub discourages many concurrent
+/// requests.
+const PARALLEL_QUERIES: usize = 2;
 
 /// Base branches whose protection is read at once.
 const PARALLEL_BRANCHES: usize = 8;
@@ -45,13 +55,17 @@ impl RequiredChecksReader for GithubPullRequests {
         let mut read: Vec<(&PullRequestRef, PrChecks)> = Vec::new();
         let mut unread = 0;
         let mut why: Option<String> = None;
-        for chunk in pull_requests.chunks(CHUNK) {
-            let (query, variables) = query(chunk);
-            match self
-                .client
-                .graphql::<HashMap<String, Option<Value>>>(&query, variables)
-                .await
-            {
+        // Handled in the order asked, so each answer meets its own batch and
+        // the report keeps the pull requests' order.
+        let chunks: Vec<&[PullRequestRef]> = pull_requests.chunks(CHUNK).collect();
+        let mut answers: Vec<ChecksAnswer> = Vec::with_capacity(chunks.len());
+        for group in chunks.chunks(PARALLEL_QUERIES) {
+            answers.extend(
+                futures::future::join_all(group.iter().map(|chunk| self.ask_checks(chunk))).await,
+            );
+        }
+        for (&chunk, answer) in chunks.iter().zip(answers) {
+            match answer {
                 Ok(response) => {
                     for (i, id) in chunk.iter().enumerate() {
                         let checks = response
@@ -151,7 +165,16 @@ impl RequiredChecksReader for GithubPullRequests {
     }
 }
 
+/// One query's answer: each alias `p<i>`, or GitHub's error.
+type ChecksAnswer = Result<GraphQlResponse<HashMap<String, Option<Value>>>, GithubError>;
+
 impl GithubPullRequests {
+    /// Ask about `chunk` in one query.
+    async fn ask_checks(&self, chunk: &[PullRequestRef]) -> ChecksAnswer {
+        let (query, variables) = query(chunk);
+        self.client.graphql(&query, variables).await
+    }
+
     /// The checks classic branch protection requires on `branch`. Read from
     /// the branch itself, which anyone who can read the repository may see.
     async fn protection(&self, repo: &RepoName, branch: &str) -> Protection {

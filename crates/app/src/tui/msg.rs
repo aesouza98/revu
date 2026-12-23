@@ -44,12 +44,21 @@ pub enum Msg {
     /// why it wasn't.
     SortSaved(Result<String, String>),
     EffectFailed(String),
+    /// The reminder [`Effect::CatchUpList`] asked for.
+    CatchUpList {
+        round: u64,
+    },
 }
 
 /// Something `update` wants done. Performed by the effect runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     LoadInbox(InboxFilter),
+    /// After a post: send [`Msg::CatchUpList`] back once GitHub's search
+    /// has had time to catch up (`inbox::CATCH_UP`).
+    CatchUpList {
+        round: u64,
+    },
     /// Read the required checks of a tab's pull requests, once it's shown.
     LoadRequiredCi {
         filter: InboxFilter,

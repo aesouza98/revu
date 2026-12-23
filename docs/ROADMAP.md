@@ -9,7 +9,7 @@ clean, plus something runnable or demonstrable.
 - [x] `github`: `GithubClient` (REST GET/POST, Link pagination, GraphQL, error mapping),
       token chain `$GITHUB_TOKEN` → `$GH_TOKEN` → `gh auth token` (+ tests)
 - [x] `docs/ARCHITECTURE.md`, this roadmap
-- [x] CI: fmt, clippy, tests on Linux/macOS/Windows, MSRV check, cargo-deny (advisories, licenses, sources); `main` protected by rulesets
+- [x] CI: fmt, clippy, tests on Linux/Windows per pull request (plus macOS on `main`, after each merge), MSRV check, cargo-deny (advisories, licenses, sources); `main` protected by rulesets
 
 ## Phase 1 — Pull-request inbox ✅
 - [x] `pull-requests` domain: `PullRequestSummary`, `InboxFilter`, `ReviewDecision`, inbox ordering policy
@@ -120,7 +120,7 @@ Claude asks the owner first.
 - [ ] `$EDITOR` for long comments
 - [ ] persist drafts to disk (a new `DraftStore` port + file adapter)
 - [ ] direct Claude Messages API adapter (raw HTTP)
-- [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, and base branch protection is reused for 5 minutes; still to do: ETags, and refreshing on its own)
+- [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, and base branch protection is reused for 5 minutes; every loaded tab refreshes when you go back to it after posting, and once more 20 s later, when GitHub's search has caught up; still to do: ETags, and refreshing on its own)
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
 - [ ] release builds (prebuilt binaries, install instructions)

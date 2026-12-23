@@ -27,6 +27,12 @@ pub use sort_menu::draw as draw_sort_menu;
 pub(crate) use update::{on_key, on_search_key, on_sort_menu_key};
 pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
 
+/// How long after a post the PR list refreshes once more. GitHub's search
+/// lags behind a post: measured live (December 2026), it showed comments
+/// after 6 to 9 seconds and a review after 17, so a refresh as soon as you
+/// go back can still show the list as it was.
+pub const CATCH_UP: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The inbox: one tab per filter.
 #[derive(Debug)]
 pub struct Inbox {
@@ -42,6 +48,12 @@ pub struct Inbox {
     pub search: Option<Search>,
     /// Only pull requests updated in the last two weeks.
     pub recent: bool,
+    /// Something may have changed on GitHub since the tabs loaded (a
+    /// review, comment or reply was posted): they refresh when the list is
+    /// shown again.
+    pub stale: bool,
+    /// The latest post's round: only its catch-up refresh counts.
+    pub catch_up: u64,
 }
 
 /// What narrows the tabs: the search, and the recent filter's clock.
@@ -82,6 +94,8 @@ impl Inbox {
             open_box: None,
             search: None,
             recent: false,
+            stale: false,
+            catch_up: 0,
         }
     }
 
@@ -207,6 +221,53 @@ impl Inbox {
         vec![Effect::LoadInbox(tab.filter)]
     }
 
+    /// Something was posted, or may have been: the tabs refresh when the
+    /// list is shown again, and once more [`CATCH_UP`] later, when GitHub's
+    /// search has caught up. The effect asks for that reminder.
+    pub fn mark_posted(&mut self) -> Effect {
+        self.stale = true;
+        self.catch_up += 1;
+        Effect::CatchUpList {
+            round: self.catch_up,
+        }
+    }
+
+    /// The reminder for `round`: refresh now if the list is `shown`, else
+    /// when it's shown again. An older post's reminder does nothing.
+    pub fn catch_up(&mut self, round: u64, shown: bool) -> Vec<Effect> {
+        if round != self.catch_up {
+            return Vec::new();
+        }
+        if shown {
+            self.refresh_all()
+        } else {
+            self.stale = true;
+            Vec::new()
+        }
+    }
+
+    /// Fetch every tab that has loaded again, the one shown first, keeping
+    /// what's shown until results arrive. A tab never loaded loads fresh
+    /// when it's shown. One still loading isn't asked twice at once: its
+    /// answer may predate the post, so it's asked again once that arrives.
+    pub fn refresh_all(&mut self) -> Vec<Effect> {
+        self.stale = false;
+        let active = self.active;
+        let order = std::iter::once(active).chain((0..self.tabs.len()).filter(|&i| i != active));
+        order
+            .filter_map(|i| {
+                let tab = &mut self.tabs[i];
+                if tab.load == LoadState::Loading {
+                    tab.reload_when_done = true;
+                }
+                matches!(tab.load, LoadState::Loaded | LoadState::Failed(_)).then(|| {
+                    tab.load = LoadState::Loading;
+                    Effect::LoadInbox(tab.filter)
+                })
+            })
+            .collect()
+    }
+
     /// Show a tab's new results, then read their required checks: the CI
     /// column fills in a moment later, without holding the list back.
     pub fn receive(
@@ -218,7 +279,7 @@ impl Inbox {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return Vec::new();
         };
-        match result {
+        let effects = match result {
             Ok(mut page) => {
                 let selected = tab.selected_item().map(|pr| pr.id.clone());
                 // CI comes with the checks read next. Until then, a pull
@@ -262,7 +323,14 @@ impl Inbox {
                 tab.load = LoadState::Failed(error);
                 Vec::new()
             }
+        };
+        // Shown all the same, then asked again: its checks come with the
+        // next answer.
+        if std::mem::take(&mut tab.reload_when_done) {
+            tab.load = LoadState::Loading;
+            return vec![Effect::LoadInbox(filter)];
         }
+        effects
     }
 
     /// Fill in the CI of a tab's pull requests, required and all checks, and
@@ -302,6 +370,10 @@ pub struct InboxTab {
     /// The row selected, among those shown.
     pub selected: usize,
     pub load: LoadState,
+    /// Asked before something was posted, and still loading when the list
+    /// was refreshed: its answer may predate the post, so the tab is asked
+    /// once more when it arrives.
+    reload_when_done: bool,
 }
 
 impl InboxTab {
@@ -312,6 +384,7 @@ impl InboxTab {
             shown: Vec::new(),
             selected: 0,
             load: LoadState::NotLoaded,
+            reload_when_done: false,
         }
     }
 
