@@ -284,17 +284,29 @@ async fn required_checks_read_the_base_branch_protection_once() {
 }
 
 /// A full page's checks go out as several smaller queries at once, faster
-/// than one big one; every pull request is answered, in the order asked.
+/// than one big one; every pull request gets its own batch's answer, in the
+/// order asked.
 #[tokio::test]
 async fn a_pages_checks_are_asked_in_parallel_batches() {
     let (server, adapter) = github().await;
-    // Every alias a batch can use, so one answer fits both batches.
-    let data: serde_json::Map<String, Value> = (0..25)
-        .map(|i| (format!("p{i}"), checks("SUCCESS")))
-        .collect();
+    let answer = |count: usize, state: &str| {
+        let data: serde_json::Map<String, Value> = (0..count)
+            .map(|i| (format!("p{i}"), checks(state)))
+            .collect();
+        ok(json!({ "data": data }))
+    };
+    // Each batch is told apart by its first pull request: #1 to #25 passed
+    // their checks, #26 to #30 failed them.
     Mock::given(path("/graphql"))
-        .respond_with(ok(json!({ "data": data })))
-        .expect(2)
+        .and(body_partial_json(json!({ "variables": { "n0": 1 } })))
+        .respond_with(answer(25, "SUCCESS"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/graphql"))
+        .and(body_partial_json(json!({ "variables": { "n0": 26 } })))
+        .respond_with(answer(5, "FAILURE"))
+        .expect(1)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -308,12 +320,13 @@ async fn a_pages_checks_are_asked_in_parallel_batches() {
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let answered: Vec<PullRequestRef> = report.results.iter().map(|(id, _)| id.clone()).collect();
     assert_eq!(answered, asked);
-    assert!(
-        report
-            .results
-            .iter()
-            .all(|(_, reading)| reading.required == Some(RequiredCi::Passed))
-    );
+    let required: Vec<Option<RequiredCi>> = report
+        .results
+        .iter()
+        .map(|(_, reading)| reading.required)
+        .collect();
+    assert_eq!(required[..25], [Some(RequiredCi::Passed); 25]);
+    assert_eq!(required[25..], [Some(RequiredCi::Failed); 5]);
 }
 
 /// The CI column of two tabs, or a tab and its refresh, read a base

@@ -29,11 +29,16 @@ use crate::port::outbound::RequiredChecksReader;
 /// value is unknown then, unless a required one already failed.
 const CONTEXTS: u32 = 100;
 
-/// Pull requests asked about in one query. The queries for a page go out at
-/// once: measured with 50 pull requests, two queries of 25 returned in half
+/// Pull requests asked about in one query. The queries for a page go out
+/// together, at most [`PARALLEL_QUERIES`] at a time: measured with 50 pull requests, two queries of 25 returned in half
 /// the time of one of 50 (1.15 s against 2.38 s) for the same rate-limit
 /// cost (2 points); ten of 5 cost 5 points for no further gain.
 const CHUNK: usize = 25;
+
+/// Checks queries in flight at once. A page (50 pull requests) needs two;
+/// the cap holds if pages grow, as GitHub discourages many concurrent
+/// requests.
+const PARALLEL_QUERIES: usize = 2;
 
 /// Base branches whose protection is read at once.
 const PARALLEL_BRANCHES: usize = 8;
@@ -49,11 +54,15 @@ impl RequiredChecksReader for GithubPullRequests {
         let mut read: Vec<(&PullRequestRef, PrChecks)> = Vec::new();
         let mut unread = 0;
         let mut why: Option<String> = None;
-        // All at once (a page has at most two), and handled in the order
-        // asked, so the report keeps the pull requests' order.
+        // Handled in the order asked, so each answer meets its own batch and
+        // the report keeps the pull requests' order.
         let chunks: Vec<&[PullRequestRef]> = pull_requests.chunks(CHUNK).collect();
-        let answers =
-            futures::future::join_all(chunks.iter().map(|chunk| self.ask_checks(chunk))).await;
+        let mut answers: Vec<ChecksAnswer> = Vec::with_capacity(chunks.len());
+        for group in chunks.chunks(PARALLEL_QUERIES) {
+            answers.extend(
+                futures::future::join_all(group.iter().map(|chunk| self.ask_checks(chunk))).await,
+            );
+        }
         for (&chunk, answer) in chunks.iter().zip(answers) {
             match answer {
                 Ok(response) => {
