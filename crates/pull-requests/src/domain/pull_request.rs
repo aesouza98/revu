@@ -51,6 +51,8 @@ pub struct PullRequestDetails {
 /// counts the pull request as open while it waits there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MergeQueueEntry {
+    /// As GitHub counts it, from 1: the next to merge is 1, as on GitHub's
+    /// own page (checked live). Shown as it is, with nothing added.
     pub position: u32,
     /// `None` when GitHub reports a state revu doesn't know.
     pub state: Option<MergeQueueState>,
