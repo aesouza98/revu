@@ -32,8 +32,8 @@ const CONTEXTS: u32 = 100;
 /// Pull requests asked about in one query. The queries for a page go out
 /// together, at most [`PARALLEL_QUERIES`] at a time. Measured with 50 pull
 /// requests: two queries of 25 returned in half the time of one of 50
-/// (1.15 s against 2.38 s) for the same rate-limit cost (2 points); ten of
-/// 5 cost 5 points for no further gain.
+/// (1.15 s against 2.38 s) for the same rate-limit cost (2 points); five
+/// of 10 cost 5 points for no further gain.
 const CHUNK: usize = 25;
 
 /// Checks queries in flight at once. A page (50 pull requests) needs two;
