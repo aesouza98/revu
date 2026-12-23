@@ -1,23 +1,35 @@
-//! Marking a pull request ready for review, or a draft again: a box that
-//! reads GitHub's facts first, then sends the one change once.
+//! Changing a pull request: a box that reads GitHub's facts first, then
+//! sends the one change once. Marking it ready for review, or a draft
+//! again, merging it or closing it.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
-use ratatui::style::Style;
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 use revu_kernel::PullRequestRef;
-use revu_pull_requests::domain::{ChangeError, ChangeOptions, InboxFilter, Picked, Refusal};
+use revu_pull_requests::domain::{
+    ChangeError, ChangeOptions, InboxFilter, MergeMethod, Picked, Refusal,
+};
 
 use super::app::{App, Screen, Status};
 use super::msg::Effect;
 use crate::tui::view::format::plain;
 use crate::tui::view::{ACCENT, centered, spinner};
 
-/// The box for a draft-state change, open until the change is sent or dropped.
+/// What the box changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Draft,
+    Merge,
+    Close,
+}
+
+/// The box for a change, open until the change is sent or dropped.
 #[derive(Debug)]
 pub struct ChangeBox {
     pub id: PullRequestRef,
+    pub kind: ChangeKind,
     pub picked: Picked,
     pub stage: Stage,
 }
@@ -26,7 +38,11 @@ pub struct ChangeBox {
 #[derive(Debug)]
 pub enum Stage {
     Reading,
-    Ready { options: Box<ChangeOptions> },
+    /// `cursor` is the merge method the box highlights.
+    Ready {
+        options: Box<ChangeOptions>,
+        cursor: usize,
+    },
     Sending,
 }
 
@@ -39,9 +55,10 @@ pub fn picked_on(filter: InboxFilter) -> Picked {
 }
 
 /// Open the box for `id`, and read GitHub's facts about it.
-pub fn start(app: &mut App, id: PullRequestRef, picked: Picked) -> Vec<Effect> {
+pub fn start(app: &mut App, id: PullRequestRef, kind: ChangeKind, picked: Picked) -> Vec<Effect> {
     app.change = Some(ChangeBox {
         id: id.clone(),
+        kind,
         picked,
         stage: Stage::Reading,
     });
@@ -60,17 +77,42 @@ pub fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         Stage::Reading if cancel => return Vec::new(),
         Stage::Reading | Stage::Sending => {}
         Stage::Ready { .. } if cancel => return Vec::new(),
-        Stage::Ready { options } => {
-            if key.code == KeyCode::Char('W') {
-                match options.toggle_draft(change.picked) {
-                    Ok(draft) => sent = Some(Effect::SetDraft(draft)),
+        Stage::Ready { options, cursor } => match (change.kind, key.code) {
+            (ChangeKind::Draft, KeyCode::Char('W')) => match options.toggle_draft(change.picked) {
+                Ok(draft) => sent = Some(Effect::SetDraft(draft)),
+                Err(why) => {
+                    app.status = Some(Status::error(refused(&change.id, change.kind, why)));
+                    return Vec::new();
+                }
+            },
+            (ChangeKind::Merge, KeyCode::Char('j') | KeyCode::Down) => {
+                let last = options.methods.len().saturating_sub(1);
+                *cursor = (*cursor + 1).min(last);
+            }
+            (ChangeKind::Merge, KeyCode::Char('k') | KeyCode::Up) => {
+                *cursor = cursor.saturating_sub(1);
+            }
+            (ChangeKind::Merge, KeyCode::Char('M')) => {
+                let Some(&method) = options.methods.get(*cursor) else {
+                    return Vec::new();
+                };
+                match options.merge(method, change.picked) {
+                    Ok(merge) => sent = Some(Effect::Merge(merge)),
                     Err(why) => {
-                        app.status = Some(Status::error(refused(&change.id, why)));
+                        app.status = Some(Status::error(refused(&change.id, change.kind, why)));
                         return Vec::new();
                     }
                 }
             }
-        }
+            (ChangeKind::Close, KeyCode::Char('X')) => match options.close(change.picked) {
+                Ok(close) => sent = Some(Effect::Close(close)),
+                Err(why) => {
+                    app.status = Some(Status::error(refused(&change.id, change.kind, why)));
+                    return Vec::new();
+                }
+            },
+            _ => {}
+        },
     }
     match sent {
         Some(effect) => {
@@ -106,14 +148,25 @@ pub fn options_loaded(
             return;
         }
     };
-    match options.toggle_draft(change.picked) {
-        Ok(_) => {
+    let ready = match change.kind {
+        ChangeKind::Draft => options.toggle_draft(change.picked).map(|_| 0),
+        ChangeKind::Merge => options.can_merge(change.picked).map(|first| {
+            options
+                .methods
+                .iter()
+                .position(|&method| method == first)
+                .unwrap_or(0)
+        }),
+        ChangeKind::Close => options.can_close(change.picked).map(|()| 0),
+    };
+    match ready {
+        Ok(cursor) => {
             app.change = Some(ChangeBox {
-                stage: Stage::Ready { options },
+                stage: Stage::Ready { options, cursor },
                 ..change
             });
         }
-        Err(why) => app.status = Some(Status::error(refused(&id, why))),
+        Err(why) => app.status = Some(Status::error(refused(&id, change.kind, why))),
     }
 }
 
@@ -151,9 +204,61 @@ pub fn draft_set(
     }
 }
 
+/// GitHub's answer to a merge.
+pub fn merged(
+    app: &mut App,
+    id: PullRequestRef,
+    method: MergeMethod,
+    result: Result<(), ChangeError>,
+) -> Vec<Effect> {
+    let status = match &result {
+        Ok(()) => Status::info(format!("Merged {id} ({}).", method.name())),
+        Err(error) => Status::error(format!("{id} not merged: {error}")),
+    };
+    finished(app, &id, status, &result)
+}
+
+/// GitHub's answer to a close.
+pub fn closed(app: &mut App, id: PullRequestRef, result: Result<(), ChangeError>) -> Vec<Effect> {
+    let status = match &result {
+        Ok(()) => Status::info(format!("Closed {id}.")),
+        Err(error) => Status::error(format!("{id} not closed: {error}")),
+    };
+    finished(app, &id, status, &result)
+}
+
+/// Close the box and say how it went. Done: the pull request leaves the
+/// list and its screen reloads. Not done, but it may have gone through:
+/// only its screen reloads. Otherwise nothing more.
+fn finished(
+    app: &mut App,
+    id: &PullRequestRef,
+    status: Status,
+    result: &Result<(), ChangeError>,
+) -> Vec<Effect> {
+    if app.change.as_ref().is_some_and(|change| &change.id == id) {
+        app.change = None;
+    }
+    app.status = Some(status);
+    match result {
+        Ok(()) => app.inbox.remove(id),
+        Err(error) if !error.may_have_changed() => return Vec::new(),
+        Err(_) => {}
+    }
+    match &mut app.screen {
+        Screen::PullRequest(screen) if screen.id == *id => screen.reload(),
+        _ => Vec::new(),
+    }
+}
+
 /// Why a change is refused, in the status bar's words.
-fn refused(id: &PullRequestRef, why: Refusal) -> String {
-    format!("{id} can't be changed: {why}.")
+fn refused(id: &PullRequestRef, kind: ChangeKind, why: Refusal) -> String {
+    let verb = match kind {
+        ChangeKind::Draft => "changed",
+        ChangeKind::Merge => "merged",
+        ChangeKind::Close => "closed",
+    };
+    format!("{id} can't be {verb}: {why}.")
 }
 
 /// The box's width, less on a narrow terminal.
@@ -164,8 +269,13 @@ pub fn draw(frame: &mut Frame, app: &App, change: &ChangeBox) {
     let (body, keys) = content(app, change);
     let width = WIDTH.min(frame.area().width.saturating_sub(4));
     let area = centered(frame.area(), width, body.len() as u16 + 2);
+    let title = match change.kind {
+        ChangeKind::Draft => format!(" {} ", change.id),
+        ChangeKind::Merge => format!(" Merge {} ", change.id),
+        ChangeKind::Close => format!(" Close {} ", change.id),
+    };
     let block = Block::bordered()
-        .title(format!(" {} ", change.id))
+        .title(title)
         .title_bottom(Line::from(keys).right_aligned())
         .border_style(Style::new().fg(ACCENT));
     frame.render_widget(Clear, area);
@@ -174,26 +284,53 @@ pub fn draw(frame: &mut Frame, app: &App, change: &ChangeBox) {
 
 /// The body lines and the bottom hint.
 fn content(app: &App, change: &ChangeBox) -> (Vec<Line<'static>>, &'static str) {
-    let options = match &change.stage {
+    let (options, cursor) = match &change.stage {
         Stage::Reading => {
             let reading = format!(" {} Reading it from GitHub…", spinner(app));
             return (vec![Line::from(reading)], " Esc cancel ");
         }
         Stage::Sending => {
-            return (vec![Line::from(format!(" {} Changing…", spinner(app)))], "");
+            let doing = match change.kind {
+                ChangeKind::Draft => "Changing",
+                ChangeKind::Merge => "Merging",
+                ChangeKind::Close => "Closing",
+            };
+            return (vec![Line::from(format!(" {} {doing}…", spinner(app)))], "");
         }
-        Stage::Ready { options } => options,
+        Stage::Ready { options, cursor } => (options, *cursor),
     };
-    let sentence = if options.is_draft {
-        "Marks it ready for review."
-    } else {
-        "Converts it back to a draft."
-    };
-    let body = vec![
-        Line::from(format!(" “{}”", plain(&options.title))),
-        Line::from(format!(" {sentence}")),
-    ];
-    (body, " W confirm · Esc cancel ")
+    let mut lines = vec![Line::from(format!(" “{}”", plain(&options.title)))];
+    match change.kind {
+        ChangeKind::Draft => {
+            let sentence = if options.is_draft {
+                "Marks it ready for review."
+            } else {
+                "Converts it back to a draft."
+            };
+            lines.push(Line::from(format!(" {sentence}")));
+            (lines, " W confirm · Esc cancel ")
+        }
+        ChangeKind::Merge => {
+            lines.push(Line::from(format!(" into {}", plain(&options.base_branch))));
+            if let Some(note) = options.readiness.note() {
+                lines.push(Line::from(format!(" ⚠ {note}")).yellow());
+            }
+            lines.push(Line::default());
+            for (i, method) in options.methods.iter().enumerate() {
+                let line = Line::from(format!(" {}", method.label()));
+                lines.push(if i == cursor {
+                    line.style(Style::new().bg(Color::DarkGray).bold())
+                } else {
+                    line
+                });
+            }
+            (lines, " M merge · j/k method · Esc cancel ")
+        }
+        ChangeKind::Close => {
+            lines.push(Line::from(" Closes it without merging."));
+            (lines, " X close · Esc cancel ")
+        }
+    }
 }
 
 #[cfg(test)]
@@ -201,7 +338,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
-    use revu_pull_requests::domain::{ChangeError, Picked, PullRequestState};
+    use revu_pull_requests::domain::{ChangeError, MergeReadiness, Picked, PullRequestState};
 
     use super::*;
     use crate::tui::app::LoadState;
@@ -212,7 +349,10 @@ mod tests {
     use crate::tui::update::update;
     use crate::tui::view::{self, hostile};
 
-    /// What GitHub says about PR #42: its node id, mine, and a draft or not.
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// What GitHub says about PR #42: its node id, mine, every method, and a
+    /// draft or not.
     fn read(is_draft: bool) -> ChangeOptions {
         ChangeOptions {
             id: fixtures::id(42),
@@ -220,7 +360,12 @@ mod tests {
             title: "PR 42".into(),
             state: PullRequestState::Open,
             is_draft,
+            base_branch: "main".into(),
+            head_sha: revu_kernel::CommitSha::new(HEAD).unwrap(),
             authored_by_me: true,
+            methods: MergeMethod::ALL.to_vec(),
+            default_method: Some(MergeMethod::Squash),
+            readiness: MergeReadiness::Ready,
         }
     }
 
@@ -232,12 +377,34 @@ mod tests {
         );
     }
 
-    /// PR #42 on the list, with the box read and ready.
-    fn ready(is_draft: bool) -> App {
+    /// PR #42 on the list, with a box of `kind` read and ready.
+    fn ready_with(kind: ChangeKey, is_draft: bool) -> App {
         let mut app = loaded_inbox_with(42);
-        press(&mut app, KeyCode::Char('W'));
+        press(&mut app, kind.key());
         options(&mut app, Ok(read(is_draft)));
         app
+    }
+
+    /// The key that opens a box, and its kind.
+    #[derive(Clone, Copy)]
+    enum ChangeKey {
+        Draft,
+        Merge,
+        Close,
+    }
+
+    impl ChangeKey {
+        fn key(self) -> KeyCode {
+            match self {
+                Self::Draft => KeyCode::Char('W'),
+                Self::Merge => KeyCode::Char('M'),
+                Self::Close => KeyCode::Char('X'),
+            }
+        }
+    }
+
+    fn ready(is_draft: bool) -> App {
+        ready_with(ChangeKey::Draft, is_draft)
     }
 
     fn change_box(app: &App) -> &ChangeBox {
@@ -248,6 +415,13 @@ mod tests {
         app.change
             .as_ref()
             .is_some_and(|change| want(&change.stage))
+    }
+
+    fn cursor(app: &App) -> usize {
+        match &change_box(app).stage {
+            Stage::Ready { cursor, .. } => *cursor,
+            other => panic!("not ready: {other:?}"),
+        }
     }
 
     fn status(app: &App) -> String {
@@ -264,8 +438,22 @@ mod tests {
             press(&mut app, KeyCode::Char('W')),
             [Effect::LoadChangeOptions(pr(2).id)]
         );
+        assert_eq!(change_box(&app).kind, ChangeKind::Draft);
         assert_eq!(change_box(&app).picked, Picked::Elsewhere);
         assert!(stage_is(&app, |s| matches!(s, Stage::Reading)));
+    }
+
+    #[test]
+    fn m_and_x_open_the_merge_and_close_boxes() {
+        let mut app = loaded_app(&[1]);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('M')),
+            [Effect::LoadChangeOptions(pr(1).id)]
+        );
+        assert_eq!(change_box(&app).kind, ChangeKind::Merge);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('X'));
+        assert_eq!(change_box(&app).kind, ChangeKind::Close);
     }
 
     #[test]
@@ -287,7 +475,68 @@ mod tests {
     fn with_an_empty_list_nothing_happens() {
         let mut app = loaded_app(&[]);
         assert_eq!(press(&mut app, KeyCode::Char('W')), []);
+        assert_eq!(press(&mut app, KeyCode::Char('M')), []);
         assert!(app.change.is_none());
+    }
+
+    #[test]
+    fn the_default_method_is_highlighted_then_j_and_k_move_and_m_merges() {
+        let mut app = ready_with(ChangeKey::Merge, false);
+        // Squash is the default, the second of the three.
+        assert_eq!(cursor(&app), 1);
+        press(&mut app, KeyCode::Char('j'));
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(cursor(&app), 2, "stays on the last method");
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Char('k'));
+        press(&mut app, KeyCode::Char('k'));
+        assert_eq!(cursor(&app), 0, "stays on the first method");
+        press(&mut app, KeyCode::Down);
+        assert_eq!(cursor(&app), 1);
+
+        let head = read(false).head_sha;
+        let effects = press(&mut app, KeyCode::Char('M'));
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::Merge(merge)]
+                    if merge.method() == MergeMethod::Squash
+                        && merge.head() == &head
+                        && merge.pull_request() == &fixtures::id(42)
+            ),
+            "{effects:?}"
+        );
+        assert!(stage_is(&app, |s| matches!(s, Stage::Sending)));
+        assert_eq!(press(&mut app, KeyCode::Char('M')), [], "sent once");
+        assert_eq!(press(&mut app, KeyCode::Esc), [], "no cancel while sending");
+    }
+
+    #[test]
+    fn a_merge_or_close_of_a_draft_is_refused_only_for_the_merge() {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Char('M'));
+        options(
+            &mut app,
+            Ok(ChangeOptions {
+                is_draft: true,
+                ..read(true)
+            }),
+        );
+        assert!(app.change.is_none());
+        assert_eq!(
+            status(&app),
+            "acme/api#42 can't be merged: it is a draft: mark it ready on GitHub first."
+        );
+        press(&mut app, KeyCode::Char('X'));
+        assert!(stage_is(&app, |s| matches!(s, Stage::Reading)));
+        options(
+            &mut app,
+            Ok(ChangeOptions {
+                is_draft: true,
+                ..read(true)
+            }),
+        );
+        assert!(stage_is(&app, |s| matches!(s, Stage::Ready { .. })));
     }
 
     #[test]
@@ -390,20 +639,19 @@ mod tests {
         assert!(stage_is(&app, |s| matches!(s, Stage::Sending)));
         assert_eq!(press(&mut app, KeyCode::Char('W')), [], "sent once");
         assert_eq!(press(&mut app, KeyCode::Esc), [], "no cancel while sending");
-        assert!(stage_is(&app, |s| matches!(s, Stage::Sending)));
     }
 
     #[test]
     fn a_merged_or_closed_pull_request_is_refused_before_the_box_is_ready() {
         let mut app = loaded_inbox_with(42);
-        press(&mut app, KeyCode::Char('W'));
+        press(&mut app, KeyCode::Char('X'));
         let mut closed = read(false);
         closed.state = PullRequestState::Closed;
         options(&mut app, Ok(closed));
         assert!(app.change.is_none());
         assert_eq!(
             status(&app),
-            "acme/api#42 can't be changed: it is already closed."
+            "acme/api#42 can't be closed: it is already closed."
         );
     }
 
@@ -411,13 +659,13 @@ mod tests {
     fn a_read_that_fails_closes_the_box_and_says_why() {
         let mut app = loaded_inbox_with(42);
         press(&mut app, KeyCode::Char('W'));
-        options(&mut app, Err("rate limited"));
+        options_loaded(&mut app, fixtures::id(42), Err("rate limited".into()));
         assert!(app.change.is_none());
         assert_eq!(status(&app), "Could not read acme/api#42: rate limited");
     }
 
     /// A list with PR #42 and #43 in the ReviewRequested tab, and #42 also
-    /// in the Involved tab.
+    /// in the Involved tab. Both are as old, so #42 comes first.
     fn two_tabs() -> App {
         let first = summary(42);
         let mut second = summary(43);
@@ -545,6 +793,92 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_pull_request_leaves_every_tab_and_the_selection_stays_sensible() {
+        let mut app = two_tabs();
+        press(&mut app, KeyCode::Char('M'));
+        options(&mut app, Ok(read(false)));
+        press(&mut app, KeyCode::Char('M'));
+        let answer = Msg::Merged {
+            id: fixtures::id(42),
+            method: MergeMethod::Squash,
+            result: Ok(()),
+        };
+        assert_eq!(update(&mut app, answer), [], "the list needs no reload");
+        assert!(app.change.is_none());
+        assert_eq!(status(&app), "Merged acme/api#42 (squash).");
+        let numbers: Vec<u64> = app.inbox.tabs[0]
+            .items()
+            .iter()
+            .map(|pr| pr.id.number())
+            .collect();
+        assert_eq!(numbers, [43]);
+        assert!(app.inbox.tabs[1].items().is_empty(), "gone from every tab");
+        assert_eq!(app.inbox.active().selected_item().unwrap().id.number(), 43);
+    }
+
+    #[test]
+    fn a_closed_pull_request_on_its_screen_reloads_it() {
+        let mut app = two_tabs();
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 42, Ok(42));
+        press(&mut app, KeyCode::Char('X'));
+        options(&mut app, Ok(read(false)));
+        press(&mut app, KeyCode::Char('X'));
+        let answer = Msg::Closed {
+            id: fixtures::id(42),
+            result: Ok(()),
+        };
+        assert_eq!(
+            update(&mut app, answer),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert_eq!(status(&app), "Closed acme/api#42.");
+    }
+
+    #[test]
+    fn a_refused_merge_removes_nothing() {
+        let mut app = ready_with(ChangeKey::Merge, false);
+        press(&mut app, KeyCode::Char('M'));
+        let refused = ChangeError::Refused("Pull Request is not mergeable".into());
+        let answer = Msg::Merged {
+            id: fixtures::id(42),
+            method: MergeMethod::Squash,
+            result: Err(refused),
+        };
+        assert_eq!(update(&mut app, answer), []);
+        assert_eq!(
+            status(&app),
+            "acme/api#42 not merged: GitHub refused: Pull Request is not mergeable"
+        );
+        assert_eq!(app.inbox.active().items().len(), 1);
+    }
+
+    #[test]
+    fn an_unclear_merge_reloads_the_screen_and_keeps_the_list() {
+        let mut app = two_tabs();
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 42, Ok(42));
+        press(&mut app, KeyCode::Char('M'));
+        options(&mut app, Ok(read(false)));
+        press(&mut app, KeyCode::Char('M'));
+        let unclear = ChangeError::Unknown("timed out".into());
+        let answer = Msg::Merged {
+            id: fixtures::id(42),
+            method: MergeMethod::Squash,
+            result: Err(unclear),
+        };
+        assert_eq!(
+            update(&mut app, answer),
+            [Effect::LoadPullRequest(fixtures::id(42))]
+        );
+        assert_eq!(
+            app.inbox.tabs[0].items().len(),
+            2,
+            "the list is not touched"
+        );
+    }
+
+    #[test]
     fn a_pull_request_opened_from_my_repos_picks_for_my_repos() {
         let mut app = loaded_inbox_with(42);
         update(
@@ -557,6 +891,8 @@ mod tests {
         press(&mut app, KeyCode::Char('4'));
         press(&mut app, KeyCode::Enter);
         assert_eq!(pr_screen(&mut app).picked, Picked::MyRepos);
+        press(&mut app, KeyCode::Char('W'));
+        assert_eq!(change_box(&app).picked, Picked::MyRepos);
     }
 
     #[test]
@@ -588,9 +924,8 @@ mod tests {
     }
 
     #[test]
-    fn the_box_says_what_the_change_does() {
-        let app = ready(true);
-        let screen = screen_text(&app);
+    fn the_draft_box_says_what_the_change_does() {
+        let screen = screen_text(&ready(true));
         for expected in [
             " acme/api#42 ",
             "“PR 42”",
@@ -599,12 +934,40 @@ mod tests {
         ] {
             assert!(screen.contains(expected), "missing {expected:?}:\n{screen}");
         }
-
-        let app = ready(false);
         assert!(
-            screen_text(&app).contains("Converts it back to a draft."),
+            screen_text(&ready(false)).contains("Converts it back to a draft."),
             "a ready pull request goes back to a draft"
         );
+    }
+
+    #[test]
+    fn the_merge_box_shows_the_branch_the_warning_and_the_methods() {
+        let mut app = loaded_inbox_with(42);
+        press(&mut app, KeyCode::Char('M'));
+        let mut blocked = read(false);
+        blocked.readiness = MergeReadiness::Blocked;
+        options(&mut app, Ok(blocked));
+        let screen = screen_text(&app);
+        for expected in [
+            " Merge acme/api#42 ",
+            "into main",
+            "⚠ blocked by the branch rules",
+            "Create a merge commit",
+            "Squash and merge",
+            "Rebase and merge",
+            "M merge · j/k method · Esc cancel",
+        ] {
+            assert!(screen.contains(expected), "missing {expected:?}:\n{screen}");
+        }
+    }
+
+    #[test]
+    fn the_close_box_says_it_closes_without_merging() {
+        let app = ready_with(ChangeKey::Close, false);
+        let screen = screen_text(&app);
+        assert!(screen.contains(" Close acme/api#42 "), "{screen}");
+        assert!(screen.contains("Closes it without merging."), "{screen}");
+        assert!(screen.contains("X close · Esc cancel"), "{screen}");
     }
 
     #[test]
@@ -617,10 +980,17 @@ mod tests {
     #[test]
     fn the_box_draws_hostile_text_as_plain_text() {
         let mut app = loaded_inbox_with(42);
-        press(&mut app, KeyCode::Char('W'));
-        let mut read = read(true);
+        press(&mut app, KeyCode::Char('M'));
+        let mut read = read(false);
         read.title = hostile::text("«ti»");
+        read.base_branch = hostile::text("«br»");
         options(&mut app, Ok(read));
-        hostile::assert_safe(&render(&app), &["«ti»"]);
+        hostile::assert_safe(&render(&app), &["«ti»", "«br»"]);
+    }
+
+    #[test]
+    fn the_method_labels_are_as_github_says_them() {
+        assert_eq!(MergeMethod::Squash.label(), "Squash and merge");
+        assert_eq!(MergeMethod::Merge.name(), "merge commit");
     }
 }

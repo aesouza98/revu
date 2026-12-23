@@ -158,6 +158,19 @@ impl Inbox {
         }
     }
 
+    /// Drop `id` from every tab that lists it. The selection stays on the same
+    /// pull request if it is still there, else on the same row.
+    pub fn remove(&mut self, id: &PullRequestRef) {
+        let needle = self.needle();
+        for tab in &mut self.tabs {
+            let listed = tab.page.pull_requests.len();
+            tab.page.pull_requests.retain(|pr| &pr.id != id);
+            if tab.page.pull_requests.len() != listed {
+                tab.refilter(needle.as_ref());
+            }
+        }
+    }
+
     pub fn active(&self) -> &InboxTab {
         &self.tabs[self.active]
     }

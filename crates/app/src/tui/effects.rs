@@ -167,6 +167,31 @@ impl EffectRunner {
                     });
                 });
             }
+            Effect::Merge(merge) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = merge.pull_request().clone();
+                    let method = merge.method();
+                    let result = manage.merge(merge).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "merging a pull request failed");
+                    }
+                    let _ = tx.send(Msg::Merged { id, method, result });
+                });
+            }
+            Effect::Close(close) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = close.pull_request().clone();
+                    let result = manage.close(close).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "closing a pull request failed");
+                    }
+                    let _ = tx.send(Msg::Closed { id, result });
+                });
+            }
             Effect::OpenUrl(url) => {
                 if let Err(error) = open::that_detached(url.as_str()) {
                     let _ = self

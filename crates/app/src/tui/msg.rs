@@ -1,8 +1,8 @@
 use crossterm::event::KeyEvent;
 use revu_kernel::{LineAnchor, PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{
-    ChangeError, ChangeOptions, DraftChange, InboxFilter, InboxPage, InboxSort, PullRequest,
-    RequiredCiReport,
+    ChangeError, ChangeOptions, Close, DraftChange, InboxFilter, InboxPage, InboxSort, Merge,
+    MergeMethod, PullRequest, RequiredCiReport,
 };
 use revu_review::domain::{CommentText, PostError, ReviewSubmission, Seen, Verdict};
 
@@ -47,6 +47,15 @@ pub enum Msg {
     ChangeOptionsLoaded {
         id: PullRequestRef,
         result: Result<Box<ChangeOptions>, String>,
+    },
+    Merged {
+        id: PullRequestRef,
+        method: MergeMethod,
+        result: Result<(), ChangeError>,
+    },
+    Closed {
+        id: PullRequestRef,
+        result: Result<(), ChangeError>,
     },
     /// The answer to a draft-state change: `to_draft` is the state it asked for.
     DraftSet {
@@ -100,6 +109,10 @@ pub enum Effect {
     LoadChangeOptions(PullRequestRef),
     /// Mark a pull request ready for review, or a draft again, once.
     SetDraft(DraftChange),
+    /// Merge a pull request, once.
+    Merge(Merge),
+    /// Close a pull request, once.
+    Close(Close),
     /// Send a review, once.
     SubmitReview {
         review: ReviewSubmission,
