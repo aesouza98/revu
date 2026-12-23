@@ -283,6 +283,39 @@ async fn required_checks_read_the_base_branch_protection_once() {
     assert_eq!(report.results[1].1.all, Some(CiStatus::Failed));
 }
 
+/// A full page's checks go out as several smaller queries at once, faster
+/// than one big one; every pull request is answered, in the order asked.
+#[tokio::test]
+async fn a_pages_checks_are_asked_in_parallel_batches() {
+    let (server, adapter) = github().await;
+    // Every alias a batch can use, so one answer fits both batches.
+    let data: serde_json::Map<String, Value> = (0..25)
+        .map(|i| (format!("p{i}"), checks("SUCCESS")))
+        .collect();
+    Mock::given(path("/graphql"))
+        .respond_with(ok(json!({ "data": data })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/api/branches/main"))
+        .respond_with(main_requires_build())
+        .mount(&server)
+        .await;
+
+    let asked: Vec<PullRequestRef> = (1..=30).map(acme).collect();
+    let report = browse(&adapter).required_ci(&asked).await;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let answered: Vec<PullRequestRef> = report.results.iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(answered, asked);
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|(_, reading)| reading.required == Some(RequiredCi::Passed))
+    );
+}
+
 /// The CI column of two tabs, or a tab and its refresh, read a base
 /// branch's protection once: it's reused for a few minutes.
 #[tokio::test]
