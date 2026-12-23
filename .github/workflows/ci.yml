@@ -104,9 +104,13 @@ jobs:
       - run: cargo fetch --locked
       # A dead proxy: the integration tests' client must never use one
       # (GithubClient::for_test_server), or every HTTP test fails here.
+      # NO_PROXY is read before no_proxy, so a runner's own exceptions
+      # (such as no_proxy=localhost) can't turn this off; it names a host
+      # nothing uses rather than nothing, as an empty value may be dropped.
       - run: cargo test --workspace --locked --offline
         env:
           HTTP_PROXY: http://127.0.0.1:9
+          NO_PROXY: example.invalid
 
   # Broken or private doc links fail, like clippy warnings.
   doc:
