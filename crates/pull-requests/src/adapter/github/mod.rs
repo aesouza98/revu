@@ -5,6 +5,8 @@ mod finder;
 mod reader;
 mod required_checks;
 
+use std::sync::Arc;
+
 use revu_github::{GithubClient, GithubError};
 use serde::Deserialize;
 
@@ -13,11 +15,16 @@ use crate::domain::{CiStatus, PullRequestError, ReviewDecision};
 #[derive(Debug, Clone)]
 pub struct GithubPullRequests {
     client: GithubClient,
+    /// Base branches' protection, shared by every tab, refresh and clone.
+    protections: Arc<required_checks::ProtectionCache>,
 }
 
 impl GithubPullRequests {
     pub fn new(client: GithubClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            protections: Arc::default(),
+        }
     }
 }
 

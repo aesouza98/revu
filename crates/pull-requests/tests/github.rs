@@ -218,28 +218,43 @@ async fn bad_credentials_say_so() {
     );
 }
 
+/// One pull request on `main` whose only check, `build` from GitHub Actions,
+/// ended in `state`; `isRequired` is false, so only `main`'s protection can
+/// make it required.
+fn checks(state: &str) -> Value {
+    json!({ "pullRequest": {
+        "baseRefName": "main",
+        "baseRef": { "rules": { "nodes": [] } },
+        "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
+            "totalCount": 1,
+            "nodes": [{
+                "__typename": "CheckRun",
+                "name": "build",
+                "status": "COMPLETED",
+                "conclusion": state,
+                "isRequired": false,
+                "checkSuite": { "app": { "databaseId": 15368 } },
+            }],
+        }}}}]},
+    }})
+}
+
+/// `main` requires `build` from GitHub Actions.
+fn main_requires_build() -> ResponseTemplate {
+    ok(json!({
+        "protected": true,
+        "protection": { "required_status_checks": {
+            "enforcement_level": "non_admins",
+            "checks": [{ "context": "build", "app_id": 15368 }],
+        }},
+    }))
+}
+
 /// The CI column: one query for the list's required checks, then each
 /// base branch's classic protection, once per branch.
 #[tokio::test]
 async fn required_checks_read_the_base_branch_protection_once() {
     let (server, adapter) = github().await;
-    let checks = |state: &str| {
-        json!({ "pullRequest": {
-            "baseRefName": "main",
-            "baseRef": { "rules": { "nodes": [] } },
-            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": {
-                "totalCount": 1,
-                "nodes": [{
-                    "__typename": "CheckRun",
-                    "name": "build",
-                    "status": "COMPLETED",
-                    "conclusion": state,
-                    "isRequired": false,
-                    "checkSuite": { "app": { "databaseId": 15368 } },
-                }],
-            }}}}]},
-        }})
-    };
     Mock::given(path("/graphql"))
         .and(body_partial_json(json!({ "variables": {
             "o0": "acme", "r0": "api", "n0": 1, "o1": "acme", "r1": "api", "n1": 2,
@@ -253,13 +268,7 @@ async fn required_checks_read_the_base_branch_protection_once() {
         .await;
     Mock::given(method("GET"))
         .and(path("/repos/acme/api/branches/main"))
-        .respond_with(ok(json!({
-            "protected": true,
-            "protection": { "required_status_checks": {
-                "enforcement_level": "non_admins",
-                "checks": [{ "context": "build", "app_id": 15368 }],
-            }},
-        })))
+        .respond_with(main_requires_build())
         .expect(1)
         .mount(&server)
         .await;
@@ -272,6 +281,54 @@ async fn required_checks_read_the_base_branch_protection_once() {
         [Some(RequiredCi::Passed), Some(RequiredCi::Failed)]
     );
     assert_eq!(report.results[1].1.all, Some(CiStatus::Failed));
+}
+
+/// The CI column of two tabs, or a tab and its refresh, read a base
+/// branch's protection once: it's reused for a few minutes.
+#[tokio::test]
+async fn tabs_and_refreshes_reuse_a_branchs_protection() {
+    let (server, adapter) = github().await;
+    Mock::given(path("/graphql"))
+        .respond_with(ok(json!({ "data": { "p0": checks("SUCCESS") } })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/api/branches/main"))
+        .respond_with(main_requires_build())
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    for _ in 0..2 {
+        let report = browse(&adapter).required_ci(&[acme(1)]).await;
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        assert_eq!(report.results[0].1.required, Some(RequiredCi::Passed));
+    }
+}
+
+/// A branch whose protection couldn't be read isn't remembered as such: the
+/// next load asks again, and meanwhile the result is unknown, never passed.
+#[tokio::test]
+async fn an_unreadable_branch_is_asked_again() {
+    let (server, adapter) = github().await;
+    Mock::given(path("/graphql"))
+        .respond_with(ok(json!({ "data": { "p0": checks("SUCCESS") } })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/api/branches/main"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    for _ in 0..2 {
+        let report = browse(&adapter).required_ci(&[acme(1)]).await;
+        assert_eq!(report.results[0].1.required, None);
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    }
 }
 
 #[tokio::test]

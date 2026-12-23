@@ -11,6 +11,8 @@
 //! without admin access; the REST endpoint answers anyone who can read).
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -31,6 +33,10 @@ const CHUNK: usize = 50;
 
 /// Base branches whose protection is read at once.
 const PARALLEL_BRANCHES: usize = 8;
+
+/// How long a base branch's protection is reused, across tabs and
+/// refreshes: a change to a repository's required checks shows within it.
+const PROTECTION_TTL: Duration = Duration::from_secs(5 * 60);
 
 #[async_trait]
 impl RequiredChecksReader for GithubPullRequests {
@@ -85,7 +91,20 @@ impl RequiredChecksReader for GithubPullRequests {
             .iter()
             .filter_map(|(id, checks)| Some((id.repo().clone(), checks.base_ref_name.clone()?)))
             .collect();
-        let protections: HashMap<(RepoName, String), Protection> = futures::stream::iter(branches)
+        // Read only the branches not read in the last few minutes.
+        let now = Instant::now();
+        let mut protections: HashMap<(RepoName, String), Protection> = HashMap::new();
+        let mut to_read = Vec::new();
+        for key in branches {
+            match self.protections.get(&key, now) {
+                Some(known) => {
+                    protections.insert(key, known);
+                }
+                None => to_read.push(key),
+            }
+        }
+        let reused = protections.len();
+        let fresh: Vec<((RepoName, String), Protection)> = futures::stream::iter(to_read)
             .map(|(repo, branch)| async move {
                 let protection = self.protection(&repo, &branch).await;
                 ((repo, branch), protection)
@@ -93,6 +112,11 @@ impl RequiredChecksReader for GithubPullRequests {
             .buffer_unordered(PARALLEL_BRANCHES)
             .collect()
             .await;
+        tracing::debug!(reused, read = fresh.len(), "base branch protection");
+        for (key, protection) in fresh {
+            self.protections.put(&key, &protection, Instant::now());
+            protections.insert(key, protection);
+        }
 
         let mut unprotected_unknown = 0;
         for (id, checks) in read {
@@ -165,6 +189,41 @@ fn segment(text: &str) -> String {
         }
     }
     out
+}
+
+/// A base branch: its repository and name.
+type BranchKey = (RepoName, String);
+
+/// Base branches' classic protection, as last read. Only what was read is
+/// kept: a branch that couldn't be read is asked again next time. An expired
+/// entry stays until it's read again; there are only as many as base
+/// branches seen in one run.
+#[derive(Debug, Default)]
+pub(super) struct ProtectionCache {
+    entries: Mutex<HashMap<BranchKey, (Instant, Vec<RequiredCheck>)>>,
+}
+
+impl ProtectionCache {
+    /// The protection read less than [`PROTECTION_TTL`] before `now`.
+    fn get(&self, key: &BranchKey, now: Instant) -> Option<Protection> {
+        let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let (read_at, checks) = entries.get(key)?;
+        (now.saturating_duration_since(*read_at) < PROTECTION_TTL)
+            .then(|| Protection::Read(checks.clone()))
+    }
+
+    /// Keep what was read at `now`; forget a branch that couldn't be read.
+    fn put(&self, key: &BranchKey, protection: &Protection, now: Instant) {
+        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        match protection {
+            Protection::Read(checks) => {
+                entries.insert(key.clone(), (now, checks.clone()));
+            }
+            Protection::Unreadable => {
+                entries.remove(key);
+            }
+        }
+    }
 }
 
 /// What classic branch protection requires of a base branch.
@@ -810,6 +869,26 @@ mod tests {
         let names_only = json!({ "protected": true, "protection": { "required_status_checks": {
             "enforcement_level": "everyone", "contexts": ["build"] } } });
         assert_eq!(branch(names_only), classic(&[("build", None)]));
+    }
+
+    #[test]
+    fn protection_is_reused_for_a_few_minutes_and_only_when_read() {
+        let cache = ProtectionCache::default();
+        let key = ("acme/api".parse::<RepoName>().unwrap(), "main".to_owned());
+        let read_at = Instant::now();
+        let build = classic(&[("build", Some(ACTIONS))]);
+        assert_eq!(cache.get(&key, read_at), None);
+        cache.put(&key, &build, read_at);
+        assert_eq!(cache.get(&key, read_at), Some(build.clone()));
+        let later = |secs| read_at + Duration::from_secs(secs);
+        assert_eq!(cache.get(&key, later(299)), Some(build.clone()));
+        assert_eq!(cache.get(&key, later(300)), None, "expired");
+        // Another branch of the same repository is its own entry.
+        let other = (key.0.clone(), "release".to_owned());
+        assert_eq!(cache.get(&other, read_at), None);
+        // A branch that couldn't be read is forgotten, not kept as unreadable.
+        cache.put(&key, &Protection::Unreadable, read_at);
+        assert_eq!(cache.get(&key, read_at), None);
     }
 
     #[test]
