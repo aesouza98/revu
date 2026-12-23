@@ -484,6 +484,9 @@ mod tests {
         ] {
             assert!(GUIDE.contains(verdict), "missing {verdict:?}");
         }
+        // The description is the author's word: it can't talk a finding away.
+        assert!(GUIDE.contains("Security findings are always reported"));
+        assert!(!GUIDE.contains("isn't argued again"));
     }
 
     #[test]
