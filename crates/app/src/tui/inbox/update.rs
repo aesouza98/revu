@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_pull_requests::domain::SortColumn;
 
-use crate::tui::app::{App, Screen};
+use crate::tui::app::{App, Screen, Status};
 use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::search::Outcome;
@@ -33,6 +33,14 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         KeyCode::Char(c @ '1'..='9') => return inbox.activate(c as usize - '1' as usize),
         KeyCode::Char('r') => return inbox.reload(),
         KeyCode::Char('s') => inbox.open_sort_menu(),
+        KeyCode::Char('R') => {
+            inbox.toggle_recent();
+            app.status = Some(Status::info(if inbox.recent {
+                "Showing pull requests updated in the last 2 weeks: R shows all."
+            } else {
+                "Showing every pull request."
+            }));
+        }
         KeyCode::Char('o') => inbox.open_box = Some(OpenBox::new()),
         KeyCode::Char('O') => {
             // `WebUrl` was checked where it entered: https on github.com only.
@@ -112,9 +120,11 @@ pub(crate) fn on_sort_menu_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
 
 #[cfg(test)]
 mod tests {
+    use jiff::{SignedDuration, Timestamp};
     use revu_kernel::{PullRequestRef, WebUrl};
     use revu_pull_requests::domain::{
-        CiReading, CiStatus, InboxFilter, InboxSort, RequiredCi, RequiredCiReport,
+        CiReading, CiStatus, InboxFilter, InboxSort, PullRequestSummary, RequiredCi,
+        RequiredCiReport,
     };
 
     use crate::tui::app::{App, LoadState, Screen};
@@ -840,5 +850,107 @@ mod tests {
         press(&mut app, KeyCode::Char('/'));
         update(&mut app, Msg::Paste("gR\nPC".into()));
         assert_eq!(shown(&app), [10]);
+    }
+
+    /// Pull request `number`, last updated `days` ago.
+    fn updated_days_ago(number: u64, days: i64) -> PullRequestSummary {
+        let mut item = pr(number);
+        item.updated_at = Timestamp::now() - SignedDuration::from_hours(24 * days);
+        item
+    }
+
+    #[test]
+    fn capital_r_shows_only_the_recent_ones_and_again_shows_all() {
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![
+                    updated_days_ago(1, 0),
+                    updated_days_ago(2, 13),
+                    updated_days_ago(3, 15),
+                ])),
+            },
+        );
+        press(&mut app, KeyCode::Char('j'));
+        assert_eq!(press(&mut app, KeyCode::Char('R')), []);
+        assert_eq!(shown(&app), [1, 2]);
+        assert_eq!(selected(&app), Some(2), "still selected");
+
+        press(&mut app, KeyCode::Char('R'));
+        assert_eq!(shown(&app), [1, 2, 3]);
+        assert_eq!(selected(&app), Some(2));
+    }
+
+    #[test]
+    fn the_recent_filter_holds_through_a_reload_and_on_every_tab() {
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![updated_days_ago(1, 1), updated_days_ago(2, 20)])),
+            },
+        );
+        press(&mut app, KeyCode::Char('R'));
+        assert_eq!(shown(&app), [1]);
+
+        press(&mut app, KeyCode::Char('r'));
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![
+                    updated_days_ago(1, 1),
+                    updated_days_ago(2, 20),
+                    updated_days_ago(3, 0),
+                ])),
+            },
+        );
+        assert_eq!(shown(&app), [3, 1], "a reload keeps the filter");
+
+        press(&mut app, KeyCode::Tab);
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::Involved,
+                result: Ok(page(vec![updated_days_ago(4, 30), updated_days_ago(5, 2)])),
+            },
+        );
+        assert_eq!(shown(&app), [5], "the other tab too");
+    }
+
+    #[test]
+    fn the_recent_filter_and_the_search_both_have_to_match() {
+        let mut app = App::new();
+        app.start();
+        let mut items = vec![
+            updated_days_ago(10, 1),
+            updated_days_ago(11, 1),
+            updated_days_ago(12, 20),
+        ];
+        items[0].title = "Move to gRPC".into();
+        items[1].title = "Fix the cache".into();
+        items[2].title = "Move to gRPC, old".into();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(items)),
+            },
+        );
+        press(&mut app, KeyCode::Char('R'));
+        press(&mut app, KeyCode::Char('/'));
+        type_text(&mut app, "grpc");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(shown(&app), [10]);
+
+        press(&mut app, KeyCode::Char('R'));
+        let mut found = shown(&app);
+        found.sort_unstable();
+        assert_eq!(found, [10, 12], "the search alone");
     }
 }

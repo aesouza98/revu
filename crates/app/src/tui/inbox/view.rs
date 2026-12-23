@@ -64,8 +64,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     );
 
     // `all_counts`: every tab shows its count, or only the active one.
-    // While searching, a count says how many match of how many loaded.
-    let searching = app.inbox.needle().is_some();
+    // While searching or recent, a count says how many match of how many loaded.
+    let searching = app.inbox.needle().is_some() || app.inbox.recent;
     let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
         app.inbox
             .tabs
@@ -124,10 +124,15 @@ fn short_label(filter: InboxFilter) -> &'static str {
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
     let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
-    let title = if refreshing {
-        format!(" {} {} refreshing ", tab.filter.label(), spinner(app))
+    let label = if app.inbox.recent {
+        format!("{} · last 2 weeks", tab.filter.label())
     } else {
-        format!(" {} ", tab.filter.label())
+        tab.filter.label().to_owned()
+    };
+    let title = if refreshing {
+        format!(" {label} {} refreshing ", spinner(app))
+    } else {
+        format!(" {label} ")
     };
     let mut block = Block::bordered()
         .title(title)
@@ -229,17 +234,25 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Span::raw("Press r to retry.").dark_gray(),
         ]),
         LoadState::Loaded if !tab.items().is_empty() => {
-            // Only a search hides what was loaded.
+            // What hides what was loaded: the search, the recent filter, or both.
             let searched = app
                 .inbox
                 .search
                 .as_ref()
-                .map(Search::shown)
-                .unwrap_or_default();
-            Line::from(format!(
-                " Nothing in this filter matches “{searched}”. Esc clears the search."
-            ))
-            .dark_gray()
+                .and_then(|search| search.needle().map(|_| search.shown()));
+            let text = match (searched, app.inbox.recent) {
+                (Some(searched), true) => format!(
+                    " Nothing updated in the last 2 weeks matches “{searched}”. Esc clears the search; R shows all."
+                ),
+                (Some(searched), false) => {
+                    format!(" Nothing in this filter matches “{searched}”. Esc clears the search.")
+                }
+                (None, _) => {
+                    " Nothing here was updated in the last 2 weeks. R shows every pull request."
+                        .to_owned()
+                }
+            };
+            Line::from(text).dark_gray()
         }
         LoadState::Loaded => {
             Line::from(" Nothing here: no open pull requests match this filter.").dark_gray()
@@ -305,6 +318,7 @@ pub const HINTS: &[(&str, &str)] = &[
     ("Tab", "filter"),
     ("/", "search"),
     ("s", "sort"),
+    ("R", "recent"),
     ("o", "go to PR"),
     ("O", "browser"),
     ("r", "refresh"),
@@ -324,6 +338,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("n / N", "next / previous match, once kept"),
     ("s", "sort by a column, or reverse it"),
     ("s, then Ctrl+S", "save the sort as your default"),
+    ("R", "only the last 2 weeks, or all"),
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("r", "refresh this filter"),
@@ -808,5 +823,33 @@ mod tests {
         hostile::assert_safe(&render_buffer(&app), &["«se»"]);
         let screen = render(&app);
         assert!(screen.contains("matches “«se»"), "{screen}");
+    }
+
+    #[test]
+    fn recent_says_so_in_the_title_and_when_nothing_is_recent() {
+        let mut app = App::new();
+        app.start();
+        let mut old = pr(1, "Old", None, false);
+        old.updated_at = Timestamp::now() - SignedDuration::from_hours(24 * 30);
+        load(
+            &mut app,
+            InboxPage {
+                pull_requests: vec![old],
+                total_matches: 1,
+                warnings: vec![],
+            },
+        );
+        app.inbox.toggle_recent();
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · last 2 weeks"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(
+                "Nothing here was updated in the last 2 weeks. R shows every pull request."
+            ),
+            "{screen}"
+        );
     }
 }

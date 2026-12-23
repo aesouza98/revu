@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use jiff::{SignedDuration, Timestamp};
 use revu_kernel::text::visible;
 
 use super::{PullRequestSummary, RequiredCi, ReviewDecision};
@@ -136,6 +137,14 @@ pub fn sort(prs: &mut [PullRequestSummary], order: InboxSort) {
             .then_with(|| SortColumn::Age.compare(a, b))
             .then_with(|| a.id.cmp(&b.id))
     });
+}
+
+/// How far back the recent filter reaches.
+pub const RECENT: SignedDuration = SignedDuration::from_hours(14 * 24);
+
+/// Whether `pr` was updated in the two weeks before `now`.
+pub fn is_recent(pr: &PullRequestSummary, now: Timestamp) -> bool {
+    now.duration_since(pr.updated_at) <= RECENT
 }
 
 /// Compare other people's text as it is drawn: without the characters
@@ -349,5 +358,33 @@ mod tests {
             .collect::<Vec<_>>();
         sort(&mut prs, InboxSort::default().pick(SortColumn::Title));
         assert_eq!(numbers(&prs), [2, 3, 1]);
+    }
+
+    fn updated_at(updated_at: Timestamp) -> PullRequestSummary {
+        let mut pr = pr(1, 0, false);
+        pr.updated_at = updated_at;
+        pr
+    }
+
+    #[test]
+    fn exactly_two_weeks_old_is_recent() {
+        let now: Timestamp = "2026-12-23T12:00:00Z".parse().unwrap();
+        assert!(is_recent(&updated_at(now - RECENT), now));
+    }
+
+    #[test]
+    fn a_second_older_than_two_weeks_is_not_recent() {
+        let now: Timestamp = "2026-12-23T12:00:00Z".parse().unwrap();
+        let older = now - RECENT - SignedDuration::from_secs(1);
+        assert!(!is_recent(&updated_at(older), now));
+    }
+
+    #[test]
+    fn an_update_in_the_future_is_recent() {
+        let now: Timestamp = "2026-12-23T12:00:00Z".parse().unwrap();
+        assert!(is_recent(
+            &updated_at(now + SignedDuration::from_hours(1)),
+            now
+        ));
     }
 }

@@ -21,6 +21,7 @@ clean, plus something runnable or demonstrable.
       check, dimmed (the head commit's rollup, which can include checks a fork's author controls)
 - [x] sort menu (`s`): sort the inbox by any column, either way (CI by required checks only); drafts stay last;
       `Ctrl+S` saves the sort as the default (`[pr_list]` in the config file)
+- [x] `R` on the PR list: only the pull requests updated in the last 2 weeks, on every filter
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request

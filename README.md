@@ -40,6 +40,8 @@ cargo run --release -- https://github.com/owner/repo/pull/123
 With revu running, `o` on the PR list does the same: type the name or paste the link, then `Enter`.
 `O` opens the selected pull request on GitHub.
 
+`R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
+
 ## Configuration (optional)
 
 `revu` runs without a config file. To add a *Favourites* tab, the first one, with the open pull requests

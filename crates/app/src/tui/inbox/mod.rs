@@ -8,6 +8,7 @@ mod view;
 
 use std::collections::HashMap;
 
+use jiff::Timestamp;
 use revu_kernel::PullRequestRef;
 use revu_pull_requests::domain::inbox;
 use revu_pull_requests::domain::{
@@ -39,6 +40,14 @@ pub struct Inbox {
     pub open_box: Option<OpenBox>,
     /// Narrows every tab, until it's cleared.
     pub search: Option<Search>,
+    /// Only pull requests updated in the last two weeks.
+    pub recent: bool,
+}
+
+/// What narrows the tabs: the search, and the recent filter's clock.
+struct Narrow {
+    needle: Option<Needle>,
+    recent_at: Option<Timestamp>,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -72,6 +81,7 @@ impl Inbox {
             sort_menu: None,
             open_box: None,
             search: None,
+            recent: false,
         }
     }
 
@@ -99,13 +109,27 @@ impl Inbox {
         self.search.as_ref().and_then(Search::needle)
     }
 
+    /// What the tabs are narrowed by now. The only place the clock is read.
+    fn narrow(&self) -> Narrow {
+        Narrow {
+            needle: self.needle(),
+            recent_at: self.recent.then(Timestamp::now),
+        }
+    }
+
     /// Narrow every tab by the search as it now is, keeping each tab's
     /// selection where it can.
     pub fn refilter(&mut self) {
-        let needle = self.needle();
+        let narrow = self.narrow();
         for tab in &mut self.tabs {
-            tab.refilter(needle.as_ref());
+            tab.refilter(&narrow);
         }
+    }
+
+    /// Show only the recent pull requests, or every one again.
+    pub fn toggle_recent(&mut self) {
+        self.recent = !self.recent;
+        self.refilter();
     }
 
     /// Open the sort menu on the column the inbox is sorted by.
@@ -122,9 +146,9 @@ impl Inbox {
     pub fn sort_by(&mut self, column: SortColumn) {
         self.sort = self.sort.pick(column);
         self.sort_menu = None;
-        let needle = self.needle();
+        let narrow = self.narrow();
         for tab in &mut self.tabs {
-            tab.sort(self.sort, needle.as_ref());
+            tab.sort(self.sort, &narrow);
         }
     }
 
@@ -190,7 +214,7 @@ impl Inbox {
         filter: InboxFilter,
         result: Result<InboxPage, String>,
     ) -> Vec<Effect> {
-        let needle = self.needle();
+        let narrow = self.narrow();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return Vec::new();
         };
@@ -219,7 +243,7 @@ impl Inbox {
                 }
                 tab.page = page;
                 inbox::sort(&mut tab.page.pull_requests, self.sort);
-                tab.shown = shown(&tab.page.pull_requests, needle.as_ref());
+                tab.shown = shown(&tab.page.pull_requests, &narrow);
                 tab.reselect(selected.as_ref());
                 tab.load = LoadState::Loaded;
                 // All of them, not only those the search shows.
@@ -245,7 +269,7 @@ impl Inbox {
     /// sort again if the list is sorted by CI. A pull request no longer
     /// listed is skipped; one not in the report keeps what it had.
     pub fn receive_required_ci(&mut self, filter: InboxFilter, report: RequiredCiReport) {
-        let needle = self.needle();
+        let narrow = self.narrow();
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.filter == filter) else {
             return;
         };
@@ -262,7 +286,7 @@ impl Inbox {
             }
         }
         if self.sort.column == SortColumn::Ci {
-            tab.sort(self.sort, needle.as_ref());
+            tab.sort(self.sort, &narrow);
         }
     }
 }
@@ -339,18 +363,18 @@ impl InboxTab {
     }
 
     /// Reorder the list, keeping the same pull request selected.
-    fn sort(&mut self, order: InboxSort, needle: Option<&Needle>) {
+    fn sort(&mut self, order: InboxSort, narrow: &Narrow) {
         let selected = self.selected_item().map(|pr| pr.id.clone());
         inbox::sort(&mut self.page.pull_requests, order);
-        self.shown = shown(&self.page.pull_requests, needle);
+        self.shown = shown(&self.page.pull_requests, narrow);
         self.reselect(selected.as_ref());
     }
 
-    /// Show what `needle` matches, keeping the same pull request selected
+    /// Show what `narrow` keeps, keeping the same pull request selected
     /// if it's still shown.
-    fn refilter(&mut self, needle: Option<&Needle>) {
+    fn refilter(&mut self, narrow: &Narrow) {
         let selected = self.selected_item().map(|pr| pr.id.clone());
-        self.shown = shown(&self.page.pull_requests, needle);
+        self.shown = shown(&self.page.pull_requests, narrow);
         self.reselect(selected.as_ref());
     }
 
@@ -362,11 +386,18 @@ impl InboxTab {
     }
 }
 
-/// Where in `all` the pull requests `needle` matches are: all of them
-/// without one.
-fn shown(all: &[PullRequestSummary], needle: Option<&Needle>) -> Vec<usize> {
+/// Where in `all` the pull requests `narrow` keeps are: all of them with
+/// nothing to narrow by.
+fn shown(all: &[PullRequestSummary], narrow: &Narrow) -> Vec<usize> {
     (0..all.len())
-        .filter(|&at| needle.is_none_or(|needle| matches(&all[at], needle)))
+        .filter(|&at| {
+            let pr = &all[at];
+            narrow
+                .needle
+                .as_ref()
+                .is_none_or(|needle| matches(pr, needle))
+                && narrow.recent_at.is_none_or(|now| inbox::is_recent(pr, now))
+        })
         .collect()
 }
 
