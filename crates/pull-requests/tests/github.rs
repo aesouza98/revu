@@ -283,6 +283,52 @@ async fn required_checks_read_the_base_branch_protection_once() {
     assert_eq!(report.results[1].1.all, Some(CiStatus::Failed));
 }
 
+/// A full page's checks go out as several smaller queries at once, faster
+/// than one big one; every pull request gets its own batch's answer, in the
+/// order asked.
+#[tokio::test]
+async fn a_pages_checks_are_asked_in_parallel_batches() {
+    let (server, adapter) = github().await;
+    let answer = |count: usize, state: &str| {
+        let data: serde_json::Map<String, Value> = (0..count)
+            .map(|i| (format!("p{i}"), checks(state)))
+            .collect();
+        ok(json!({ "data": data }))
+    };
+    // Each batch is told apart by its first pull request: #1 to #25 passed
+    // their checks, #26 to #30 failed them.
+    Mock::given(path("/graphql"))
+        .and(body_partial_json(json!({ "variables": { "n0": 1 } })))
+        .respond_with(answer(25, "SUCCESS"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/graphql"))
+        .and(body_partial_json(json!({ "variables": { "n0": 26 } })))
+        .respond_with(answer(5, "FAILURE"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/api/branches/main"))
+        .respond_with(main_requires_build())
+        .mount(&server)
+        .await;
+
+    let asked: Vec<PullRequestRef> = (1..=30).map(acme).collect();
+    let report = browse(&adapter).required_ci(&asked).await;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let answered: Vec<PullRequestRef> = report.results.iter().map(|(id, _)| id.clone()).collect();
+    assert_eq!(answered, asked);
+    let required: Vec<Option<RequiredCi>> = report
+        .results
+        .iter()
+        .map(|(_, reading)| reading.required)
+        .collect();
+    assert_eq!(required[..25], [Some(RequiredCi::Passed); 25]);
+    assert_eq!(required[25..], [Some(RequiredCi::Failed); 5]);
+}
+
 /// The CI column of two tabs, or a tab and its refresh, read a base
 /// branch's protection once: it's reused for a few minutes.
 #[tokio::test]
