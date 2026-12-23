@@ -42,7 +42,7 @@ With revu running, `o` on the PR list does the same: type the name or paste the 
 
 `R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
 
-`f` on the PR list picks the repositories shown: `Space` hides or shows one, `Enter` shows only that one, `a` shows all again. It lasts until revu closes.
+`f` on the PR list picks the repositories shown: `Space` hides or shows one, `Enter` shows only that one, `a` shows all again. revu saves the choice when it quits (`state.toml`, next to the config file) and starts with it.
 
 ## Releases
 

@@ -6,7 +6,7 @@ use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxSort};
 use revu_review::domain::ReviewDraft;
 
-use super::inbox::Inbox;
+use super::inbox::{Inbox, RepoFilter};
 use super::msg::Effect;
 use super::pull_request::PullRequestScreen;
 
@@ -69,6 +69,11 @@ impl App {
     /// The PR list sorted by `sort` until the user picks another.
     pub fn with_sort(mut self, sort: InboxSort) -> Self {
         self.inbox.sort = sort;
+        self
+    }
+
+    pub fn with_repos(mut self, repos: RepoFilter) -> Self {
+        self.inbox.repos = repos;
         self
     }
 
