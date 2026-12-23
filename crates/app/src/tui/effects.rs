@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::inbox;
 use super::msg::{Effect, Msg};
 use crate::bootstrap::Services;
 use crate::config;
@@ -129,6 +130,13 @@ impl EffectRunner {
                         comments,
                         result,
                     });
+                });
+            }
+            Effect::CatchUpList { round } => {
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(inbox::CATCH_UP).await;
+                    let _ = tx.send(Msg::CatchUpList { round });
                 });
             }
             Effect::OpenUrl(url) => {
