@@ -336,10 +336,14 @@ mod tests {
         assert_eq!(marks(&needle, "İstanbul"), ["İ"]);
         assert_eq!(needle.find_in("İİ"), [0..2, 2..4]);
         assert_eq!(needle.find_in("xİi"), [1..3, 3..4]);
-        // A match starting inside a character already marked is skipped,
-        // so the marks stay in order and apart.
+        // A match across characters marks each of them whole.
         let across = Needle::new("i̇i").unwrap();
         assert_eq!(marks(&across, "İİİ"), ["İİ"]);
+        // A match starting inside a character already marked is skipped,
+        // so the marks stay in order and apart: the dot then "i" is found
+        // at the first 'İ' (marking two) and again inside the second.
+        let dotted = Needle::new("\u{307}i").unwrap();
+        assert_eq!(marks(&dotted, "İİİ"), ["İİ"]);
         let line = marked("aİb".to_owned(), Some(&needle), Style::new());
         let texts: Vec<&str> = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(texts, ["a", "İ", "b"]);
