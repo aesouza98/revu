@@ -49,9 +49,10 @@ CONFIG:
 
 LOGS:
     Written to the user cache directory (revu/revu.log).
-    Set REVU_LOG (e.g. REVU_LOG=debug) to change the level.
-    At debug, it also records how long each GitHub request, each load
-    and any slow screen draw takes.
+    Set REVU_LOG (e.g. REVU_LOG=debug) to change the level of revu's own
+    lines; libraries log warnings only. At debug, it also records how long
+    each GitHub request, each load and any slow screen draw takes.
+    A full filter is used as written: REVU_LOG=debug,h2=debug.
 ";
 
 #[tokio::main]
