@@ -12,6 +12,8 @@ pub enum Msg {
     /// Text pasted into the terminal (bracketed paste): text, never keys.
     Paste(String),
     Tick,
+    /// Time to refresh the PR list.
+    Poll,
     InboxLoaded {
         filter: InboxFilter,
         result: Result<InboxPage, String>,
