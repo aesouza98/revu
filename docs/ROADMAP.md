@@ -110,6 +110,9 @@ Claude asks the owner first.
 - [ ] 4d "ask AI about this line" (`A` on the Files tab)
 - [ ] 4e local checkouts in config (the config's second section: split `config.rs` into a `config/`
       folder, one file per section); revu runs git itself, offline (#19)
+- [x] review guide: how the agent reviews (a checklist by what the diff touches, a threat model, severities,
+      the full review's format and verdicts), compiled into the system prompt on every turn; it names no
+      agent, so it serves any adapter
 - **Demo:** press `3`, `Enter` and get a review that streams in while you read the diff
 
 ## Phase 5 — Polish (pick and choose)
