@@ -80,6 +80,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = config::load()?;
     let sort = config.sort;
+    let auto_refresh = config.auto_refresh;
     let services = bootstrap::wire(config).await?;
-    tui::run(services, pull_request, sort).await
+    tui::run(services, pull_request, sort, auto_refresh).await
 }

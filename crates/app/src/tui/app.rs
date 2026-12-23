@@ -77,6 +77,12 @@ impl App {
         self
     }
 
+    /// The PR list refreshes on its own only if `on`, until `p` changes it.
+    pub fn with_auto_refresh(mut self, on: bool) -> Self {
+        self.inbox.auto_refresh = on;
+        self
+    }
+
     /// Effects to run at startup.
     pub fn start(&mut self) -> Vec<Effect> {
         self.inbox.activate(0)

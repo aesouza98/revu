@@ -22,8 +22,8 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             Vec::new()
         }
         Msg::Poll => match app.screen {
-            Screen::Inbox => app.inbox.reload(),
-            Screen::PullRequest(_) => Vec::new(),
+            Screen::Inbox if app.inbox.auto_refresh => app.inbox.reload(),
+            _ => Vec::new(),
         },
         Msg::Key(key) => on_key(app, key),
         Msg::Paste(text) => {
@@ -1332,5 +1332,59 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(update(&mut app, Msg::Poll), []);
         assert!(matches!(app.screen, Screen::PullRequest(_)));
+    }
+
+    #[test]
+    fn p_pauses_the_auto_refresh_and_a_poll_then_does_nothing() {
+        let mut app = loaded_app(&[1, 2]);
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(
+            app.status,
+            Some(Status::info("Auto-refresh paused: p turns it back on."))
+        );
+        assert_eq!(update(&mut app, Msg::Poll), []);
+        assert_eq!(app.inbox.active().load, LoadState::Loaded);
+    }
+
+    #[test]
+    fn p_again_resumes_the_auto_refresh() {
+        let mut app = loaded_app(&[1]);
+        press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(
+            app.status,
+            Some(Status::info(
+                "Auto-refresh on: the list refreshes every 30 seconds."
+            ))
+        );
+        assert_eq!(
+            update(&mut app, Msg::Poll),
+            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
+        );
+    }
+
+    #[test]
+    fn r_still_reloads_while_the_auto_refresh_is_paused() {
+        let mut app = loaded_app(&[1]);
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(
+            press(&mut app, KeyCode::Char('r')),
+            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
+        );
+    }
+
+    #[test]
+    fn an_app_started_paused_ignores_the_polls() {
+        let mut app = App::new().with_auto_refresh(false);
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![pr(1)])),
+            },
+        );
+        assert_eq!(update(&mut app, Msg::Poll), []);
+        assert_eq!(app.inbox.active().load, LoadState::Loaded);
     }
 }

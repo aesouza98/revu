@@ -124,11 +124,14 @@ fn short_label(filter: InboxFilter) -> &'static str {
 fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
     let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
-    let label = if app.inbox.recent {
+    let mut label = if app.inbox.recent {
         format!("{} · last 2 weeks", tab.filter.label())
     } else {
         tab.filter.label().to_owned()
     };
+    if !app.inbox.auto_refresh {
+        label.push_str(" · auto-refresh paused");
+    }
     let title = if refreshing {
         format!(" {label} {} refreshing ", spinner(app))
     } else {
@@ -344,6 +347,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("W", "ready for review, or a draft again"),
     ("M / X", "merge / close: yours or My repos"),
     ("r", "refresh this filter"),
+    ("p", "pause or resume the auto-refresh"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
 ];
@@ -851,6 +855,18 @@ mod tests {
             screen.contains(
                 "Nothing here was updated in the last 2 weeks. R shows every pull request."
             ),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_paused_list_says_so_in_its_title() {
+        let mut app = three();
+        assert!(!render(&app).contains("auto-refresh paused"));
+        app.inbox.auto_refresh = false;
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · auto-refresh paused"),
             "{screen}"
         );
     }

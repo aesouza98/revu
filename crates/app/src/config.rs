@@ -22,12 +22,24 @@ use serde::Deserialize;
 const MAX_BYTES: u64 = 64 * 1024;
 
 /// What the config file sets.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// Repositories and organizations for the *Favourites* tab.
     pub favourites: Favourites,
     /// How the PR list is sorted when revu starts.
     pub sort: InboxSort,
+    /// Whether the PR list refreshes on its own at start.
+    pub auto_refresh: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            favourites: Favourites::default(),
+            sort: InboxSort::default(),
+            auto_refresh: true,
+        }
+    }
 }
 
 /// Where the config file is looked for: `$XDG_CONFIG_HOME/revu/config.toml`,
@@ -202,7 +214,12 @@ fn parse(text: &str) -> anyhow::Result<Config> {
         column: file.pr_list.sort.map_or(defaults.column, Into::into),
         direction: file.pr_list.order.map_or(defaults.direction, Into::into),
     };
-    Ok(Config { favourites, sort })
+    let auto_refresh = file.pr_list.auto_refresh.unwrap_or(true);
+    Ok(Config {
+        favourites,
+        sort,
+        auto_refresh,
+    })
 }
 
 // --- The file's layout; unknown keys are mistakes. ---
@@ -230,6 +247,7 @@ struct FavouritesSection {
 struct PrListSection {
     sort: Option<ColumnKey>,
     order: Option<DirectionKey>,
+    auto_refresh: Option<bool>,
 }
 
 /// A column as written in the file: [`column_key`] in reverse.
@@ -394,6 +412,39 @@ mod tests {
         assert!(error("[pr_list]\nsorting = \"age\"").contains("unknown field `sorting`"));
     }
 
+    #[test]
+    fn the_auto_refresh_is_read_and_on_by_default() {
+        assert!(
+            !parse("[pr_list]\nauto_refresh = false")
+                .unwrap()
+                .auto_refresh
+        );
+        assert!(
+            parse("[pr_list]\nauto_refresh = true")
+                .unwrap()
+                .auto_refresh
+        );
+        assert!(parse("[pr_list]").unwrap().auto_refresh);
+        assert!(parse("").unwrap().auto_refresh);
+        assert!(Config::default().auto_refresh);
+    }
+
+    #[test]
+    fn a_missing_file_refreshes_on_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            load_from(&dir.path().join("config.toml"))
+                .unwrap()
+                .auto_refresh
+        );
+    }
+
+    #[test]
+    fn a_non_boolean_auto_refresh_is_a_mistake() {
+        let text = error("[pr_list]\nauto_refresh = \"no\"");
+        assert!(text.contains("invalid type"), "{text}");
+    }
+
     /// Every sort revu can save.
     fn every_sort() -> impl Iterator<Item = InboxSort> {
         SortColumn::ALL.into_iter().flat_map(|column| {
@@ -433,6 +484,22 @@ mod tests {
         let config = load_from(&path).unwrap();
         assert_eq!(config.sort, sort);
         assert_eq!(config.favourites.repos()[0].to_string(), "acme/api");
+    }
+
+    #[test]
+    fn saving_the_sort_keeps_auto_refresh_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let line = "auto_refresh = false  # I refresh by hand\n";
+        fs::write(&path, format!("[pr_list]\nsort = \"age\"\n{line}")).unwrap();
+        let title = InboxSort {
+            column: SortColumn::Title,
+            direction: SortDirection::Ascending,
+        };
+        save_sort_to(&path, title).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(line), "{text}");
+        assert!(!load_from(&path).unwrap().auto_refresh);
     }
 
     #[test]
