@@ -39,6 +39,7 @@ cargo run --release -- https://github.com/owner/repo/pull/123
 
 With revu running, `o` on the PR list does the same: type the name or paste the link, then `Enter`.
 `O` opens the selected pull request on GitHub.
+The PR list refreshes its active tab on its own every 30 seconds while it is on screen; `r` still refreshes at once.
 
 ## Configuration (optional)
 
