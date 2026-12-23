@@ -219,9 +219,10 @@ is posted twice (`.expect(1)` on the POST). They need no account, no token and n
 
 The client sends its token over https only. Tests reach the fake through
 `GithubClient::for_test_server`, behind `revu-github`'s `test-server` feature: plain http to
-`127.0.0.1` or `localhost` with a port, nothing else, and never through a proxy (reqwest would
-otherwise send them to `$HTTP_PROXY`, which makes no exception for `127.0.0.1`). Crates turn it on only under
-`[dev-dependencies]`, so it never reaches the `revu` binary, and CI fails if it does.
+`127.0.0.1` or `localhost` with a port, nothing else. Never through a proxy, either: reqwest would
+send the requests to `$HTTP_PROXY`, which makes no exception for `127.0.0.1`, so CI runs the tests
+behind a dead one. Crates turn the feature on only under `[dev-dependencies]`, so it never reaches
+the `revu` binary, and CI fails if it does.
 
 Checking against the real GitHub stays manual: live runs on a private sandbox repository, each with
 its owner's go-ahead, never in CI.
