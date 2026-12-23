@@ -39,6 +39,10 @@ pub struct Inbox {
     pub open_box: Option<OpenBox>,
     /// Narrows every tab, until it's cleared.
     pub search: Option<Search>,
+    /// Something may have changed on GitHub since the tabs loaded (a
+    /// review, comment or reply was posted): they refresh when the list is
+    /// shown again.
+    pub stale: bool,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -72,6 +76,7 @@ impl Inbox {
             sort_menu: None,
             open_box: None,
             search: None,
+            stale: false,
         }
     }
 
@@ -181,6 +186,24 @@ impl Inbox {
         }
         tab.load = LoadState::Loading;
         vec![Effect::LoadInbox(tab.filter)]
+    }
+
+    /// Fetch every tab that has loaded again, the one shown first, keeping
+    /// what's shown until results arrive. A tab never loaded loads fresh
+    /// when it's shown; one loading isn't asked twice.
+    pub fn refresh_all(&mut self) -> Vec<Effect> {
+        self.stale = false;
+        let active = self.active;
+        let order = std::iter::once(active).chain((0..self.tabs.len()).filter(|&i| i != active));
+        order
+            .filter_map(|i| {
+                let tab = &mut self.tabs[i];
+                matches!(tab.load, LoadState::Loaded | LoadState::Failed(_)).then(|| {
+                    tab.load = LoadState::Loading;
+                    Effect::LoadInbox(tab.filter)
+                })
+            })
+            .collect()
     }
 
     /// Show a tab's new results, then read their required checks: the CI

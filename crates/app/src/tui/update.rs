@@ -49,14 +49,23 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::CommentPosted { id, result } => comment_posted(app, id, result),
-        Msg::ReplyPosted { id, result } => reply_posted(app, id, result),
+        Msg::CommentPosted { id, result } => {
+            let list = list_after_post(app, &result);
+            [comment_posted(app, id, result), list].concat()
+        }
+        Msg::ReplyPosted { id, result } => {
+            let list = list_after_post(app, &result);
+            [reply_posted(app, id, result), list].concat()
+        }
         Msg::ReviewSubmitted {
             id,
             verdict,
             comments,
             result,
-        } => review_submitted(app, id, verdict, comments, result),
+        } => {
+            let list = list_after_post(app, &result);
+            [review_submitted(app, id, verdict, comments, result), list].concat()
+        }
         Msg::InboxLoaded { filter, result } => {
             // This tab's required checks, and the tabs not loaded yet.
             let mut effects = app.inbox.receive(filter, result);
@@ -157,6 +166,7 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             }
             Next::Post(effect) => vec![effect],
             Next::Arrived(carried) => {
+                app.inbox.stale = true;
                 let id = screen.id.clone();
                 if reviewing {
                     let cleared = drafts::remove_carried(&mut app.drafts, &id, &carried);
@@ -343,6 +353,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 .collect();
                 if armed == Some(Confirm::Leave) || kept.is_empty() {
                     app.screen = Screen::Inbox;
+                    if app.inbox.stale {
+                        return app.inbox.refresh_all();
+                    }
                 } else {
                     app.armed = Some(Confirm::Leave);
                     app.status = Some(Status::error(leave_question(&kept, bare)));
@@ -492,6 +505,25 @@ fn review_submitted(
             }
             if reload { screen.reload() } else { Vec::new() }
         }
+    }
+}
+
+/// After an answer to a post: if it may be on GitHub, the PR list may be
+/// out of date. Refreshed now if it's shown (the answer came late), else
+/// when it's shown again.
+fn list_after_post(app: &mut App, result: &Result<(), PostError>) -> Vec<Effect> {
+    let posted = match result {
+        Ok(()) => true,
+        Err(error) => error.may_have_posted(),
+    };
+    if !posted {
+        return Vec::new();
+    }
+    app.inbox.stale = true;
+    if matches!(app.screen, Screen::Inbox) {
+        app.inbox.refresh_all()
+    } else {
+        Vec::new()
     }
 }
 
@@ -920,5 +952,184 @@ mod tests {
         update(&mut app, Msg::Paste("jjq".into()));
         assert!(!app.should_quit);
         assert_eq!(app.inbox.active().selected, 0);
+    }
+
+    // --- The PR list after posting ---
+
+    /// Every tab's first load, so all of them have loaded.
+    fn load_every_tab(app: &mut App) {
+        for filter in InboxFilter::ALL {
+            update(
+                app,
+                Msg::InboxLoaded {
+                    filter,
+                    result: Ok(page(vec![pr(1)])),
+                },
+            );
+        }
+    }
+
+    fn list_loads(effects: &[Effect]) -> Vec<InboxFilter> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::LoadInbox(filter) => Some(*filter),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// PR #42 open from the list, every tab loaded, the second one shown.
+    fn on_a_pull_request() -> App {
+        let mut app = loaded_inbox_with(42);
+        load_every_tab(&mut app);
+        app.inbox.active = 1;
+        app.inbox.tabs[1].page = page(vec![fixtures::summary(42)]);
+        press(&mut app, KeyCode::Enter);
+        loaded(&mut app, 42, Ok(42));
+        app
+    }
+
+    /// Every tab, the one shown (the second) first, then the rest in order.
+    fn every_tab_from_the_second() -> Vec<InboxFilter> {
+        vec![
+            InboxFilter::Involved,
+            InboxFilter::ReviewRequested,
+            InboxFilter::Authored,
+            InboxFilter::MyRepos,
+        ]
+    }
+
+    #[test]
+    fn going_back_after_a_post_refreshes_every_loaded_tab_shown_first() {
+        let posts: [fn() -> Msg; 3] = [
+            || Msg::CommentPosted {
+                id: fixtures::id(42),
+                result: Ok(()),
+            },
+            || Msg::ReplyPosted {
+                id: fixtures::id(42),
+                result: Ok(()),
+            },
+            || Msg::ReviewSubmitted {
+                id: fixtures::id(42),
+                verdict: Verdict::Approve,
+                comments: Vec::new(),
+                result: Ok(()),
+            },
+        ];
+        for post in posts {
+            let mut app = on_a_pull_request();
+            let effects = update(&mut app, post());
+            assert_eq!(list_loads(&effects), [], "not while the PR is shown");
+            assert_eq!(
+                list_loads(&press(&mut app, KeyCode::Char('q'))),
+                every_tab_from_the_second()
+            );
+            assert!(matches!(app.screen, Screen::Inbox));
+            assert!(
+                app.inbox
+                    .tabs
+                    .iter()
+                    .all(|tab| tab.load == LoadState::Loading)
+            );
+
+            // Once is enough: leaving again after only looking refreshes nothing.
+            load_every_tab(&mut app);
+            press(&mut app, KeyCode::Enter);
+            assert_eq!(list_loads(&press(&mut app, KeyCode::Char('q'))), []);
+        }
+    }
+
+    #[test]
+    fn going_back_without_posting_refreshes_nothing() {
+        let mut app = on_a_pull_request();
+        assert_eq!(press(&mut app, KeyCode::Char('q')), []);
+    }
+
+    #[test]
+    fn a_refusal_changed_nothing_on_github() {
+        for refusal in [
+            PostError::Refused("Can not approve your own pull request".into()),
+            PostError::RateLimited,
+            PostError::NotFound("acme/api#42".into()),
+        ] {
+            let mut app = on_a_pull_request();
+            update(
+                &mut app,
+                Msg::CommentPosted {
+                    id: fixtures::id(42),
+                    result: Err(refusal),
+                },
+            );
+            assert_eq!(list_loads(&press(&mut app, KeyCode::Char('q'))), []);
+        }
+    }
+
+    #[test]
+    fn no_clear_answer_may_have_posted_so_the_list_refreshes() {
+        let mut app = on_a_pull_request();
+        update(
+            &mut app,
+            Msg::ReviewSubmitted {
+                id: fixtures::id(42),
+                verdict: Verdict::Comment,
+                comments: Vec::new(),
+                result: Err(PostError::Unknown("timed out".into())),
+            },
+        );
+        assert_eq!(
+            list_loads(&press(&mut app, KeyCode::Char('q'))),
+            every_tab_from_the_second()
+        );
+    }
+
+    #[test]
+    fn ctrl_y_taking_it_as_posted_marks_the_list() {
+        let mut app = composing("LGTM");
+        ctrl(&mut app, 's');
+        answer(
+            &mut app,
+            Err(PostError::Unclear {
+                reason: "timed out".into(),
+                arrival: revu_review::domain::Arrival::Found,
+            }),
+        );
+        app.inbox.stale = false;
+        ctrl(&mut app, 'y');
+        assert!(app.inbox.stale);
+    }
+
+    #[test]
+    fn an_answer_that_reaches_the_list_refreshes_it_at_once() {
+        let mut app = on_a_pull_request();
+        press(&mut app, KeyCode::Char('q'));
+        let effects = update(
+            &mut app,
+            Msg::CommentPosted {
+                id: fixtures::id(42),
+                result: Ok(()),
+            },
+        );
+        assert_eq!(list_loads(&effects), every_tab_from_the_second());
+        assert!(!app.inbox.stale);
+        assert_eq!(
+            app.status.as_ref().unwrap().text,
+            "Comment posted on acme/api#42."
+        );
+    }
+
+    #[test]
+    fn a_tab_loading_or_never_loaded_isnt_asked_again() {
+        let mut app = on_a_pull_request();
+        app.inbox.tabs[2].load = LoadState::Loading;
+        app.inbox.tabs[3].load = LoadState::NotLoaded;
+        app.inbox.tabs[0].load = LoadState::Failed("offline".into());
+        app.inbox.stale = true;
+        assert_eq!(
+            list_loads(&press(&mut app, KeyCode::Char('q'))),
+            [InboxFilter::Involved, InboxFilter::ReviewRequested],
+            "the one shown first, then a failed one, tried again"
+        );
     }
 }
