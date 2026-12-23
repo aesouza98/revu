@@ -523,6 +523,19 @@ mod tests {
     }
 
     #[test]
+    fn the_next_to_merge_is_number_one() {
+        // GitHub counts the queue from 1, as its own page does (checked
+        // live): the position is shown as it comes, never shifted.
+        let mut pr = fixtures::pull_request(42);
+        pr.details.merge_queue = Some(MergeQueueEntry {
+            position: 1,
+            state: Some(MergeQueueState::Mergeable),
+        });
+        let line = "Open · in merge queue #1: ready to merge · ● review required · ✓ CI passed";
+        assert_shows(&app_with(Some(pr)), &[line]);
+    }
+
+    #[test]
     fn empty_pull_request_says_so() {
         let mut pr = fixtures::pull_request(42);
         pr.details.body = " \n".into();
