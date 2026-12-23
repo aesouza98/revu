@@ -258,7 +258,10 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             answer(&mut app, Ok(())),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert!(app.drafts.is_empty());
         assert!(pr_screen(&mut app).review.is_none());
@@ -292,7 +295,10 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             answer(&mut app, unclear(Arrival::Found)),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert_eq!(app.drafts.len(), 1, "nothing is decided for you");
         assert!(
@@ -321,7 +327,10 @@ mod tests {
         press(&mut app, KeyCode::Char('a'));
         assert_eq!(
             ctrl(&mut app, 'y'),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 2 }
+            ]
         );
         assert!(pr_screen(&mut app).review.is_none());
         let left = app.drafts[&fixtures::id(42)].comments();
@@ -419,7 +428,10 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             answer(&mut app, unclear(Arrival::Unchecked("rate limited".into()))),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert_eq!(app.drafts.len(), 1);
         assert!(notice(&mut app).contains("The check: rate limited"));

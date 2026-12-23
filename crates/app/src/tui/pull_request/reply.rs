@@ -203,7 +203,10 @@ mod tests {
 
         assert_eq!(
             posted(&mut app, Ok(())),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert!(pr_screen(&mut app).reply.is_none());
         assert_eq!(status(&app), "Reply posted on acme/api#42.");
@@ -352,7 +355,10 @@ mod tests {
         );
         assert_eq!(
             ctrl(&mut app, 'y'),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 2 }
+            ]
         );
         assert!(pr_screen(&mut app).reply.is_none());
         assert_eq!(

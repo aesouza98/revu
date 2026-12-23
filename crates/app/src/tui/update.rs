@@ -99,6 +99,10 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             app.status = Some(Status::error(error));
             Vec::new()
         }
+        Msg::CatchUpList { round } => {
+            let shown = matches!(app.screen, Screen::Inbox);
+            app.inbox.catch_up(round, shown)
+        }
     }
 }
 
@@ -166,7 +170,7 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             }
             Next::Post(effect) => vec![effect],
             Next::Arrived(carried) => {
-                app.inbox.stale = true;
+                let later = app.inbox.mark_posted();
                 let id = screen.id.clone();
                 if reviewing {
                     let cleared = drafts::remove_carried(&mut app.drafts, &id, &carried);
@@ -194,7 +198,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                         "Taken as posted: the comment on {id} is closed."
                     )));
                 }
-                screen.reload()
+                let mut effects = screen.reload();
+                effects.push(later);
+                effects
             }
             Next::Save { line, body } => {
                 match drafts::save(&mut app.drafts, &screen.id, line, body) {
@@ -510,7 +516,7 @@ fn review_submitted(
 
 /// After an answer to a post: if it may be on GitHub, the PR list may be
 /// out of date. Refreshed now if it's shown (the answer came late), else
-/// when it's shown again.
+/// when it's shown again; and once more when GitHub's search has caught up.
 fn list_after_post(app: &mut App, result: &Result<(), PostError>) -> Vec<Effect> {
     let posted = match result {
         Ok(()) => true,
@@ -519,12 +525,14 @@ fn list_after_post(app: &mut App, result: &Result<(), PostError>) -> Vec<Effect>
     if !posted {
         return Vec::new();
     }
-    app.inbox.stale = true;
-    if matches!(app.screen, Screen::Inbox) {
+    let later = app.inbox.mark_posted();
+    let mut effects = if matches!(app.screen, Screen::Inbox) {
         app.inbox.refresh_all()
     } else {
         Vec::new()
-    }
+    };
+    effects.push(later);
+    effects
 }
 
 /// An answer with no window left to show it in: the status bar says it.
@@ -797,7 +805,10 @@ mod tests {
         );
         assert_eq!(
             answer(&mut app, Ok(())),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert!(pr_screen(&mut app).compose.is_none());
         assert_eq!(
@@ -834,7 +845,10 @@ mod tests {
         loaded(&mut app, 42, Ok(42));
         assert_eq!(
             ctrl(&mut app, 'y'),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 2 }
+            ]
         );
         assert!(pr_screen(&mut app).compose.is_none());
         assert_eq!(
@@ -849,7 +863,10 @@ mod tests {
         ctrl(&mut app, 's');
         assert_eq!(
             answer(&mut app, Err(PostError::Unknown("timed out".into()))),
-            [Effect::LoadPullRequest(fixtures::id(42))]
+            [
+                Effect::LoadPullRequest(fixtures::id(42)),
+                Effect::CatchUpList { round: 1 }
+            ]
         );
         assert_eq!(text(&mut app), "LGTM");
 
@@ -1130,6 +1147,86 @@ mod tests {
             list_loads(&press(&mut app, KeyCode::Char('q'))),
             [InboxFilter::Involved, InboxFilter::ReviewRequested],
             "the one shown first, then a failed one, tried again"
+        );
+    }
+
+    fn comment_posted_ok() -> Msg {
+        Msg::CommentPosted {
+            id: fixtures::id(42),
+            result: Ok(()),
+        }
+    }
+
+    /// GitHub's search lags behind a post: the list refreshes once more
+    /// when it has caught up, if you went back before that.
+    #[test]
+    fn the_list_catches_up_once_githubs_search_has() {
+        let mut app = on_a_pull_request();
+        let effects = update(&mut app, comment_posted_ok());
+        assert!(effects.contains(&Effect::CatchUpList { round: 1 }));
+
+        // Back early: refreshed now, and again on the reminder.
+        press(&mut app, KeyCode::Char('q'));
+        load_every_tab(&mut app);
+        assert_eq!(
+            list_loads(&update(&mut app, Msg::CatchUpList { round: 1 })),
+            every_tab_from_the_second()
+        );
+    }
+
+    #[test]
+    fn a_reminder_while_on_the_pull_request_waits_for_going_back() {
+        let mut app = on_a_pull_request();
+        update(&mut app, comment_posted_ok());
+        assert_eq!(update(&mut app, Msg::CatchUpList { round: 1 }), []);
+        assert_eq!(
+            list_loads(&press(&mut app, KeyCode::Char('q'))),
+            every_tab_from_the_second(),
+            "going back after it is late enough"
+        );
+
+        // And on another pull request opened since: marked for going back.
+        let mut app = on_a_pull_request();
+        update(&mut app, comment_posted_ok());
+        press(&mut app, KeyCode::Char('q'));
+        load_every_tab(&mut app);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(update(&mut app, Msg::CatchUpList { round: 1 }), []);
+        assert_eq!(
+            list_loads(&press(&mut app, KeyCode::Char('q'))),
+            every_tab_from_the_second()
+        );
+    }
+
+    #[test]
+    fn only_the_latest_posts_reminder_counts() {
+        let mut app = on_a_pull_request();
+        update(&mut app, comment_posted_ok());
+        let effects = update(&mut app, comment_posted_ok());
+        assert!(effects.contains(&Effect::CatchUpList { round: 2 }));
+        press(&mut app, KeyCode::Char('q'));
+        load_every_tab(&mut app);
+        assert_eq!(update(&mut app, Msg::CatchUpList { round: 1 }), []);
+        assert_eq!(
+            list_loads(&update(&mut app, Msg::CatchUpList { round: 2 })),
+            every_tab_from_the_second()
+        );
+    }
+
+    #[test]
+    fn a_refusal_asks_for_no_reminder() {
+        let mut app = on_a_pull_request();
+        let effects = update(
+            &mut app,
+            Msg::CommentPosted {
+                id: fixtures::id(42),
+                result: Err(PostError::RateLimited),
+            },
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::CatchUpList { .. }))
         );
     }
 

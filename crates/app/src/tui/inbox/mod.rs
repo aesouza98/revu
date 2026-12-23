@@ -26,6 +26,12 @@ pub use sort_menu::draw as draw_sort_menu;
 pub(crate) use update::{on_key, on_search_key, on_sort_menu_key};
 pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
 
+/// How long after a post the PR list refreshes once more. GitHub's search
+/// lags behind a post: measured live (December 2026), it showed comments
+/// after 6 to 9 seconds and a review after 17, so a refresh as soon as you
+/// go back can still show the list as it was.
+pub const CATCH_UP: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The inbox: one tab per filter.
 #[derive(Debug)]
 pub struct Inbox {
@@ -43,6 +49,8 @@ pub struct Inbox {
     /// review, comment or reply was posted): they refresh when the list is
     /// shown again.
     pub stale: bool,
+    /// The latest post's round: only its catch-up refresh counts.
+    pub catch_up: u64,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -77,6 +85,7 @@ impl Inbox {
             open_box: None,
             search: None,
             stale: false,
+            catch_up: 0,
         }
     }
 
@@ -186,6 +195,31 @@ impl Inbox {
         }
         tab.load = LoadState::Loading;
         vec![Effect::LoadInbox(tab.filter)]
+    }
+
+    /// Something was posted, or may have been: the tabs refresh when the
+    /// list is shown again, and once more [`CATCH_UP`] later, when GitHub's
+    /// search has caught up. The effect asks for that reminder.
+    pub fn mark_posted(&mut self) -> Effect {
+        self.stale = true;
+        self.catch_up += 1;
+        Effect::CatchUpList {
+            round: self.catch_up,
+        }
+    }
+
+    /// The reminder for `round`: refresh now if the list is `shown`, else
+    /// when it's shown again. An older post's reminder does nothing.
+    pub fn catch_up(&mut self, round: u64, shown: bool) -> Vec<Effect> {
+        if round != self.catch_up {
+            return Vec::new();
+        }
+        if shown {
+            self.refresh_all()
+        } else {
+            self.stale = true;
+            Vec::new()
+        }
     }
 
     /// Fetch every tab that has loaded again, the one shown first, keeping
