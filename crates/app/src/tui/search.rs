@@ -203,7 +203,19 @@ impl Needle {
 
     /// Whether `shown` (text as drawn, already cleaned) contains it.
     pub fn is_in(&self, shown: &str) -> bool {
-        fold(shown).0.contains(&self.0)
+        self.is_in_folded(&Self::fold(shown))
+    }
+
+    /// `shown` (text as drawn, already cleaned) as searched: in lower case.
+    /// To search the same text many times, fold it once with this and use
+    /// [`Needle::is_in_folded`].
+    pub fn fold(shown: &str) -> String {
+        fold(shown).0
+    }
+
+    /// Whether text already folded with [`Needle::fold`] contains it.
+    pub fn is_in_folded(&self, folded: &str) -> bool {
+        folded.contains(&self.0)
     }
 
     /// Where it is in `shown`, as byte ranges of `shown`, in order and
