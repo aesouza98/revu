@@ -169,7 +169,7 @@ impl Inbox {
     /// Mark `id` as a draft, or ready, in every tab that lists it, and sort
     /// those tabs again.
     pub fn set_draft(&mut self, id: &PullRequestRef, is_draft: bool) {
-        let needle = self.needle();
+        let narrow = self.narrow();
         for tab in &mut self.tabs {
             let mut listed = false;
             for pr in tab.page.pull_requests.iter_mut().filter(|pr| &pr.id == id) {
@@ -177,7 +177,7 @@ impl Inbox {
                 listed = true;
             }
             if listed {
-                tab.sort(self.sort, needle.as_ref());
+                tab.sort(self.sort, &narrow);
             }
         }
     }
@@ -185,12 +185,12 @@ impl Inbox {
     /// Drop `id` from every tab that lists it. The selection stays on the same
     /// pull request if it is still there, else on the same row.
     pub fn remove(&mut self, id: &PullRequestRef) {
-        let needle = self.needle();
+        let narrow = self.narrow();
         for tab in &mut self.tabs {
             let listed = tab.page.pull_requests.len();
             tab.page.pull_requests.retain(|pr| &pr.id != id);
             if tab.page.pull_requests.len() != listed {
-                tab.refilter(needle.as_ref());
+                tab.refilter(&narrow);
             }
         }
     }

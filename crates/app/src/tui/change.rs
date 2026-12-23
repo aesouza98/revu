@@ -993,4 +993,33 @@ mod tests {
         assert_eq!(MergeMethod::Squash.label(), "Squash and merge");
         assert_eq!(MergeMethod::Merge.name(), "merge commit");
     }
+
+    #[test]
+    fn with_the_recent_filter_on_a_flip_or_a_removal_keeps_old_pull_requests_hidden() {
+        let mut old = summary(44);
+        old.updated_at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 30);
+        let mut app = App::new();
+        app.start();
+        update(
+            &mut app,
+            Msg::InboxLoaded {
+                filter: InboxFilter::ReviewRequested,
+                result: Ok(page(vec![summary(42), old])),
+            },
+        );
+        press(&mut app, KeyCode::Char('R'));
+        app.inbox.set_draft(&fixtures::id(44), true);
+        let shown: Vec<u64> = app
+            .inbox
+            .active()
+            .shown()
+            .map(|pr| pr.id.number())
+            .collect();
+        assert_eq!(shown, [42], "a draft flip reveals nothing");
+        app.inbox.remove(&fixtures::id(42));
+        assert!(
+            app.inbox.active().shown_len() == 0,
+            "a removal reveals nothing"
+        );
+    }
 }
