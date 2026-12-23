@@ -139,6 +139,59 @@ impl EffectRunner {
                     let _ = tx.send(Msg::CatchUpList { round });
                 });
             }
+            Effect::LoadChangeOptions(id) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let result = manage.options(&id).await.map(Box::new).map_err(|error| {
+                        tracing::warn!(%id, %error, "reading a pull request to change failed");
+                        error.to_string()
+                    });
+                    let _ = tx.send(Msg::ChangeOptionsLoaded { id, result });
+                });
+            }
+            Effect::SetDraft(change) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = change.pull_request().clone();
+                    let to_draft = change.to_draft();
+                    let result = manage.set_draft(change).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "changing the draft state failed");
+                    }
+                    let _ = tx.send(Msg::DraftSet {
+                        id,
+                        to_draft,
+                        result,
+                    });
+                });
+            }
+            Effect::Merge(merge) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = merge.pull_request().clone();
+                    let method = merge.method();
+                    let result = manage.merge(merge).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "merging a pull request failed");
+                    }
+                    let _ = tx.send(Msg::Merged { id, method, result });
+                });
+            }
+            Effect::Close(close) => {
+                let manage = self.services.manage.clone();
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    let id = close.pull_request().clone();
+                    let result = manage.close(close).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(%id, %error, "closing a pull request failed");
+                    }
+                    let _ = tx.send(Msg::Closed { id, result });
+                });
+            }
             Effect::OpenUrl(url) => {
                 if let Err(error) = open::that_detached(url.as_str()) {
                     let _ = self

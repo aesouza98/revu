@@ -123,4 +123,6 @@ Claude asks the owner first.
 - [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, base branch protection is reused for 5 minutes, the active tab refreshes every 30 seconds, and every loaded tab refreshes when you go back to it after posting, and once more 20 s later; still to do: ETags)
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
+- [x] `W` on the PR list and on the PR screen: mark a pull request ready for review, or a draft again (yours, or in *My repos*), sent once
+- [x] `M` merges and `X` closes a pull request you opened, or one picked on *My repos*: read from GitHub first, sent once, and gone from the list after
 - [ ] release builds (prebuilt binaries, install instructions)

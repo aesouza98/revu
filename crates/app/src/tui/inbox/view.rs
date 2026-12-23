@@ -341,6 +341,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("R", "only the last 2 weeks, or all"),
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
+    ("W", "ready for review, or a draft again"),
+    ("M / X", "merge / close: yours or My repos"),
     ("r", "refresh this filter"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),

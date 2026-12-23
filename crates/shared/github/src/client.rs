@@ -174,6 +174,32 @@ impl GithubClient {
         decoded
     }
 
+    pub async fn put<B, T>(&self, path: &str, body: &B) -> Result<T, GithubError>
+    where
+        B: Serialize + ?Sized,
+        T: DeserializeOwned,
+    {
+        let started = Instant::now();
+        let response = self.send(self.http.put(self.url(path)?).json(body)).await?;
+        let decoded = decode(response).await;
+        timed("PUT", path, started);
+        decoded
+    }
+
+    pub async fn patch<B, T>(&self, path: &str, body: &B) -> Result<T, GithubError>
+    where
+        B: Serialize + ?Sized,
+        T: DeserializeOwned,
+    {
+        let started = Instant::now();
+        let response = self
+            .send(self.http.patch(self.url(path)?).json(body))
+            .await?;
+        let decoded = decode(response).await;
+        timed("PATCH", path, started);
+        decoded
+    }
+
     /// Run a GraphQL query. Partial results are returned with the errors
     /// that came with them (e.g. an organization that requires SSO
     /// authorization); a response without data is an error.

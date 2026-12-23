@@ -43,6 +43,8 @@ The PR list refreshes its active tab on its own every 30 seconds while it is on 
 
 `R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
 
+`W` marks a pull request you opened, or one picked on the *My repos* tab, ready for review, or a draft again. `M` merges and `X` closes one the same way. revu reads it from GitHub first and asks for the key again.
+
 ## Releases
 
 Each release has `revu-<tag>-x86_64-unknown-linux-gnu.tar.gz`, `revu-<tag>-x86_64-pc-windows-msvc.zip`
@@ -99,7 +101,8 @@ where.
 - **Fine-grained token (recommended)**: [create one](https://github.com/settings/personal-access-tokens/new)
   with *Pull requests: Read and write* and *Contents: Read* (*Metadata: Read* is added automatically), an
   expiry date, and only the repositories you review. A fine-grained token covers one account or
-  organization, and some organizations must approve it first.
+  organization, and some organizations must approve it first. To merge, it also needs *Contents: Read and
+  write*; closing needs only *Pull requests: Read and write*. A token without it still does everything else.
 - **Classic token**, if you review across many organizations: `repo` scope (`public_repo` if you only review
   public repositories).
 

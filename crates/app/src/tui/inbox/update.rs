@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_pull_requests::domain::SortColumn;
 
 use crate::tui::app::{App, Screen, Status};
+use crate::tui::change::{self, ChangeKind};
 use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::search::Outcome;
@@ -50,15 +51,29 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             };
         }
         KeyCode::Enter => {
+            let picked = change::picked_on(inbox.active().filter);
             if let Some(summary) = inbox.active().selected_item() {
-                let (screen, effect) = PullRequestScreen::open(summary);
+                let (screen, effect) = PullRequestScreen::open(summary, picked);
                 app.screen = Screen::PullRequest(Box::new(screen));
                 return vec![effect];
             }
         }
+        KeyCode::Char('W') => return start_change(app, ChangeKind::Draft),
+        KeyCode::Char('M') => return start_change(app, ChangeKind::Merge),
+        KeyCode::Char('X') => return start_change(app, ChangeKind::Close),
         _ => {}
     }
     Vec::new()
+}
+
+/// Open the box of `kind` on the selected row, if there is one.
+fn start_change(app: &mut App, kind: ChangeKind) -> Vec<Effect> {
+    let tab = app.inbox.active();
+    let Some(id) = tab.selected_item().map(|pr| pr.id.clone()) else {
+        return Vec::new();
+    };
+    let picked = change::picked_on(tab.filter);
+    change::start(app, id, kind, picked)
 }
 
 /// The search box takes every key while it's open, but those that move

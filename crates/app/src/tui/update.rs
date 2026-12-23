@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_review::domain::{CommentText, PostError, Verdict};
 
 use super::app::{App, Confirm, Screen, Status};
+use super::change::{self, ChangeKind};
 use super::compose::{Compose, Next, Purpose};
 use super::msg::{Effect, Msg};
 use super::pull_request::{PullRequestTab, drafts, reply, review};
@@ -92,6 +93,17 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::ChangeOptionsLoaded { id, result } => {
+            change::options_loaded(app, id, result);
+            Vec::new()
+        }
+        Msg::DraftSet {
+            id,
+            to_draft,
+            result,
+        } => change::draft_set(app, id, to_draft, result),
+        Msg::Merged { id, method, result } => change::merged(app, id, method, result),
+        Msg::Closed { id, result } => change::closed(app, id, result),
         Msg::SortSaved(result) => {
             app.status = Some(match result {
                 Ok(path) => Status::info(format!("Sort saved to {path}")),
@@ -129,6 +141,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
+    if app.change.is_some() {
+        return change::on_key(app, key);
+    }
     // A compose window takes every key: its own first, then the editor's.
     if let Screen::PullRequest(screen) = &mut app.screen
         && let Some(compose) = screen.open_window_mut()
@@ -274,6 +289,15 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                     app.status = Some(Status::error(why));
                 }
                 Vec::new()
+            }
+            KeyCode::Char(key @ ('W' | 'M' | 'X')) => {
+                let kind = match key {
+                    'W' => ChangeKind::Draft,
+                    'M' => ChangeKind::Merge,
+                    _ => ChangeKind::Close,
+                };
+                let (id, picked) = (screen.id.clone(), screen.picked);
+                change::start(app, id, kind, picked)
             }
             KeyCode::Char('R') => {
                 // A kept reply comes back from either tab; a new one starts
