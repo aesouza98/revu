@@ -41,6 +41,9 @@ use msg::Msg;
 /// How often the spinner moves.
 const TICK: Duration = Duration::from_millis(120);
 
+/// How often the PR list refreshes its active tab on its own.
+const REFRESH: Duration = Duration::from_secs(30);
+
 /// A draw slower than one frame at 60 Hz is logged at debug level
 /// (`REVU_LOG=debug`), with the screen it was on.
 const SLOW_DRAW: Duration = Duration::from_millis(16);
@@ -88,6 +91,8 @@ async fn event_loop(
 
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(TICK);
+    let mut refresh = tokio::time::interval_at(tokio::time::Instant::now() + REFRESH, REFRESH);
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !app.should_quit {
         let started = Instant::now();
         terminal.draw(|frame| view::draw(frame, &app))?;
@@ -100,6 +105,7 @@ async fn event_loop(
             },
             Some(msg) = rx.recv() => Some(msg),
             _ = ticker.tick() => Some(Msg::Tick),
+            _ = refresh.tick() => Some(Msg::Poll),
         };
         if let Some(msg) = msg {
             runner.run_all(update::update(&mut app, msg));
