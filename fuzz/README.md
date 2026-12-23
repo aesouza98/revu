@@ -25,10 +25,13 @@ cargo install cargo-fuzz --locked
 From the repository's root:
 
 ```sh
-cargo +nightly fuzz run patch -- -max_total_time=300 -timeout=2
+cargo +nightly fuzz run patch fuzz/corpus/patch fuzz/seeds/patch -- -max_total_time=300 -timeout=2
 ```
 
-`fuzz/corpus/` keeps the inputs found so far and `fuzz/artifacts/` the
+`fuzz/seeds/<target>/` holds a few real-shaped inputs to start from, and
+is committed: without them the fuzzer rarely gets past a diff's first
+line or a link's scheme. `fuzz/corpus/` keeps the inputs found so far
+(the first folder named is where new ones go) and `fuzz/artifacts/` the
 ones that failed; neither is committed. A failure is reproduced with
 `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>`, then
 fixed with a regular unit test beside the parser, so it stays fixed
