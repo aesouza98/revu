@@ -1,0 +1,3 @@
+# Compiled into the binary with include_str!: the same bytes on every OS,
+# so a Windows checkout can't add carriage returns to the agent's prompt.
+crates/ai-assistant/src/domain/review_guide.md text eol=lf

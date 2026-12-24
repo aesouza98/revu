@@ -300,6 +300,11 @@ We assume the injection will sometimes work, so the defences below limit what th
   code anyway, no prompt is built.
 - Diffs past a budget (200 KB) go into files the agent reads, framed the same way. revu names them
   (`diff/0001.diff`, by position): a path from the PR never becomes a file name.
+- After the run's rules, the system prompt carries revu's **review guide** (`domain/review_guide.md`): what to
+  look for by what the diff touches, the security threat model, severities, the full review's format and its
+  verdicts. It is compiled in and sent on every turn, follow-ups included, rather than left as a file for the agent
+  to read: a file can go unread, and the working directory holds the PR's files. It names no agent and no tool,
+  so another agent's adapter would send the same guide.
 - This helps, but it is not relied on: it is the last line of defence, not the first.
 
 ## 8. TUI
