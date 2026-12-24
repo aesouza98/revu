@@ -247,6 +247,7 @@ pub async fn run(
     // leave the alternate screen
     disable_raw_mode()?;
     execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen)?;
+    let _ = super::title::restore();
     let result = tokio::process::Command::new(agent.program())
         .args(agent.args(skill, id))
         .status()
@@ -259,6 +260,7 @@ pub async fn run(
         EnableBracketedPaste,
         crossterm::terminal::Clear(ClearType::All)
     )?;
+    let _ = super::title::set();
     // Not `Terminal::clear`: it asks for the cursor, and the answer is lost.
     terminal.swap_buffers();
     terminal.swap_buffers();
