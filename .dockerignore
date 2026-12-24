@@ -1,0 +1,7 @@
+# The ClusterFuzzLite image copies the repository (.clusterfuzzlite/):
+# never build output or local fuzzing results.
+target
+fuzz/target
+fuzz/corpus
+fuzz/artifacts
+fuzz/coverage

@@ -11,7 +11,9 @@ the time limit, and the value keeps the promises noted in the target.
 | `web_url` | a link before it reaches the browser (`WebUrl::parse`) | GitHub data, from other people |
 
 This is its own Cargo workspace, so the app's builds, MSRV and checks never
-see it.
+see it. It has its own lockfile: when `revu-kernel` or `revu-pull-requests`
+gains a dependency, run `cargo update -w --manifest-path fuzz/Cargo.toml`
+and commit `fuzz/Cargo.lock` (CI's `fuzz-check` fails until then).
 
 ## Running
 
@@ -37,3 +39,19 @@ ones that failed; neither is committed. A failure is reproduced with
 `cargo +nightly fuzz run <target> fuzz/artifacts/<target>/<file>`, then
 fixed with a regular unit test beside the parser, so it stays fixed
 without the fuzzer.
+
+## In CI
+
+- **Every pull request:** `cargo check` of `fuzz/` (the `fuzz-check` job in
+  `.github/workflows/ci.yml`), so a rename in a crate the targets call
+  fails there.
+- **Weekly,** and by hand from the Actions tab: ClusterFuzzLite
+  (`.github/workflows/fuzz.yml`, built by `.clusterfuzzlite/`) fuzzes
+  every target for 30 minutes, starting from the seeds and the inputs
+  earlier runs kept, with diffs up to 64 KiB. It then prunes the kept
+  inputs to those that add coverage.
+- **A pull request that changes the fuzzing setup** also gets a 2-minute
+  run, so a broken setup shows there.
+
+A crash fails the run, and the input that caused it is in the run's
+artifacts: reproduce it as above.
