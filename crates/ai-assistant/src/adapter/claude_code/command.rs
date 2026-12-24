@@ -70,7 +70,7 @@ pub fn args(system: &str, max_budget_usd: f64, resume: Option<&SessionId>) -> Ve
 
 /// What `claude` needs to run and to sign in, and nothing else: no GitHub
 /// token, no cloud credentials, nothing from revu's own environment.
-const PASSED: [&str; 24] = [
+const PASSED: [&str; 28] = [
     "PATH",
     "HOME",
     "USER",
@@ -79,8 +79,10 @@ const PASSED: [&str; 24] = [
     "LC_ALL",
     "LC_CTYPE",
     "TMPDIR",
-    // Windows.
+    // Windows: where programs are and how they run.
     "SystemRoot",
+    "PATHEXT",
+    "ComSpec",
     "USERPROFILE",
     "APPDATA",
     "LOCALAPPDATA",
@@ -90,6 +92,8 @@ const PASSED: [&str; 24] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
+    // From `claude setup-token`.
+    "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CONFIG_DIR",
     // Networks that need a proxy or their own certificates.
     "HTTPS_PROXY",
@@ -97,6 +101,7 @@ const PASSED: [&str; 24] = [
     "HTTP_PROXY",
     "http_proxy",
     "NO_PROXY",
+    "no_proxy",
     "NODE_EXTRA_CA_CERTS",
 ];
 
@@ -108,11 +113,22 @@ const SET: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"
 pub fn env(parent: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = parent
         .iter()
-        .filter(|(name, _)| PASSED.iter().any(|kept| OsStr::new(kept) == name))
+        .filter(|(name, _)| PASSED.iter().any(|kept| same_name(kept, name)))
         .cloned()
         .collect();
     env.extend(SET.iter().map(|(k, v)| (k.into(), v.into())));
     env
+}
+
+/// Whether `name` is the variable `kept`. Windows ignores case in names
+/// (its search path is usually stored as `Path`); other systems don't.
+fn same_name(kept: &str, name: &OsStr) -> bool {
+    if cfg!(windows) {
+        name.to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(kept))
+    } else {
+        OsStr::new(kept) == name
+    }
 }
 
 /// The first option revu needs that `help` doesn't mention.
@@ -196,7 +212,8 @@ mod tests {
             ("GH_TOKEN", "gho"),
             ("AWS_SECRET_ACCESS_KEY", "aws"),
             ("SSH_AUTH_SOCK", "/tmp/agent"),
-            ("path", "lowercase is another name"),
+            ("CLAUDE_CODE_OAUTH_TOKEN", "oauth"),
+            ("no_proxy", "localhost"),
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v.into()))
@@ -209,9 +226,21 @@ mod tests {
                 "PATH",
                 "HOME",
                 "ANTHROPIC_API_KEY",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "no_proxy",
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
             ]
         );
+    }
+
+    #[test]
+    fn names_match_as_the_system_compares_them() {
+        // Windows stores its search path as `Path`; elsewhere `path` is
+        // another variable.
+        assert_eq!(same_name("PATH", OsStr::new("Path")), cfg!(windows));
+        assert_eq!(same_name("ComSpec", OsStr::new("COMSPEC")), cfg!(windows));
+        assert!(same_name("PATH", OsStr::new("PATH")));
+        assert!(!same_name("PATH", OsStr::new("PATHS")));
     }
 
     #[test]
