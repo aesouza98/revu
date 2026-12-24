@@ -125,4 +125,5 @@ Claude asks the owner first.
 - [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, and base branch protection is reused for 5 minutes; still to do: ETags, and refreshing on its own)
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
+- [x] `y` copies the pull request's link and title to the clipboard
 - [ ] release builds (prebuilt binaries, install instructions)

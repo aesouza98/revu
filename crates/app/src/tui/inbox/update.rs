@@ -7,7 +7,7 @@ use crate::tui::app::{App, Screen, Status};
 use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::search::Outcome;
-use crate::tui::update::PAGE;
+use crate::tui::update::{PAGE, link_and_title};
 
 use super::OpenBox;
 
@@ -60,6 +60,12 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             // `WebUrl` was checked where it entered: https on github.com only.
             return match inbox.active().selected_item() {
                 Some(pr) => vec![Effect::OpenUrl(pr.url.clone())],
+                None => Vec::new(),
+            };
+        }
+        KeyCode::Char('y') => {
+            return match inbox.active().selected_item() {
+                Some(pr) => vec![Effect::Copy(link_and_title(&pr.url, &pr.title))],
                 None => Vec::new(),
             };
         }
@@ -507,6 +513,17 @@ mod tests {
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    #[test]
+    fn y_copies_the_selected_pull_requests_link_and_title() {
+        let mut app = loaded_app(&[7]);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('y')),
+            [Effect::Copy("https://github.com/o/r/pull/7 - PR 7".into())]
+        );
+        let mut app = loaded_app(&[]);
+        assert_eq!(press(&mut app, KeyCode::Char('y')), []);
     }
 
     #[test]

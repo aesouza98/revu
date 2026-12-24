@@ -5,12 +5,19 @@ use crossterm::event::{KeyCode, KeyEvent};
 use super::{PullRequestScreen, PullRequestTab, files};
 use crate::tui::compose::Compose;
 use crate::tui::msg::Effect;
-use crate::tui::update::PAGE;
+use crate::tui::update::{PAGE, link_and_title};
 
 pub(crate) fn on_key(screen: &mut PullRequestScreen, key: KeyEvent) -> Vec<Effect> {
     match key.code {
         KeyCode::Char('r') => return screen.reload(),
         KeyCode::Char('O') => return vec![Effect::OpenUrl(screen.url.clone())],
+        KeyCode::Char('y') => {
+            let title = screen
+                .pull_request
+                .as_ref()
+                .map_or(screen.title.as_str(), |pr| pr.details.title.as_str());
+            return vec![Effect::Copy(link_and_title(&screen.url, title))];
+        }
         // A kept comment comes back as it was: text, questions and all.
         KeyCode::Char('C') => match &mut screen.compose {
             Some(compose) => compose.open = true,
@@ -51,10 +58,10 @@ fn on_summary_key(screen: &mut PullRequestScreen, code: KeyCode) {
 
 #[cfg(test)]
 mod tests {
-    use crate::tui::app::Screen;
+    use crate::tui::app::{App, Screen};
     use revu_kernel::WebUrl;
 
-    use crate::tui::fixtures::{open_pr, pr_screen, press};
+    use crate::tui::fixtures::{self, open_pr, pr_screen, press};
 
     use super::*;
 
@@ -94,6 +101,36 @@ mod tests {
             press(&mut app, KeyCode::Char('O')),
             [Effect::OpenUrl(
                 WebUrl::parse("https://github.com/o/r/pull/7", "github.com").unwrap()
+            )]
+        );
+    }
+
+    #[test]
+    fn y_copies_the_link_and_title_on_both_tabs() {
+        let mut app = open_pr(&[7]);
+        let copy = [Effect::Copy("https://github.com/o/r/pull/7 - PR 7".into())];
+        assert_eq!(press(&mut app, KeyCode::Char('y')), copy);
+        press(&mut app, KeyCode::Char('2'));
+        assert_eq!(press(&mut app, KeyCode::Char('y')), copy);
+    }
+
+    #[test]
+    fn y_uses_the_loaded_title_and_the_link_alone_before_it() {
+        let mut app = App::new();
+        let (id, url) = (
+            fixtures::id(42),
+            WebUrl::pull_request("github.com", &fixtures::id(42)).unwrap(),
+        );
+        app.open(id, url);
+        assert_eq!(
+            press(&mut app, KeyCode::Char('y')),
+            [Effect::Copy("https://github.com/acme/api/pull/42".into())]
+        );
+        fixtures::loaded(&mut app, 42, Ok(42));
+        assert_eq!(
+            press(&mut app, KeyCode::Char('y')),
+            [Effect::Copy(
+                "https://github.com/acme/api/pull/42 - Add per-token rate limiting".into()
             )]
         );
     }
