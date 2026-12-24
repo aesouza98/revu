@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -12,6 +13,9 @@ use crate::config;
 pub struct EffectRunner {
     services: Services,
     tx: UnboundedSender<Msg>,
+    /// Opened at the first copy and kept: on Linux the text is gone when
+    /// the clipboard handle is dropped.
+    clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 
 impl fmt::Debug for EffectRunner {
@@ -22,7 +26,22 @@ impl fmt::Debug for EffectRunner {
 
 impl EffectRunner {
     pub fn new(services: Services, tx: UnboundedSender<Msg>) -> Self {
-        Self { services, tx }
+        Self {
+            services,
+            tx,
+            clipboard: Mutex::new(None),
+        }
+    }
+
+    fn copy(&self, text: &str) -> Result<(), arboard::Error> {
+        let mut clipboard = self
+            .clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if clipboard.is_none() {
+            *clipboard = Some(arboard::Clipboard::new()?);
+        }
+        clipboard.as_mut().expect("just opened").set_text(text)
     }
 
     pub fn run_all(&self, effects: Vec<Effect>) {
@@ -198,6 +217,13 @@ impl EffectRunner {
                         .tx
                         .send(Msg::EffectFailed(format!("could not open {url}: {error}")));
                 }
+            }
+            Effect::Copy(text) => {
+                let result = self.copy(&text).map(|()| text).map_err(|error| {
+                    tracing::warn!(%error, "copying to the clipboard failed");
+                    error.to_string()
+                });
+                let _ = self.tx.send(Msg::Copied(result));
             }
         }
     }

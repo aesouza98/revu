@@ -3,6 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use revu_kernel::WebUrl;
 use revu_review::domain::{CommentText, PostError, Verdict};
 
 use super::app::{App, Confirm, Screen, Status};
@@ -14,6 +15,20 @@ use super::{inbox, pull_request};
 
 /// Rows a page key moves in lists and the Summary.
 pub(crate) const PAGE: isize = 10;
+
+/// A pull request's link and title on one line, for the clipboard:
+/// `<link> - <title>`, or the link alone while the title is unknown.
+/// The title is other people's text: it's cleaned as for drawing, so a
+/// paste can't carry a line break or hidden characters.
+pub(crate) fn link_and_title(url: &WebUrl, title: &str) -> String {
+    let title = revu_kernel::text::plain(title);
+    let title = title.trim();
+    if title.is_empty() {
+        url.to_string()
+    } else {
+        format!("{url} - {title}")
+    }
+}
 
 pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
     match msg {
@@ -104,6 +119,13 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             app.status = Some(match result {
                 Ok(path) => Status::info(format!("Sort saved to {path}")),
                 Err(error) => Status::error(format!("Could not save the sort: {error}")),
+            });
+            Vec::new()
+        }
+        Msg::Copied(result) => {
+            app.status = Some(match result {
+                Ok(text) => Status::info(format!("Copied: {text}")),
+                Err(error) => Status::error(format!("Could not copy: {error}")),
             });
             Vec::new()
         }
@@ -716,6 +738,44 @@ mod tests {
             Some(Status::error(
                 "Could not save the sort: config file x: line 2"
             ))
+        );
+    }
+
+    #[test]
+    fn link_and_title_joins_the_link_and_the_title() {
+        assert_eq!(
+            link_and_title(&pr(7).url, "PR 7"),
+            "https://github.com/o/r/pull/7 - PR 7"
+        );
+    }
+
+    #[test]
+    fn link_and_title_is_the_link_alone_without_a_title() {
+        for title in ["", "  "] {
+            assert_eq!(
+                link_and_title(&pr(7).url, title),
+                "https://github.com/o/r/pull/7"
+            );
+        }
+    }
+
+    #[test]
+    fn link_and_title_cleans_the_title() {
+        let text = link_and_title(&pr(7).url, &crate::tui::view::hostile::text("«ti»"));
+        assert!(text.starts_with("https://github.com/o/r/pull/7 - "));
+        assert!(text.contains("«ti»"));
+        assert!(!text.chars().any(revu_kernel::text::is_hidden));
+    }
+
+    #[test]
+    fn copied_shows_the_text_in_the_status_bar() {
+        let mut app = App::new();
+        assert_eq!(update(&mut app, Msg::Copied(Ok("x - y".into()))), []);
+        assert_eq!(app.status, Some(Status::info("Copied: x - y")));
+        assert_eq!(update(&mut app, Msg::Copied(Err("no display".into()))), []);
+        assert_eq!(
+            app.status,
+            Some(Status::error("Could not copy: no display"))
         );
     }
 

@@ -27,6 +27,8 @@ revu-ai-assistant = { path = "crates/ai-assistant" }
 
 # third party
 anyhow = "1"
+# The system clipboard, text only: no image support.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 async-trait = "0.1"
 crossterm = { version = "0.29", features = ["event-stream"] }
 dirs = "7"

@@ -64,6 +64,8 @@ pub enum Msg {
         result: Result<(), ChangeError>,
     },
     SortSaved(Result<String, String>),
+    /// Text was put on the clipboard: the text, or why it wasn't.
+    Copied(Result<String, String>),
     EffectFailed(String),
     /// The reminder [`Effect::CatchUpList`] asked for.
     CatchUpList {
@@ -89,6 +91,8 @@ pub enum Effect {
     OpenUrl(WebUrl),
     /// Save the PR list's sort as the default, in the config file.
     SaveSort(InboxSort),
+    /// Put text on the system clipboard.
+    Copy(String),
     /// Post a comment on the pull request's conversation, once.
     PostComment {
         id: PullRequestRef,

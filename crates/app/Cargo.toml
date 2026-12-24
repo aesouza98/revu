@@ -19,6 +19,7 @@ revu-kernel.workspace = true
 revu-pull-requests.workspace = true
 revu-review.workspace = true
 anyhow.workspace = true
+arboard.workspace = true
 crossterm.workspace = true
 dirs.workspace = true
 futures.workspace = true

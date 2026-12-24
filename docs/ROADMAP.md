@@ -127,4 +127,5 @@ Claude asks the owner first.
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
 - [x] `W` on the PR list and on the PR screen: mark a pull request ready for review, or a draft again (yours, or in *My repos*), sent once
 - [x] `M` merges and `X` closes a pull request you opened, or one picked on *My repos*: read from GitHub first, sent once, and gone from the list after
+- [x] `y` copies the pull request's link and title to the clipboard
 - [ ] release builds (prebuilt binaries, install instructions)

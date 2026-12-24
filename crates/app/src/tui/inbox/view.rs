@@ -373,6 +373,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("O", "open the selected one on GitHub"),
     ("W", "ready for review, or a draft again"),
     ("M / X", "merge / close: yours or My repos"),
+    ("y", "copy the link and title"),
     ("r", "refresh this filter"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
