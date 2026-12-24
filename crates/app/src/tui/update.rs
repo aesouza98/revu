@@ -263,11 +263,8 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     if matches!(app.screen, Screen::Inbox) && app.inbox.sort_menu.is_some() {
         return inbox::on_sort_menu_key(app, key);
     }
-    if matches!(app.screen, Screen::Inbox) && app.inbox.repo_menu.is_some() {
-        return inbox::on_repo_menu_key(app, key);
-    }
-    if matches!(app.screen, Screen::Inbox) && app.inbox.author_menu.is_some() {
-        return inbox::on_author_menu_key(app, key);
+    if matches!(app.screen, Screen::Inbox) && app.inbox.filter_menu.is_some() {
+        return inbox::on_filter_menu_key(app, key);
     }
     // Before `?` and `q`: in the search box they're text.
     if matches!(app.screen, Screen::Inbox) && app.inbox.is_typing_search() {

@@ -1,8 +1,9 @@
 //! The PR list (main page): one tab per filter, the sort menu, the open
-//! box, the repo and author menus, and the search and filters that narrow
-//! every tab.
+//! box, the filter menu (repositories and authors), and the search and
+//! filters that narrow every tab.
 
 mod author_menu;
+mod filter_menu;
 mod open_box;
 mod pick;
 mod repo_menu;
@@ -24,16 +25,15 @@ use super::msg::Effect;
 use super::search::{Needle, Search};
 use crate::tui::view::format::plain;
 
-pub use author_menu::draw as draw_author_menu;
-pub(crate) use author_menu::on_key as on_author_menu_key;
-pub use author_menu::{AuthorFilter, AuthorMenu};
+pub use author_menu::AuthorFilter;
+pub use filter_menu::draw as draw_filter_menu;
+pub(crate) use filter_menu::on_key as on_filter_menu_key;
+pub use filter_menu::{FilterMenu, FilterPane};
 pub use open_box::OpenBox;
 pub use open_box::draw as draw_open_box;
 pub(crate) use open_box::on_key as on_open_box_key;
 pub use pick::Pick;
-pub use repo_menu::draw as draw_repo_menu;
-pub(crate) use repo_menu::on_key as on_repo_menu_key;
-pub use repo_menu::{RepoFilter, RepoMenu};
+pub use repo_menu::RepoFilter;
 pub use sort_menu::draw as draw_sort_menu;
 pub(crate) use update::{on_key, on_search_key, on_sort_menu_key};
 pub use view::{HELP, HINTS, SEARCH_HINTS, draw};
@@ -61,8 +61,6 @@ pub struct Inbox {
     pub recent: bool,
     /// Which repositories every tab shows.
     pub repos: RepoFilter,
-    /// Open while the user picks the repositories to show.
-    pub repo_menu: Option<RepoMenu>,
     /// Something may have changed on GitHub since the tabs loaded (a
     /// review, comment or reply was posted): they refresh when the list is
     /// shown again.
@@ -71,8 +69,8 @@ pub struct Inbox {
     pub catch_up: u64,
     /// Which authors every tab shows.
     pub authors: AuthorFilter,
-    /// Open while the user picks the authors to show.
-    pub author_menu: Option<AuthorMenu>,
+    /// Open while the user picks the repositories and authors to show.
+    pub filter_menu: Option<FilterMenu>,
 }
 
 /// The filters revu keeps between runs.
@@ -133,11 +131,10 @@ impl Inbox {
             search: None,
             recent: false,
             repos: RepoFilter::All,
-            repo_menu: None,
             stale: false,
             catch_up: 0,
             authors: AuthorFilter::All,
-            author_menu: None,
+            filter_menu: None,
         }
     }
 

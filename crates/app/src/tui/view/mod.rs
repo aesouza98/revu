@@ -41,11 +41,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let (Screen::Inbox, Some(menu)) = (&app.screen, app.inbox.sort_menu) {
         inbox::draw_sort_menu(frame, menu, app.inbox.sort);
     }
-    if let (Screen::Inbox, Some(menu)) = (&app.screen, &app.inbox.repo_menu) {
-        inbox::draw_repo_menu(frame, menu, &app.inbox.repos);
-    }
-    if let (Screen::Inbox, Some(menu)) = (&app.screen, &app.inbox.author_menu) {
-        inbox::draw_author_menu(frame, menu, &app.inbox.authors);
+    if let (Screen::Inbox, Some(menu)) = (&app.screen, &app.inbox.filter_menu) {
+        inbox::draw_filter_menu(frame, menu, &app.inbox.repos, &app.inbox.authors);
     }
     if let (Screen::Inbox, Some(open_box)) = (&app.screen, &app.inbox.open_box) {
         inbox::draw_open_box(frame, open_box);

@@ -1,14 +1,8 @@
-//! The repo menu: a popup over the PR list to pick the repositories every
-//! tab shows, and the filter it sets.
+//! The repositories the filter menu picks from, and the filter they set.
 
-use crossterm::event::KeyEvent;
-use ratatui::Frame;
 use revu_kernel::RepoName;
 
-use super::Inbox;
-use super::pick::{self, Outcome, Pick, PickMenu};
-use crate::tui::app::{App, Status};
-use crate::tui::msg::Effect;
+use super::pick::{Pick, PickMenu};
 
 pub type RepoFilter = Pick<RepoName>;
 pub type RepoMenu = PickMenu<RepoName>;
@@ -25,67 +19,18 @@ impl Pick<RepoName> {
     }
 }
 
-impl Inbox {
-    /// Open the repo menu on the active tab's repositories. False if there are none.
-    pub fn open_repo_menu(&mut self) -> bool {
-        let tab = self.active();
-        let selected = tab.selected_item().map(|pr| pr.id.repo());
-        let menu = RepoMenu::open(
-            tab.items().iter().map(|pr| pr.id.repo()),
-            &self.repos,
-            selected,
-        );
-        match menu {
-            Some(menu) => {
-                self.repo_menu = Some(menu);
-                true
-            }
-            None => false,
-        }
-    }
-}
-
-/// The repo menu takes every key while it's open.
-pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
-    let inbox = &mut app.inbox;
-    let Some(menu) = &mut inbox.repo_menu else {
-        return Vec::new();
-    };
-    match pick::on_key(menu, &mut inbox.repos, key, 'f') {
-        Outcome::Stay => {}
-        Outcome::Changed => inbox.refilter(),
-        Outcome::Only(repo) => {
-            inbox.repo_menu = None;
-            inbox.refilter();
-            app.status = Some(Status::info(format!("Showing only {repo}: f changes it.")));
-        }
-        Outcome::All => {
-            inbox.repo_menu = None;
-            inbox.refilter();
-            app.status = Some(Status::info("Showing every repository."));
-        }
-        Outcome::Close => inbox.repo_menu = None,
-    }
-    Vec::new()
-}
-
-pub fn draw(frame: &mut Frame, menu: &RepoMenu, filter: &RepoFilter) {
-    pick::draw(frame, menu, filter, " Repositories ", |repo| {
-        repo.to_string()
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use jiff::{SignedDuration, Timestamp};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use revu_pull_requests::domain::{InboxFilter, InboxSort};
 
     use super::*;
+    use crate::tui::app::App;
     use crate::tui::fixtures::{page, pr_in, press, repos_app};
     use crate::tui::msg::Msg;
     use crate::tui::update::update;
@@ -96,7 +41,11 @@ mod tests {
     }
 
     fn menu(app: &App) -> &RepoMenu {
-        app.inbox.repo_menu.as_ref().expect("the menu is open")
+        app.inbox
+            .filter_menu
+            .as_ref()
+            .and_then(|menu| menu.repos.as_ref())
+            .expect("the repositories are open")
     }
 
     fn numbers(app: &App) -> Vec<u64> {
@@ -158,7 +107,7 @@ mod tests {
             RepoFilter::Hidden(BTreeSet::from([repo("acme/api")]))
         );
         assert_eq!(numbers(&app), [3, 4]);
-        assert!(app.inbox.repo_menu.is_some(), "still open");
+        assert!(app.inbox.filter_menu.is_some(), "still open");
 
         press(&mut app, KeyCode::Char(' '));
         assert_eq!(app.inbox.repos, RepoFilter::All);
@@ -171,7 +120,7 @@ mod tests {
         press(&mut app, KeyCode::Char('f'));
         press(&mut app, KeyCode::Char('j'));
         assert_eq!(press(&mut app, KeyCode::Enter), []);
-        assert!(app.inbox.repo_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(app.inbox.repos, RepoFilter::Only(repo("acme/web")));
         assert_eq!(numbers(&app), [3]);
         assert_eq!(
@@ -187,7 +136,7 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Char('f'));
         assert_eq!(press(&mut app, KeyCode::Char('a')), []);
-        assert!(app.inbox.repo_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(app.inbox.repos, RepoFilter::All);
         assert_eq!(numbers(&app), [1, 2, 3, 4]);
         assert_eq!(
@@ -322,7 +271,6 @@ mod tests {
         for close in [KeyCode::Esc, KeyCode::Char('f'), KeyCode::Char('q')] {
             press(&mut app, KeyCode::Char('f'));
             for code in [
-                KeyCode::Char('u'),
                 KeyCode::Char('?'),
                 KeyCode::Char('s'),
                 KeyCode::Char('r'),
@@ -334,12 +282,10 @@ mod tests {
                 KeyCode::Char('W'),
                 KeyCode::Char('M'),
                 KeyCode::Char('X'),
-                KeyCode::Tab,
             ] {
                 assert_eq!(press(&mut app, code), [], "{code:?}");
             }
             assert!(!app.show_help);
-            assert!(app.inbox.author_menu.is_none());
             assert!(app.inbox.sort_menu.is_none());
             assert!(app.inbox.open_box.is_none());
             assert!(app.inbox.search.is_none());
@@ -347,12 +293,12 @@ mod tests {
             assert_eq!(app.inbox.active, 0);
             assert_eq!(app.inbox.repos, RepoFilter::All);
             assert!(
-                app.inbox.repo_menu.is_some(),
+                app.inbox.filter_menu.is_some(),
                 "{close:?} is not yet pressed"
             );
 
             press(&mut app, close);
-            assert!(app.inbox.repo_menu.is_none(), "{close:?} closes");
+            assert!(app.inbox.filter_menu.is_none(), "{close:?} closes");
             assert_eq!(app.inbox.repos, RepoFilter::All);
             assert!(!app.should_quit, "{close:?} doesn't quit");
         }
@@ -360,7 +306,7 @@ mod tests {
         press(&mut app, KeyCode::Char('f'));
         let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
         assert_eq!(update(&mut app, Msg::Key(ctrl_s)), []);
-        assert!(app.inbox.repo_menu.is_some());
+        assert!(app.inbox.filter_menu.is_some());
         assert_eq!(app.inbox.sort, InboxSort::default());
     }
 
@@ -369,10 +315,10 @@ mod tests {
         let mut app = App::new();
         app.start();
         assert_eq!(press(&mut app, KeyCode::Char('f')), []);
-        assert!(app.inbox.repo_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(
             app.status.as_ref().unwrap().text,
-            "Nothing loaded here yet: no repositories to pick from."
+            "Nothing loaded here yet: no repositories or authors to pick from."
         );
     }
 
@@ -439,7 +385,7 @@ mod tests {
             " [ ] 2  acme/api",
             " [x] 1  acme/web",
             " [x] 1  zeta/cli",
-            "Space hide/show · Enter only this · a all · Esc",
+            "Tab switch · Space hide/show · Enter only · a all · Esc",
         ] {
             assert!(
                 screen.contains(expected),
