@@ -1,45 +1,19 @@
 //! The repo menu: a popup over the PR list to pick the repositories every
 //! tab shows, and the filter it sets.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyEvent;
 use ratatui::Frame;
-use ratatui::style::{Color, Style, Stylize};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Clear, Paragraph};
 use revu_kernel::RepoName;
 
 use super::Inbox;
+use super::pick::{self, Outcome, Pick, PickMenu};
 use crate::tui::app::{App, Status};
 use crate::tui::msg::Effect;
-use crate::tui::update::PAGE;
-use crate::tui::view::{ACCENT, centered};
 
-/// Which repositories every tab shows.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum RepoFilter {
-    #[default]
-    All,
-    /// Every repository but these. Never empty.
-    Hidden(BTreeSet<RepoName>),
-    /// This one only.
-    Only(RepoName),
-}
+pub type RepoFilter = Pick<RepoName>;
+pub type RepoMenu = PickMenu<RepoName>;
 
-impl RepoFilter {
-    pub fn is_on(&self) -> bool {
-        !matches!(self, Self::All)
-    }
-
-    pub fn keeps(&self, repo: &RepoName) -> bool {
-        match self {
-            Self::All => true,
-            Self::Hidden(hidden) => !hidden.contains(repo),
-            Self::Only(only) => only == repo,
-        }
-    }
-
+impl Pick<RepoName> {
     /// For the list's title, when on.
     pub fn label(&self) -> Option<String> {
         match self {
@@ -49,84 +23,25 @@ impl RepoFilter {
             Self::Only(repo) => Some(format!("only {repo}")),
         }
     }
-
-    /// Show `repo` if hidden, hide it if shown. `listed` is every repository in the menu.
-    fn toggle(&mut self, repo: &RepoName, listed: &[(RepoName, usize)]) {
-        let mut hidden = match self {
-            Self::All => BTreeSet::new(),
-            Self::Hidden(hidden) => std::mem::take(hidden),
-            Self::Only(only) => {
-                let only: &RepoName = only;
-                listed
-                    .iter()
-                    .map(|(name, _)| name)
-                    .filter(|name| *name != only)
-                    .cloned()
-                    .collect()
-            }
-        };
-        if !hidden.remove(repo) {
-            hidden.insert(repo.clone());
-        }
-        *self = if hidden.is_empty() {
-            Self::All
-        } else {
-            Self::Hidden(hidden)
-        };
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepoMenu {
-    /// The repositories to pick from, A to Z, each with how many pull requests the active tab has of it.
-    pub entries: Vec<(RepoName, usize)>,
-    pub cursor: usize,
-}
-
-impl RepoMenu {
-    fn repo(&self) -> &RepoName {
-        &self.entries[self.cursor].0
-    }
-
-    /// Move the cursor by `delta`, staying within the menu.
-    fn move_cursor(&mut self, delta: isize) {
-        self.cursor = self
-            .cursor
-            .saturating_add_signed(delta)
-            .min(self.entries.len() - 1);
-    }
 }
 
 impl Inbox {
     /// Open the repo menu on the active tab's repositories. False if there are none.
     pub fn open_repo_menu(&mut self) -> bool {
         let tab = self.active();
-        let mut counts: BTreeMap<RepoName, usize> = BTreeMap::new();
-        for pr in tab.items() {
-            *counts.entry(pr.id.repo().clone()).or_default() += 1;
-        }
-        // A repository the filter names stays listed, to show it again.
-        match &self.repos {
-            RepoFilter::All => {}
-            RepoFilter::Hidden(hidden) => {
-                for repo in hidden {
-                    counts.entry(repo.clone()).or_default();
-                }
-            }
-            RepoFilter::Only(repo) => {
-                counts.entry(repo.clone()).or_default();
-            }
-        }
-        if counts.is_empty() {
-            return false;
-        }
-        let entries: Vec<(RepoName, usize)> = counts.into_iter().collect();
         let selected = tab.selected_item().map(|pr| pr.id.repo());
-        let cursor = selected
-            .and_then(|repo| entries.iter().position(|(name, _)| name == repo))
-            .unwrap_or(0);
-        self.repo_menu = Some(RepoMenu { entries, cursor });
-        true
+        let menu = RepoMenu::open(
+            tab.items().iter().map(|pr| pr.id.repo()),
+            &self.repos,
+            selected,
+        );
+        match menu {
+            Some(menu) => {
+                self.repo_menu = Some(menu);
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -136,92 +51,35 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let Some(menu) = &mut inbox.repo_menu else {
         return Vec::new();
     };
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
-        return Vec::new();
-    }
-    let last = menu.entries.len() - 1;
-    match key.code {
-        KeyCode::Char('j') | KeyCode::Down => menu.move_cursor(1),
-        KeyCode::Char('k') | KeyCode::Up => menu.move_cursor(-1),
-        KeyCode::PageDown => menu.move_cursor(PAGE),
-        KeyCode::PageUp => menu.move_cursor(-PAGE),
-        KeyCode::Char('g') | KeyCode::Home => menu.cursor = 0,
-        KeyCode::Char('G') | KeyCode::End => menu.cursor = last,
-        KeyCode::Char(' ') => {
-            let repo = menu.repo().clone();
-            inbox.repos.toggle(&repo, &menu.entries);
-            inbox.refilter();
-        }
-        KeyCode::Enter => {
-            let repo = menu.repo().clone();
+    match pick::on_key(menu, &mut inbox.repos, key, 'f') {
+        Outcome::Stay => {}
+        Outcome::Changed => inbox.refilter(),
+        Outcome::Only(repo) => {
             inbox.repo_menu = None;
-            inbox.repos = RepoFilter::Only(repo.clone());
             inbox.refilter();
             app.status = Some(Status::info(format!("Showing only {repo}: f changes it.")));
         }
-        KeyCode::Char('a') => {
+        Outcome::All => {
             inbox.repo_menu = None;
-            inbox.repos = RepoFilter::All;
             inbox.refilter();
             app.status = Some(Status::info("Showing every repository."));
         }
-        KeyCode::Esc | KeyCode::Char('f' | 'q') => inbox.repo_menu = None,
-        _ => {}
+        Outcome::Close => inbox.repo_menu = None,
     }
     Vec::new()
 }
 
 pub fn draw(frame: &mut Frame, menu: &RepoMenu, filter: &RepoFilter) {
-    let visible = menu
-        .entries
-        .len()
-        .min(usize::from(frame.area().height.saturating_sub(6)))
-        .max(1);
-    let width = frame.area().width.min(60);
-    let area = centered(frame.area(), width, visible as u16 + 2);
-    let digits = menu
-        .entries
-        .iter()
-        .map(|(_, count)| count.to_string().len())
-        .max()
-        .unwrap_or(1);
-    // Scroll so the cursor's row is in view.
-    let offset = if menu.cursor >= visible {
-        menu.cursor + 1 - visible
-    } else {
-        0
-    };
-    let lines: Vec<Line> = menu
-        .entries
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(visible)
-        .map(|(i, (repo, count))| {
-            let shown = filter.keeps(repo);
-            let mark = if shown { "[x]" } else { "[ ]" };
-            let line = Line::from(format!(" {mark} {count:>digits$}  {repo}"));
-            let line = if shown { line } else { line.dark_gray() };
-            if i == menu.cursor {
-                line.style(Style::new().bg(Color::DarkGray).bold())
-            } else {
-                line
-            }
-        })
-        .collect();
-    let block = Block::bordered()
-        .title(" Repositories ")
-        .title_bottom(
-            Line::from(" Space hide/show · Enter only this · a all · Esc ").right_aligned(),
-        )
-        .border_style(Style::new().fg(ACCENT));
-    frame.render_widget(Clear, area);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
+    pick::draw(frame, menu, filter, " Repositories ", |repo| {
+        repo.to_string()
+    });
 }
 
 #[cfg(test)]
 mod tests {
-    use crossterm::event::KeyCode;
+    use std::collections::BTreeSet;
+
+    use crossterm::event::{KeyCode, KeyModifiers};
     use jiff::{SignedDuration, Timestamp};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -464,6 +322,7 @@ mod tests {
         for close in [KeyCode::Esc, KeyCode::Char('f'), KeyCode::Char('q')] {
             press(&mut app, KeyCode::Char('f'));
             for code in [
+                KeyCode::Char('u'),
                 KeyCode::Char('?'),
                 KeyCode::Char('s'),
                 KeyCode::Char('r'),
@@ -476,6 +335,7 @@ mod tests {
                 assert_eq!(press(&mut app, code), [], "{code:?}");
             }
             assert!(!app.show_help);
+            assert!(app.inbox.author_menu.is_none());
             assert!(app.inbox.sort_menu.is_none());
             assert!(app.inbox.open_box.is_none());
             assert!(app.inbox.search.is_none());

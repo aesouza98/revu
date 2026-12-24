@@ -282,6 +282,24 @@ pub fn repos_app() -> App {
     app
 }
 
+/// Four pull requests by three authors, the first tab loaded.
+pub fn authors_app() -> App {
+    let mut app = App::new();
+    app.start();
+    let mut items: Vec<PullRequestSummary> = (1..=4).map(pr).collect();
+    for (item, author) in items.iter_mut().zip(["ana", "ana", "bo", "cy"]) {
+        item.author = author.into();
+    }
+    update(
+        &mut app,
+        Msg::InboxLoaded {
+            filter: InboxFilter::ReviewRequested,
+            result: Ok(page(items)),
+        },
+    );
+    app
+}
+
 pub fn open_pr(numbers: &[u64]) -> App {
     let mut app = loaded_app(numbers);
     press(&mut app, KeyCode::Enter);

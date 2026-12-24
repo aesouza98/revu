@@ -49,8 +49,8 @@ CONFIG:
     A mistake in the file stops revu and says where.
 
 STATE:
-    The repositories the PR list hides or shows (f) are saved when revu
-    quits, in state.toml next to the config file.
+    The repositories and the authors the PR list hides or shows (f, u)
+    are saved when revu quits, in state.toml next to the config file.
 
 LOGS:
     Written to the user cache directory (revu/revu.log).
@@ -85,14 +85,14 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = config::load()?;
     let sort = config.sort;
-    let repos = state::load();
+    let saved = state::load();
     let services = bootstrap::wire(config).await?;
-    let shown = tui::run(services, pull_request, sort, repos.clone()).await?;
-    if shown != repos
+    let shown = tui::run(services, pull_request, sort, saved.clone()).await?;
+    if shown != saved
         && let Err(error) = state::save(&shown)
     {
-        tracing::warn!("the repository filter was not saved: {error:#}");
-        eprintln!("revu: the repository filter was not saved ({error:#})");
+        tracing::warn!("the filters were not saved: {error:#}");
+        eprintln!("revu: the filters were not saved ({error:#})");
     }
     Ok(())
 }

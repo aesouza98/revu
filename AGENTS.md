@@ -1,8 +1,9 @@
 # revu - agent instructions
 
 ## Branches
-- `main`: the fork's main. It has fork-only changes: the release workflow, the recent filter (`R`), the repo filter (`f`), this file.
-- `feat/polling`, `feat/draft-toggle`: for pull requests to the upstream repository (`lucian-augusto/revu`). They start from the upstream `main`. Keep fork-only changes out of them.
+- `main`: the fork's main. It has fork-only changes: the release workflow, the recent filter (`R`), the repo filter (`f`), the author filter (`u`), this file.
+- `feat/draft-toggle`: for the pull request to the upstream repository (`lucian-augusto/revu`). It starts from the upstream `main`. Keep fork-only changes out of it.
+- `feat/polling`: fork only. The upstream pull request #94 is closed. The auto-refresh is off by default (`p` turns it on).
 - `feat/merge-close`: fork only. It is stacked on `feat/draft-toggle`.
 - `integration`: `main`, the upstream `main`, the upstream pull request #91 and every `feat/` branch, merged. The local binary is built from it.
 - Do not push, and do not open a pull request, without the owner's go-ahead.

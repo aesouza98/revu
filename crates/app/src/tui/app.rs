@@ -6,7 +6,7 @@ use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxSort};
 use revu_review::domain::ReviewDraft;
 
-use super::inbox::{Inbox, RepoFilter};
+use super::inbox::{AuthorFilter, Inbox, RepoFilter};
 use super::msg::Effect;
 use super::pull_request::PullRequestScreen;
 
@@ -74,6 +74,11 @@ impl App {
 
     pub fn with_repos(mut self, repos: RepoFilter) -> Self {
         self.inbox.repos = repos;
+        self
+    }
+
+    pub fn with_authors(mut self, authors: AuthorFilter) -> Self {
+        self.inbox.authors = authors;
         self
     }
 

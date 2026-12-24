@@ -48,6 +48,13 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 ));
             }
         }
+        KeyCode::Char('u') => {
+            if !inbox.open_author_menu() {
+                app.status = Some(Status::info(
+                    "Nothing loaded here yet: no authors to pick from.",
+                ));
+            }
+        }
         KeyCode::Char('o') => inbox.open_box = Some(OpenBox::new()),
         KeyCode::Char('O') => {
             // `WebUrl` was checked where it entered: https on github.com only.

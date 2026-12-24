@@ -1,7 +1,10 @@
 //! The PR list (main page): one tab per filter, the sort menu, the open
-//! box, the repo menu, and the search and filters that narrow every tab.
+//! box, the repo and author menus, and the search and filters that narrow
+//! every tab.
 
+mod author_menu;
 mod open_box;
+mod pick;
 mod repo_menu;
 mod sort_menu;
 mod update;
@@ -21,9 +24,13 @@ use super::msg::Effect;
 use super::search::{Needle, Search};
 use crate::tui::view::format::plain;
 
+pub use author_menu::draw as draw_author_menu;
+pub(crate) use author_menu::on_key as on_author_menu_key;
+pub use author_menu::{AuthorFilter, AuthorMenu};
 pub use open_box::OpenBox;
 pub use open_box::draw as draw_open_box;
 pub(crate) use open_box::on_key as on_open_box_key;
+pub use pick::Pick;
 pub use repo_menu::draw as draw_repo_menu;
 pub(crate) use repo_menu::on_key as on_repo_menu_key;
 pub use repo_menu::{RepoFilter, RepoMenu};
@@ -50,14 +57,35 @@ pub struct Inbox {
     pub repos: RepoFilter,
     /// Open while the user picks the repositories to show.
     pub repo_menu: Option<RepoMenu>,
+    /// Which authors every tab shows.
+    pub authors: AuthorFilter,
+    /// Open while the user picks the authors to show.
+    pub author_menu: Option<AuthorMenu>,
+}
+
+/// The filters revu keeps between runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFilters {
+    pub repos: RepoFilter,
+    pub authors: AuthorFilter,
+}
+
+impl Default for SavedFilters {
+    fn default() -> Self {
+        Self {
+            repos: Pick::All,
+            authors: Pick::All,
+        }
+    }
 }
 
 /// What narrows the tabs: the search, the recent filter's clock, and the
-/// repositories shown.
+/// repositories and authors shown.
 struct Narrow {
     needle: Option<Needle>,
     recent_at: Option<Timestamp>,
     repos: RepoFilter,
+    authors: AuthorFilter,
 }
 
 /// The sort menu: one entry per column, in [`SortColumn::ALL`] order.
@@ -94,6 +122,8 @@ impl Inbox {
             recent: false,
             repos: RepoFilter::All,
             repo_menu: None,
+            authors: AuthorFilter::All,
+            author_menu: None,
         }
     }
 
@@ -127,6 +157,7 @@ impl Inbox {
             needle: self.needle(),
             recent_at: self.recent.then(Timestamp::now),
             repos: self.repos.clone(),
+            authors: self.authors.clone(),
         }
     }
 
@@ -333,7 +364,7 @@ impl InboxTab {
         &self.page.pull_requests
     }
 
-    /// The pull requests shown: those the search, the recent filter and the repo filter keep.
+    /// The pull requests shown: those the search, the recent filter and the repo and author filters keep.
     pub fn shown(&self) -> impl Iterator<Item = &PullRequestSummary> {
         self.shown.iter().map(|&at| &self.page.pull_requests[at])
     }
@@ -411,6 +442,7 @@ fn shown(all: &[PullRequestSummary], narrow: &Narrow) -> Vec<usize> {
                 .is_none_or(|needle| matches(pr, needle))
                 && narrow.recent_at.is_none_or(|now| inbox::is_recent(pr, now))
                 && narrow.repos.keeps(pr.id.repo())
+                && narrow.authors.keeps(&pr.author)
         })
         .collect()
 }
