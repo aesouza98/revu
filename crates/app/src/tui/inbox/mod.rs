@@ -89,7 +89,7 @@ impl Inbox {
             sort_menu: None,
             open_box: None,
             search: None,
-            auto_refresh: true,
+            auto_refresh: false,
             stale: false,
             catch_up: 0,
         }

@@ -125,8 +125,8 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     let tab = app.inbox.active();
     let refreshing = tab.load == LoadState::Loading && !tab.items().is_empty();
     let mut label = tab.filter.label().to_owned();
-    if !app.inbox.auto_refresh {
-        label.push_str(" · auto-refresh paused");
+    if app.inbox.auto_refresh {
+        label.push_str(" · auto-refresh on");
     }
     let title = if refreshing {
         format!(" {label} {} refreshing ", spinner(app))
@@ -331,7 +331,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("r", "refresh this filter"),
-    ("p", "pause or resume the auto-refresh"),
+    ("p", "turn the auto-refresh on or off"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
 ];
@@ -816,13 +816,13 @@ mod tests {
     }
 
     #[test]
-    fn a_paused_list_says_so_in_its_title() {
+    fn a_list_that_refreshes_on_its_own_says_so_in_its_title() {
         let mut app = three();
-        assert!(!render(&app).contains("auto-refresh paused"));
-        app.inbox.auto_refresh = false;
+        assert!(!render(&app).contains("auto-refresh"));
+        app.inbox.auto_refresh = true;
         let screen = render(&app);
         assert!(
-            screen.contains("Review requested · auto-refresh paused"),
+            screen.contains("Review requested · auto-refresh on"),
             "{screen}"
         );
     }

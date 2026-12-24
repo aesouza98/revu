@@ -40,12 +40,12 @@ CONFIG:
         orgs = [\"acme-platform\"]    # every repository of an organization
 
     Up to 100 in all. The PR list's sort (Ctrl+S in its sort menu saves it),
-    and whether the list refreshes on its own (p pauses it while revu runs):
+    and whether the list refreshes on its own (p turns it on or off while revu runs):
 
         [pr_list]
         sort = \"review\"       # pull-request, title, author, changes, ci, review, age
         order = \"descending\"  # optional: ascending if left out
-        auto_refresh = false  # optional: every 30 seconds if left out
+        auto_refresh = true   # optional: off if left out
 
     A mistake in the file stops revu and says where.
 
