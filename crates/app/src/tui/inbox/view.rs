@@ -374,6 +374,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("W", "ready for review, or a draft again"),
     ("M / X", "merge / close: yours or My repos"),
     ("y", "copy the link and title"),
+    ("A", "review it with Claude Code or Devin"),
     ("r", "refresh this filter"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),

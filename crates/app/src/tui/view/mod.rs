@@ -12,6 +12,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
+use super::agent;
 use super::app::{App, Screen};
 use super::change;
 use super::compose;
@@ -49,6 +50,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     if let Some(change) = &app.change {
         change::draw(frame, app, change);
+    }
+    if let Some(menu) = &app.agent_menu {
+        agent::draw(frame, menu);
     }
     if app.show_help {
         draw_help(frame, help(app));

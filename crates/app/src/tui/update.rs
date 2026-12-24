@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_kernel::WebUrl;
 use revu_review::domain::{CommentText, PostError, Verdict};
 
+use super::agent::{self, AgentMenu};
 use super::app::{App, Confirm, Screen, Status};
 use super::change::{self, ChangeKind};
 use super::compose::{Compose, Next, Purpose};
@@ -159,6 +160,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
+    if app.agent_menu.is_some() {
+        return agent::on_menu_key(app, key);
+    }
     if app.change.is_some() {
         return change::on_key(app, key);
     }
@@ -319,6 +323,10 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 };
                 let (id, picked) = (screen.id.clone(), screen.picked);
                 change::start(app, id, kind, picked)
+            }
+            KeyCode::Char('A') => {
+                app.agent_menu = Some(AgentMenu::new(screen.id.clone()));
+                Vec::new()
             }
             KeyCode::Char('R') => {
                 // A kept reply comes back from either tab; a new one starts
