@@ -262,13 +262,18 @@ no second, weaker setup.
 - Its tools are `Read`, `Grep` and `Glob` (`--tools`), and `--restricted` confines them to the working
   directory: a fresh folder only the user can open (0700), holding only the files revu wrote, removed when revu
   exits. A follow-up turn runs in its session's folder, where `claude --resume` finds it.
+- Claude Code keeps each conversation in its own folder (`~/.claude/projects/`), which is what `--resume` reads.
+  So the PR's text the agent saw stays there after revu exits, as it does for any Claude Code session; deleting
+  revu's conversations when they close is a later step.
 - Deny rules always win over allow rules. So, though `--restricted` already keeps reads in the folder, the settings
   revu passes (`--settings`) also deny the known secret locations by name:
   `~/.ssh`, `~/.config/gh`, `~/.gnupg`, `~/.aws`, `~/.config/gcloud`, `~/.kube`, `~/.netrc`, `~/.git-credentials`
   (and, with checkouts in 4e, `**/.env*` inside the checkout). The same settings turn off every hook.
 - `--permission-mode dontAsk`: nobody is there to approve anything, so whatever would need approval is refused.
 - revu checks what `claude` reports: the session's first event must list no tool but those three and the `dontAsk`
-  mode, and a use of any other tool stops the turn. Both kill the process.
+  mode, and a use of any other tool stops the turn. Both kill the process. The check fails closed: a report that
+  leaves out its tools, its mode or its session id is stopped too, and nothing but an error passes before it, so a
+  later `claude` that reports differently is stopped rather than waved through.
 - Where the platform supports it, revu may add OS-level sandboxing later.
 
 **What the agent can run: nothing.**
@@ -292,13 +297,17 @@ no second, weaker setup.
 
 **Environment.**
 - The child starts from an empty environment plus an allowlist: `PATH`, `HOME`, `USER`, `LOGNAME`, the locale,
-  the temporary folder (and their Windows names), what Claude Code needs to sign in to Anthropic
-  (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CONFIG_DIR`), and proxy settings.
+  the temporary folder (and their Windows names, with `PATHEXT` and `ComSpec`, matched in any case as Windows
+  does), what Claude Code needs to sign in to Anthropic (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR`), and proxy settings in either case.
   revu adds `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`.
 - `GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN` and every other credential are therefore absent. Claude on
   Bedrock, Vertex or Foundry would need its cloud credentials passed; that isn't supported yet.
 - Limits on each turn: spending (`--max-budget-usd`, $2 by default), time (15 minutes) and tool uses (100);
-  revu kills the process past either of the last two, and when the reviewer cancels.
+  revu kills the process past either of the last two, and when the reviewer cancels. The time limit and cancelling
+  cover the whole turn, waits included. After its result, `claude` gets a few seconds to exit on its own (it may
+  still be saving the conversation) before it is killed, and the result is shown once it's gone.
+- A `claude` whose `--help` fails is reported as broken, with what it printed, not as too old.
 - The prompt goes on stdin, never on the command line, where other programs could read it.
 
 **Output.**

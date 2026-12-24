@@ -64,6 +64,12 @@ const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
 const STDERR_TAIL_BYTES: usize = 2_000;
 /// How long `claude --help` may take.
 const CHECK_TIME: Duration = Duration::from_secs(30);
+/// How long `claude` may take to exit after its result (it may still be
+/// saving the session a follow-up resumes) before it is killed.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
+/// How long the end of its error output is waited for once it has
+/// stopped: something it started may hold the stream open.
+const STDERR_WAIT: Duration = Duration::from_secs(1);
 
 pub struct ClaudeCode {
     inner: Arc<Inner>,
@@ -144,14 +150,15 @@ impl ReviewAgent for ClaudeCode {
     }
 }
 
-/// Why revu stopped a turn itself.
+/// How a turn ended.
 enum Stop {
     /// The reviewer cancelled: nobody is listening.
     Cancelled,
     /// Explain this, then stop.
     Failed(String),
-    /// The turn ended and its last event is sent.
-    Done,
+    /// `claude` finished: its last event, sent once the process is gone,
+    /// so a follow-up can't start while it still runs.
+    Finished(AgentEvent),
 }
 
 impl Inner {
@@ -187,9 +194,12 @@ impl Inner {
             Ok(()) => self.run_claude(&turn, &dir, &tx).await,
             Err(e) => Stop::Failed(e.to_string()),
         };
-        if let Stop::Failed(why) = result {
-            let _ = tx.send(AgentEvent::Failed(why)).await;
-        }
+        let last = match result {
+            Stop::Cancelled => return,
+            Stop::Failed(why) => AgentEvent::Failed(why),
+            Stop::Finished(event) => event,
+        };
+        let _ = tx.send(last).await;
     }
 
     /// Check once that `claude` has every option revu needs.
@@ -218,6 +228,26 @@ impl Inner {
             .await
             .map_err(|_| AssistError::Start(format!("{} {option} took too long", self.name())))?
             .map_err(|e| self.spawn_error(e))?;
+        if !output.status.success() {
+            // Broken rather than old: say what it said, not "update it".
+            let said = String::from_utf8_lossy(&output.stderr);
+            let said = said.trim();
+            let start = said.len().saturating_sub(500);
+            let start = (start..=said.len())
+                .find(|&i| said.is_char_boundary(i))
+                .unwrap_or(said.len());
+            let said = &said[start..];
+            let said = if said.is_empty() {
+                String::new()
+            } else {
+                format!(": {said}")
+            };
+            return Err(AssistError::Start(format!(
+                "{} {option} failed ({}){said}",
+                self.name(),
+                output.status
+            )));
+        }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
@@ -276,16 +306,50 @@ impl Inner {
         }
         let stderr = child.stderr.take().map(|stderr| tokio::spawn(tail(stderr)));
         let Some(stdout) = child.stdout.take() else {
+            stop_child(&mut child).await;
             return Stop::Failed("no output from claude".into());
         };
-        let stop = self.read(BufReader::new(stdout), dir, tx).await;
-        let stop = match stop {
+        // The time limit and cancelling cover the whole turn, waits
+        // included; the process is killed however it ends.
+        let deadline = Instant::now() + self.limits.time;
+        let stop = tokio::select! {
+            stop = self.watch(&mut child, BufReader::new(stdout), stderr, dir, tx) => stop,
+            () = tx.closed() => Stop::Cancelled,
+            () = sleep_until(deadline) => {
+                let minutes = self.limits.time.as_secs().div_ceil(60).max(1);
+                let s = if minutes == 1 { "" } else { "s" };
+                Stop::Failed(format!("revu stopped it: it took longer than {minutes} minute{s}."))
+            }
+        };
+        stop_child(&mut child).await;
+        stop
+    }
+
+    /// Follow a running `claude` until its turn ends.
+    async fn watch(
+        &self,
+        child: &mut Child,
+        stdout: impl AsyncBufRead + Unpin,
+        stderr: Option<tokio::task::JoinHandle<String>>,
+        dir: &Arc<TempDir>,
+        tx: &mpsc::Sender<AgentEvent>,
+    ) -> Stop {
+        match self.read(stdout, dir, tx).await {
+            Some(Stop::Finished(event)) => {
+                // Let it exit on its own first: it may still be saving.
+                let _ = timeout(EXIT_GRACE, child.wait()).await;
+                Stop::Finished(event)
+            }
             Some(stop) => stop,
             // The output ended without a result: say what claude said.
             None => {
                 let status = timeout(Duration::from_secs(5), child.wait()).await;
+                stop_child(child).await;
                 let tail = match stderr {
-                    Some(task) => task.await.unwrap_or_default(),
+                    Some(task) => match timeout(STDERR_WAIT, task).await {
+                        Ok(Ok(tail)) => tail,
+                        _ => String::new(),
+                    },
                     None => String::new(),
                 };
                 let status = match status {
@@ -302,67 +366,71 @@ impl Inner {
                     self.name()
                 ))
             }
-        };
-        stop_child(&mut child).await;
-        stop
+        }
     }
 
     /// Read events until the turn ends (`Some`) or the output does (`None`).
+    /// The last event isn't sent: it comes back in [`Stop::Finished`].
     async fn read(
         &self,
         mut stdout: impl AsyncBufRead + Unpin,
         dir: &Arc<TempDir>,
         tx: &mpsc::Sender<AgentEvent>,
     ) -> Option<Stop> {
-        let deadline = Instant::now() + self.limits.time;
         let mut tool_uses = 0;
+        let mut started = false;
         loop {
-            let line = tokio::select! {
-                () = tx.closed() => return Some(Stop::Cancelled),
-                () = sleep_until(deadline) => {
-                    let minutes = self.limits.time.as_secs().div_ceil(60).max(1);
-                    let s = if minutes == 1 { "" } else { "s" };
-                    return Some(Stop::Failed(format!(
-                        "revu stopped it: it took longer than {minutes} minute{s}."
-                    )));
-                }
-                line = next_line(&mut stdout) => line,
-            };
-            let line = match line {
+            let line = match next_line(&mut stdout).await {
                 Ok(Some(line)) => line,
                 Ok(None) => return None,
                 Err(e) => return Some(Stop::Failed(format!("couldn't read its output: {e}"))),
             };
             for line in events::parse(&String::from_utf8_lossy(&line), dir.path()) {
-                let event = match self.event(line, dir, &mut tool_uses) {
+                let event = match self.event(line, dir, &mut tool_uses, &mut started) {
                     Ok(event) => event,
                     Err(stop) => return Some(stop),
                 };
-                let last = matches!(event, AgentEvent::Finished { .. } | AgentEvent::Failed(_));
+                if matches!(event, AgentEvent::Finished { .. } | AgentEvent::Failed(_)) {
+                    return Some(Stop::Finished(event));
+                }
                 if tx.send(event).await.is_err() {
                     return Some(Stop::Cancelled);
-                }
-                if last {
-                    return Some(Stop::Done);
                 }
             }
         }
     }
 
-    /// The event a line makes, or why the turn must stop.
+    /// The event a line makes, or why the turn must stop. Nothing but an
+    /// error passes before a start report that passed the check
+    /// (`started`): fail closed, should a later `claude` report otherwise.
     fn event(
         &self,
         line: Line,
         dir: &Arc<TempDir>,
         tool_uses: &mut usize,
+        started: &mut bool,
     ) -> Result<AgentEvent, Stop> {
         let not_allowed = |tool: &str| !command::TOOLS.contains(&tool);
+        let unreported = || {
+            Stop::Failed(
+                "revu stopped it: it didn't report how it started, so revu can't check it.".into(),
+            )
+        };
+        let ends_in_error = matches!(&line, Line::Result { subtype, is_error, .. } if subtype != "success" || *is_error);
+        if !*started && !matches!(line, Line::Init { .. }) && !ends_in_error {
+            return Err(unreported());
+        }
         match line {
             Line::Init {
                 session_id,
                 tools,
                 permission_mode,
             } => {
+                let Some(tools) = tools else {
+                    return Err(Stop::Failed(
+                        "revu stopped it: it didn't report which tools it has.".into(),
+                    ));
+                };
                 let extra: Vec<&str> = tools
                     .iter()
                     .map(String::as_str)
@@ -374,18 +442,21 @@ impl Inner {
                         extra.join(", ")
                     )));
                 }
-                if permission_mode
-                    .as_deref()
-                    .is_some_and(|mode| mode != "dontAsk")
-                {
+                if permission_mode.as_deref() != Some("dontAsk") {
                     return Err(Stop::Failed(
                         "revu stopped it: it didn't start in the mode that refuses what isn't allowed."
                             .into(),
                     ));
                 }
-                let id = SessionId::parse(&session_id).map_err(|_| {
-                    Stop::Failed("revu stopped it: it reported a session id revu can't use.".into())
-                })?;
+                let id = session_id
+                    .as_deref()
+                    .and_then(|id| SessionId::parse(id).ok())
+                    .ok_or_else(|| {
+                        Stop::Failed(
+                            "revu stopped it: it reported a session id revu can't use.".into(),
+                        )
+                    })?;
+                *started = true;
                 self.sessions
                     .lock()
                     .expect("not poisoned")

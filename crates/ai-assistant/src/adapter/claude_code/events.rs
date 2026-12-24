@@ -11,10 +11,11 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
     /// The session began: its id, the tools the agent has, and its
-    /// permission mode.
+    /// permission mode. Each is `None` when the line doesn't say, so a
+    /// report that leaves one out fails revu's check instead of passing it.
     Init {
-        session_id: String,
-        tools: Vec<String>,
+        session_id: Option<String>,
+        tools: Option<Vec<String>>,
         permission_mode: Option<String>,
     },
     Text(String),
@@ -46,21 +47,14 @@ pub fn parse(line: &str, workdir: &Path) -> Vec<Line> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
     match value.get("type").and_then(Value::as_str) {
         Some("system") if value.get("subtype").and_then(Value::as_str) == Some("init") => {
-            let Some(session_id) = text(&value, "session_id") else {
-                return Vec::new();
-            };
-            let tools = value
-                .get("tools")
-                .and_then(Value::as_array)
-                .map(|tools| {
-                    tools
-                        .iter()
-                        .map(|t| t.as_str().unwrap_or("(not a name)").to_owned())
-                        .collect()
-                })
-                .unwrap_or_default();
+            let tools = value.get("tools").and_then(Value::as_array).map(|tools| {
+                tools
+                    .iter()
+                    .map(|t| t.as_str().unwrap_or("(not a name)").to_owned())
+                    .collect()
+            });
             vec![Line::Init {
-                session_id,
+                session_id: text(&value, "session_id"),
                 tools,
                 permission_mode: text(&value, "permissionMode"),
             }]
@@ -150,9 +144,18 @@ mod tests {
                 r#"{"type":"system","subtype":"init","session_id":"s-1","tools":["Read","Grep"],"permissionMode":"dontAsk","cwd":"/x"}"#
             ),
             Line::Init {
-                session_id: "s-1".into(),
-                tools: vec!["Read".into(), "Grep".into()],
+                session_id: Some("s-1".into()),
+                tools: Some(vec!["Read".into(), "Grep".into()]),
                 permission_mode: Some("dontAsk".into()),
+            }
+        );
+        // What it leaves out is said to be missing, not empty.
+        assert_eq!(
+            one(r#"{"type":"system","subtype":"init","available_tools":["Bash"]}"#),
+            Line::Init {
+                session_id: None,
+                tools: None,
+                permission_mode: None,
             }
         );
         // A tool that isn't a name is kept as something revu won't allow.
@@ -161,7 +164,7 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(tools, ["(not a name)"]);
+        assert_eq!(tools.unwrap(), ["(not a name)"]);
     }
 
     #[test]
@@ -236,7 +239,6 @@ mod tests {
             "not json",
             "[1]",
             r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"secret"}]}}"#,
-            r#"{"type":"system","subtype":"init"}"#,
             r#"{"type":"system","subtype":"compact_boundary"}"#,
         ] {
             assert_eq!(parse(line, Path::new(DIR)), [], "{line}");

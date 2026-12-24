@@ -18,12 +18,17 @@ impl Fake {
     /// A fake whose `--help` lists `help`, and which, when run, records
     /// its arguments, environment, folder, stdin and pid, then runs `body`.
     fn with_help(help: &str, body: &str) -> Self {
+        Self::answering_help(&format!("echo '{help}'; exit 0"), body)
+    }
+
+    /// A fake that runs `on_help` for `--help`, then as [`Fake::with_help`].
+    fn answering_help(on_help: &str, body: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().display();
         let script = format!(
             "#!/bin/sh\n\
              case \"$1\" in\n\
-               --help) echo '{help}'; exit 0;;\n\
+               --help) {on_help};;\n\
                --version) echo '9.9.9 (Claude Code)'; exit 0;;\n\
              esac\n\
              printf '%s\\n' \"$@\" > {log}/args\n\
@@ -346,4 +351,120 @@ async fn only_the_end_of_stderr_is_kept() {
     let kept = tail(text.as_bytes()).await;
     assert_eq!(kept.len(), STDERR_TAIL_BYTES);
     assert!(kept.ends_with("END"));
+}
+
+#[tokio::test]
+async fn a_start_report_that_leaves_out_what_revu_checks_stops_it() {
+    // Fail closed: a later claude that renames or drops a field is
+    // stopped, not waved through.
+    for (init, why) in [
+        (
+            INIT.replace(r#","tools":["Read","Grep","Glob"]"#, ""),
+            "didn't report which tools it has",
+        ),
+        (
+            INIT.replace(r#""tools""#, r#""available_tools""#)
+                .replace("\"Glob\"", "\"Glob\",\"Bash\""),
+            "didn't report which tools it has",
+        ),
+        (
+            INIT.replace(r#","permissionMode":"dontAsk""#, ""),
+            "didn't start in the mode",
+        ),
+        (INIT.replace(r#""session_id":"s-1","#, ""), "session id"),
+    ] {
+        let fake = Fake::new(&format!("{}exec sleep 30", prints(&[&init, DONE])));
+        let events = collect(fake.agent(Limits::default()).run(turn(None)).unwrap()).await;
+        assert!(failure(&events).contains(why), "{init}: {events:?}");
+        assert_eq!(events.len(), 1, "nothing before the failure: {events:?}");
+        assert!(fake.is_gone(), "{init}");
+    }
+}
+
+#[tokio::test]
+async fn nothing_passes_before_the_start_report() {
+    let text = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi."}]}}"#;
+    for lines in [vec![text, INIT, DONE], vec![DONE]] {
+        let fake = Fake::new(&format!("{}exec sleep 30", prints(&lines)));
+        let events = collect(fake.agent(Limits::default()).run(turn(None)).unwrap()).await;
+        assert!(
+            failure(&events).contains("didn't report how it started"),
+            "{events:?}"
+        );
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert!(fake.is_gone());
+    }
+    // An error still gets through, so its reason is shown.
+    let error = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"not signed in"}"#;
+    let fake = Fake::new(&prints(&[error]));
+    let events = collect(fake.agent(Limits::default()).run(turn(None)).unwrap()).await;
+    assert_eq!(failure(&events), "It failed: not signed in");
+}
+
+#[tokio::test]
+async fn the_time_limit_covers_a_claude_that_closed_its_output() {
+    // Its output is closed but its error stream stays open: before, revu
+    // waited on that stream without a limit.
+    let fake = Fake::new(&format!("{}exec sleep 30 >&-", prints(&[INIT])));
+    let limits = Limits {
+        time: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let started = Instant::now();
+    let events = collect(fake.agent(limits).run(turn(None)).unwrap()).await;
+    assert!(
+        failure(&events).contains("took longer than 1 minute."),
+        "{events:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(fake.is_gone());
+}
+
+#[tokio::test]
+async fn the_time_limit_holds_while_nobody_reads() {
+    // More events than the channel holds, and a reader that waits: the
+    // process is still stopped at the limit.
+    let text = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"x"}]}}"#;
+    let many = vec![text; 100];
+    let fake = Fake::new(&format!(
+        "{}{}exec sleep 30",
+        prints(&[INIT]),
+        prints(&many)
+    ));
+    let limits = Limits {
+        time: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let rx = fake.agent(limits).run(turn(None)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fake.is_gone() {
+        assert!(Instant::now() < deadline, "still running");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let events = collect(rx).await;
+    assert!(failure(&events).contains("took longer than"));
+}
+
+#[tokio::test]
+async fn it_may_finish_saving_after_its_result() {
+    let fake = Fake::new(&format!(
+        "{}sleep 0.3\ntouch \"$(dirname \"$0\")/saved\"",
+        prints(&[INIT, DONE])
+    ));
+    let events = collect(fake.agent(Limits::default()).run(turn(None)).unwrap()).await;
+    assert!(matches!(events.last(), Some(AgentEvent::Finished { .. })));
+    assert!(
+        fake.dir.path().join("saved").exists(),
+        "killed before it exited on its own"
+    );
+}
+
+#[tokio::test]
+async fn a_broken_claude_isnt_called_too_old() {
+    let fake = Fake::answering_help("echo 'node: not found' >&2; exit 127", "");
+    let events = collect(fake.agent(Limits::default()).run(turn(None)).unwrap()).await;
+    let why = failure(&events);
+    assert!(why.contains("claude --help failed"), "{why}");
+    assert!(why.contains("node: not found"), "{why}");
+    assert!(!why.contains("too old"), "{why}");
 }
