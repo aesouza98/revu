@@ -10,7 +10,7 @@ use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::search::Outcome;
 use crate::tui::update::PAGE;
 
-use super::{OpenBox, REFRESH};
+use super::OpenBox;
 
 pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
@@ -33,17 +33,6 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         KeyCode::BackTab | KeyCode::Char('h') | KeyCode::Left => return inbox.previous(),
         KeyCode::Char(c @ '1'..='9') => return inbox.activate(c as usize - '1' as usize),
         KeyCode::Char('r') => return inbox.reload(),
-        KeyCode::Char('p') => {
-            inbox.auto_refresh = !inbox.auto_refresh;
-            app.status = Some(Status::info(if inbox.auto_refresh {
-                format!(
-                    "Auto-refresh on: the list refreshes every {} seconds.",
-                    REFRESH.as_secs()
-                )
-            } else {
-                "Auto-refresh off: p turns it on.".to_owned()
-            }));
-        }
         KeyCode::Char('s') => inbox.open_sort_menu(),
         KeyCode::Char('R') => {
             inbox.toggle_recent();

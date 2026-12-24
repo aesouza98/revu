@@ -21,10 +21,6 @@ pub fn update(app: &mut App, msg: Msg) -> Vec<Effect> {
             app.spinner = app.spinner.wrapping_add(1);
             Vec::new()
         }
-        Msg::Poll => match app.screen {
-            Screen::Inbox if app.inbox.auto_refresh => app.inbox.reload(),
-            _ => Vec::new(),
-        },
         Msg::Key(key) => on_key(app, key),
         Msg::Paste(text) => {
             // Only a compose window, the open box or the search box takes
@@ -1302,99 +1298,5 @@ mod tests {
         let effects = update(&mut app, before());
         assert_eq!(list_loads(&effects), []);
         assert_eq!(app.inbox.tabs[3].load, LoadState::Loaded);
-    }
-
-    #[test]
-    fn a_poll_reloads_the_active_tab_once_and_keeps_the_list() {
-        let mut app = loaded_app(&[1, 2]);
-        app.inbox.auto_refresh = true;
-        press(&mut app, KeyCode::Char('j'));
-        assert_eq!(
-            update(&mut app, Msg::Poll),
-            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
-        );
-        assert_eq!(app.inbox.active().load, LoadState::Loading);
-        assert_eq!(app.inbox.active().items().len(), 2);
-        assert_eq!(app.inbox.active().selected, 1);
-        assert_eq!(update(&mut app, Msg::Poll), [], "no second request");
-    }
-
-    #[test]
-    fn a_poll_keeps_the_status_the_search_and_the_sort_menu() {
-        let mut app = loaded_app(&[1, 2]);
-        app.inbox.auto_refresh = true;
-        press(&mut app, KeyCode::Char('/'));
-        press(&mut app, KeyCode::Char('1'));
-        press(&mut app, KeyCode::Enter);
-        press(&mut app, KeyCode::Char('s'));
-        app.status = Some(Status::info("kept"));
-        update(&mut app, Msg::Poll);
-        assert_eq!(app.status, Some(Status::info("kept")));
-        assert!(app.inbox.search.is_some());
-        assert!(app.inbox.sort_menu.is_some());
-    }
-
-    #[test]
-    fn a_poll_on_a_pull_request_does_nothing() {
-        let mut app = loaded_app(&[1]);
-        app.inbox.auto_refresh = true;
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(update(&mut app, Msg::Poll), []);
-        assert!(matches!(app.screen, Screen::PullRequest(_)));
-    }
-
-    #[test]
-    fn a_poll_does_nothing_until_p_turns_the_auto_refresh_on() {
-        let mut app = loaded_app(&[1, 2]);
-        assert_eq!(update(&mut app, Msg::Poll), []);
-        press(&mut app, KeyCode::Char('p'));
-        assert_eq!(
-            app.status,
-            Some(Status::info(
-                "Auto-refresh on: the list refreshes every 30 seconds."
-            ))
-        );
-        assert_eq!(
-            update(&mut app, Msg::Poll),
-            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
-        );
-    }
-
-    #[test]
-    fn p_again_turns_the_auto_refresh_off() {
-        let mut app = loaded_app(&[1]);
-        press(&mut app, KeyCode::Char('p'));
-        press(&mut app, KeyCode::Char('p'));
-        assert_eq!(
-            app.status,
-            Some(Status::info("Auto-refresh off: p turns it on."))
-        );
-        assert_eq!(update(&mut app, Msg::Poll), []);
-    }
-
-    #[test]
-    fn r_reloads_while_the_auto_refresh_is_off() {
-        let mut app = loaded_app(&[1]);
-        assert_eq!(
-            press(&mut app, KeyCode::Char('r')),
-            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
-        );
-    }
-
-    #[test]
-    fn an_app_started_with_the_auto_refresh_polls() {
-        let mut app = App::new().with_auto_refresh(true);
-        app.start();
-        update(
-            &mut app,
-            Msg::InboxLoaded {
-                filter: InboxFilter::ReviewRequested,
-                result: Ok(page(vec![pr(1)])),
-            },
-        );
-        assert_eq!(
-            update(&mut app, Msg::Poll),
-            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
-        );
     }
 }

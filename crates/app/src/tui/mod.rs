@@ -55,7 +55,6 @@ pub async fn run(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
-    auto_refresh: bool,
     saved: SavedFilters,
 ) -> anyhow::Result<SavedFilters> {
     let mut terminal = ratatui::init();
@@ -72,15 +71,7 @@ pub async fn run(
     if let Err(error) = execute!(stdout(), EnableBracketedPaste) {
         tracing::warn!(%error, "could not turn on bracketed paste");
     }
-    let result = event_loop(
-        &mut terminal,
-        services,
-        pull_request,
-        sort,
-        auto_refresh,
-        saved,
-    )
-    .await;
+    let result = event_loop(&mut terminal, services, pull_request, sort, saved).await;
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
@@ -91,13 +82,11 @@ async fn event_loop(
     services: Services,
     pull_request: Option<(PullRequestRef, WebUrl)>,
     sort: InboxSort,
-    auto_refresh: bool,
     saved: SavedFilters,
 ) -> anyhow::Result<SavedFilters> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let mut app = App::with_filters(services.inbox.filters())
         .with_sort(sort)
-        .with_auto_refresh(auto_refresh)
         .with_repos(saved.repos)
         .with_authors(saved.authors);
     let runner = EffectRunner::new(services, tx);
@@ -108,9 +97,6 @@ async fn event_loop(
 
     let mut events = EventStream::new();
     let mut ticker = tokio::time::interval(TICK);
-    let mut refresh =
-        tokio::time::interval_at(tokio::time::Instant::now() + inbox::REFRESH, inbox::REFRESH);
-    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !app.should_quit {
         let started = Instant::now();
         terminal.draw(|frame| view::draw(frame, &app))?;
@@ -123,7 +109,6 @@ async fn event_loop(
             },
             Some(msg) = rx.recv() => Some(msg),
             _ = ticker.tick() => Some(Msg::Tick),
-            _ = refresh.tick() => Some(Msg::Poll),
         };
         if let Some(msg) = msg {
             runner.run_all(update::update(&mut app, msg));

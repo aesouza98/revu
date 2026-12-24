@@ -40,13 +40,11 @@ CONFIG:
         repos = [\"acme/api\", \"acme/web\"]
         orgs = [\"acme-platform\"]    # every repository of an organization
 
-    Up to 100 in all. The PR list's sort (Ctrl+S in its sort menu saves it),
-    and whether the list refreshes on its own (p turns it on or off while revu runs):
+    Up to 100 in all. The PR list's sort (Ctrl+S in its sort menu saves it):
 
         [pr_list]
-        sort = \"review\"       # pull-request, title, author, changes, ci, review, age
-        order = \"descending\"  # optional: ascending if left out
-        auto_refresh = true   # optional: off if left out
+        sort = \"review\"     # pull-request, title, author, changes, ci, review, age
+        order = \"descending\" # optional: ascending if left out
 
     A mistake in the file stops revu and says where.
 
@@ -87,10 +85,9 @@ async fn main() -> anyhow::Result<()> {
     }
     let config = config::load()?;
     let sort = config.sort;
-    let auto_refresh = config.auto_refresh;
     let saved = state::load();
     let services = bootstrap::wire(config).await?;
-    let shown = tui::run(services, pull_request, sort, auto_refresh, saved.clone()).await?;
+    let shown = tui::run(services, pull_request, sort, saved.clone()).await?;
     if shown != saved
         && let Err(error) = state::save(&shown)
     {

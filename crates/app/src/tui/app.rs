@@ -77,12 +77,6 @@ impl App {
         self
     }
 
-    /// The PR list refreshes on its own only if `on`, until `p` changes it.
-    pub fn with_auto_refresh(mut self, on: bool) -> Self {
-        self.inbox.auto_refresh = on;
-        self
-    }
-
     pub fn with_repos(mut self, repos: RepoFilter) -> Self {
         self.inbox.repos = repos;
         self

@@ -133,9 +133,6 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
     }
     parts.extend(app.inbox.repos.label());
     parts.extend(app.inbox.authors.label());
-    if app.inbox.auto_refresh {
-        parts.push("auto-refresh on".to_owned());
-    }
     let label = parts.join(" · ");
     let title = if refreshing {
         format!(" {label} {} refreshing ", spinner(app))
@@ -377,7 +374,6 @@ pub const HELP: &[(&str, &str)] = &[
     ("W", "ready for review, or a draft again"),
     ("M / X", "merge / close: yours or My repos"),
     ("r", "refresh this filter"),
-    ("p", "turn the auto-refresh on or off"),
     ("?", "this help"),
     ("q, Esc, Ctrl+C", "quit (Esc clears a search first)"),
 ];
@@ -892,18 +888,6 @@ mod tests {
             screen.contains(
                 "Nothing here was updated in the last 2 weeks. R shows every pull request."
             ),
-            "{screen}"
-        );
-    }
-
-    #[test]
-    fn a_list_that_refreshes_on_its_own_says_so_in_its_title() {
-        let mut app = three();
-        assert!(!render(&app).contains("auto-refresh"));
-        app.inbox.auto_refresh = true;
-        let screen = render(&app);
-        assert!(
-            screen.contains("Review requested · auto-refresh on"),
             "{screen}"
         );
     }
