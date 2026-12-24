@@ -13,6 +13,13 @@ updates:
       crates:
         patterns: ["*"]
         update-types: [minor, patch]
+  - package-ecosystem: docker
+    # ClusterFuzzLite's build image, pinned by digest.
+    directory: /.clusterfuzzlite
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:
