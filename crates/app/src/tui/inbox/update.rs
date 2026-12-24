@@ -41,7 +41,7 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                     REFRESH.as_secs()
                 )
             } else {
-                "Auto-refresh paused: p turns it back on.".to_owned()
+                "Auto-refresh off: p turns it on.".to_owned()
             }));
         }
         KeyCode::Char('s') => inbox.open_sort_menu(),

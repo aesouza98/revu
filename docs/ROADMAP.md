@@ -122,7 +122,7 @@ Claude asks the owner first.
 - [ ] `$EDITOR` for long comments
 - [ ] persist drafts to disk (a new `DraftStore` port + file adapter)
 - [ ] direct Claude Messages API adapter (raw HTTP)
-- [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, base branch protection is reused for 5 minutes, the active tab refreshes every 30 seconds, and every loaded tab refreshes when you go back to it after posting, and once more 20 s later, when GitHub's search has caught up; still to do: ETags)
+- [ ] caching / ETags, background refresh of the inbox (partly done: the other PR list tabs load in the background at startup, base branch protection is reused for 5 minutes, the active tab refreshes every 30 seconds when the auto-refresh is on (`p`; off by default), and every loaded tab refreshes when you go back to it after posting, and once more 20 s later, when GitHub's search has caught up; still to do: ETags)
 - [x] CLI arg `revu owner/repo#123` (or the PR's link) to jump straight to a PR
 - [x] `o` on the PR list: open any PR by name or link while revu runs (open in browser moves to `O`)
 - [x] `W` on the PR list and on the PR screen: mark a pull request ready for review, or a draft again (yours, or in *My repos*), sent once

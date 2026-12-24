@@ -229,6 +229,10 @@ mod tests {
                 KeyCode::Char('/'),
                 KeyCode::Char('R'),
                 KeyCode::Char('O'),
+                KeyCode::Char('p'),
+                KeyCode::Char('W'),
+                KeyCode::Char('M'),
+                KeyCode::Char('X'),
                 KeyCode::Tab,
             ] {
                 assert_eq!(press(&mut app, code), [], "{code:?}");
@@ -239,6 +243,7 @@ mod tests {
             assert!(app.inbox.open_box.is_none());
             assert!(app.inbox.search.is_none());
             assert!(!app.inbox.recent);
+            assert!(!app.inbox.auto_refresh, "p doesn't turn the refresh on");
             assert_eq!(app.inbox.active, 0);
             assert_eq!(app.inbox.authors, AuthorFilter::All);
             assert!(

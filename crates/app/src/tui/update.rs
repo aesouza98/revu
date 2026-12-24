@@ -1307,6 +1307,7 @@ mod tests {
     #[test]
     fn a_poll_reloads_the_active_tab_once_and_keeps_the_list() {
         let mut app = loaded_app(&[1, 2]);
+        app.inbox.auto_refresh = true;
         press(&mut app, KeyCode::Char('j'));
         assert_eq!(
             update(&mut app, Msg::Poll),
@@ -1321,6 +1322,7 @@ mod tests {
     #[test]
     fn a_poll_keeps_the_status_the_search_and_the_sort_menu() {
         let mut app = loaded_app(&[1, 2]);
+        app.inbox.auto_refresh = true;
         press(&mut app, KeyCode::Char('/'));
         press(&mut app, KeyCode::Char('1'));
         press(&mut app, KeyCode::Enter);
@@ -1335,27 +1337,16 @@ mod tests {
     #[test]
     fn a_poll_on_a_pull_request_does_nothing() {
         let mut app = loaded_app(&[1]);
+        app.inbox.auto_refresh = true;
         press(&mut app, KeyCode::Enter);
         assert_eq!(update(&mut app, Msg::Poll), []);
         assert!(matches!(app.screen, Screen::PullRequest(_)));
     }
 
     #[test]
-    fn p_pauses_the_auto_refresh_and_a_poll_then_does_nothing() {
+    fn a_poll_does_nothing_until_p_turns_the_auto_refresh_on() {
         let mut app = loaded_app(&[1, 2]);
-        press(&mut app, KeyCode::Char('p'));
-        assert_eq!(
-            app.status,
-            Some(Status::info("Auto-refresh paused: p turns it back on."))
-        );
         assert_eq!(update(&mut app, Msg::Poll), []);
-        assert_eq!(app.inbox.active().load, LoadState::Loaded);
-    }
-
-    #[test]
-    fn p_again_resumes_the_auto_refresh() {
-        let mut app = loaded_app(&[1]);
-        press(&mut app, KeyCode::Char('p'));
         press(&mut app, KeyCode::Char('p'));
         assert_eq!(
             app.status,
@@ -1370,9 +1361,20 @@ mod tests {
     }
 
     #[test]
-    fn r_still_reloads_while_the_auto_refresh_is_paused() {
+    fn p_again_turns_the_auto_refresh_off() {
         let mut app = loaded_app(&[1]);
         press(&mut app, KeyCode::Char('p'));
+        press(&mut app, KeyCode::Char('p'));
+        assert_eq!(
+            app.status,
+            Some(Status::info("Auto-refresh off: p turns it on."))
+        );
+        assert_eq!(update(&mut app, Msg::Poll), []);
+    }
+
+    #[test]
+    fn r_reloads_while_the_auto_refresh_is_off() {
+        let mut app = loaded_app(&[1]);
         assert_eq!(
             press(&mut app, KeyCode::Char('r')),
             [Effect::LoadInbox(InboxFilter::ReviewRequested)]
@@ -1380,8 +1382,8 @@ mod tests {
     }
 
     #[test]
-    fn an_app_started_paused_ignores_the_polls() {
-        let mut app = App::new().with_auto_refresh(false);
+    fn an_app_started_with_the_auto_refresh_polls() {
+        let mut app = App::new().with_auto_refresh(true);
         app.start();
         update(
             &mut app,
@@ -1390,7 +1392,9 @@ mod tests {
                 result: Ok(page(vec![pr(1)])),
             },
         );
-        assert_eq!(update(&mut app, Msg::Poll), []);
-        assert_eq!(app.inbox.active().load, LoadState::Loaded);
+        assert_eq!(
+            update(&mut app, Msg::Poll),
+            [Effect::LoadInbox(InboxFilter::ReviewRequested)]
+        );
     }
 }

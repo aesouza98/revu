@@ -344,7 +344,7 @@ mod tests {
             assert!(app.inbox.open_box.is_none());
             assert!(app.inbox.search.is_none());
             assert!(!app.inbox.recent);
-            assert!(app.inbox.auto_refresh, "p doesn't pause the refresh");
+            assert!(!app.inbox.auto_refresh, "p doesn't turn the refresh on");
             assert_eq!(app.inbox.active, 0);
             assert_eq!(app.inbox.repos, RepoFilter::All);
             assert!(
