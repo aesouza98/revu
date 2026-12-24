@@ -40,6 +40,8 @@ cargo run --release -- https://github.com/owner/repo/pull/123
 With revu running, `o` on the PR list does the same: type the name or paste the link, then `Enter`.
 `O` opens the selected pull request on GitHub. `y` copies its link and title to the clipboard, as `<link> - <title>`; it works on the pull request's screen too.
 
+`A` picks an agent, Claude Code or Devin CLI, then a skill, `/review` or `/deep-review`. It hands the terminal to the agent with the skill and `org/repo#N` as its first prompt: the agent needs both skills. revu comes back when the agent exits.
+
 `R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
 
 `f` on the PR list picks the repositories shown: `Space` hides or shows one, `Enter` shows only that one, `a` shows all again. `u` does the same for authors: it hides the pull requests of the authors you pick. Both are in one popup: `Tab` switches between the repositories and the authors. revu saves both choices when it quits (`state.toml`, next to the config file) and starts with them.

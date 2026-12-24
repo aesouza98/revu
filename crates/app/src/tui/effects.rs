@@ -49,8 +49,10 @@ impl EffectRunner {
         }
     }
 
-    fn run(&self, effect: Effect) {
+    pub fn run(&self, effect: Effect) {
         match effect {
+            // The event loop runs the agent: it owns the terminal.
+            Effect::RunAgent { .. } => {}
             Effect::LoadInbox(filter) => {
                 let inbox = self.services.inbox.clone();
                 let tx = self.tx.clone();

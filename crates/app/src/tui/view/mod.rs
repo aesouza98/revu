@@ -12,6 +12,7 @@ use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
+use super::agent;
 use super::app::{App, Screen};
 use super::compose;
 use super::inbox;
@@ -45,6 +46,9 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     if let (Screen::Inbox, Some(open_box)) = (&app.screen, &app.inbox.open_box) {
         inbox::draw_open_box(frame, open_box);
+    }
+    if let Some(menu) = &app.agent_menu {
+        agent::draw(frame, menu);
     }
     if app.show_help {
         draw_help(frame, help(app));

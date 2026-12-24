@@ -3,6 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_pull_requests::domain::SortColumn;
 
+use crate::tui::agent::AgentMenu;
 use crate::tui::app::{App, Screen, Status};
 use crate::tui::msg::Effect;
 use crate::tui::pull_request::PullRequestScreen;
@@ -68,6 +69,11 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 Some(pr) => vec![Effect::Copy(link_and_title(&pr.url, &pr.title))],
                 None => Vec::new(),
             };
+        }
+        KeyCode::Char('A') => {
+            if let Some(pr) = inbox.active().selected_item() {
+                app.agent_menu = Some(AgentMenu::new(pr.id.clone()));
+            }
         }
         KeyCode::Enter => {
             if let Some(summary) = inbox.active().selected_item() {

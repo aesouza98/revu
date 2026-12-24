@@ -5,6 +5,8 @@ use revu_pull_requests::domain::{
 };
 use revu_review::domain::{CommentText, PostError, ReviewSubmission, Seen, Verdict};
 
+use super::agent::{Agent, Skill};
+
 /// Something that happened: input, time passing, or the result of an effect.
 #[derive(Debug)]
 pub enum Msg {
@@ -84,5 +86,11 @@ pub enum Effect {
         review: ReviewSubmission,
         /// After a look found nothing: look again before sending.
         recheck: Option<Seen>,
+    },
+    /// Hand the terminal to a coding agent that runs a skill on the pull request.
+    RunAgent {
+        agent: Agent,
+        skill: Skill,
+        id: PullRequestRef,
     },
 }

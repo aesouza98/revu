@@ -6,6 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use revu_kernel::WebUrl;
 use revu_review::domain::{CommentText, PostError, Verdict};
 
+use super::agent::{self, AgentMenu};
 use super::app::{App, Confirm, Screen, Status};
 use super::compose::{Compose, Next, Purpose};
 use super::msg::{Effect, Msg};
@@ -134,6 +135,9 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
         return Vec::new();
     }
     app.status = None;
+    if app.agent_menu.is_some() {
+        return agent::on_menu_key(app, key);
+    }
     // A compose window takes every key: its own first, then the editor's.
     if let Screen::PullRequest(screen) = &mut app.screen
         && let Some(compose) = screen.open_window_mut()
@@ -278,6 +282,10 @@ fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
                 if let Err(why) = review::open(screen, app.drafts.get(&screen.id), verdict) {
                     app.status = Some(Status::error(why));
                 }
+                Vec::new()
+            }
+            KeyCode::Char('A') => {
+                app.agent_menu = Some(AgentMenu::new(screen.id.clone()));
                 Vec::new()
             }
             KeyCode::Char('R') => {

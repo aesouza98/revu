@@ -6,6 +6,7 @@ use revu_kernel::{PullRequestRef, WebUrl};
 use revu_pull_requests::domain::{InboxFilter, InboxSort};
 use revu_review::domain::ReviewDraft;
 
+use super::agent::AgentMenu;
 use super::inbox::{AuthorFilter, Inbox, RepoFilter};
 use super::msg::Effect;
 use super::pull_request::PullRequestScreen;
@@ -27,6 +28,8 @@ pub struct App {
     /// A question about losing an unsent comment or a draft: the same key
     /// again goes ahead, any other key takes it back.
     pub armed: Option<Confirm>,
+    /// The agent menu, open over any screen.
+    pub agent_menu: Option<AgentMenu>,
 }
 
 /// What a key asked to confirm.
@@ -63,6 +66,7 @@ impl App {
             should_quit: false,
             drafts: HashMap::new(),
             armed: None,
+            agent_menu: None,
         }
     }
 

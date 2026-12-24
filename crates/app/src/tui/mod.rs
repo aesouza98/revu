@@ -3,11 +3,13 @@
 //! - [`app`]: the state every screen shares, and which one is shown;
 //! - [`inbox`] and [`pull_request`]: each screen's state, keys and drawing;
 //!   [`compose`]: the window for writing a comment;
+//! - [`agent`]: the menu that hands a pull request to a coding agent;
 //! - [`update`]: `(state, Msg) -> Vec<Effect>`, pure and unit-tested; it handles
 //!   the keys every screen shares and hands the rest to the screen shown;
 //! - [`effects`]: performs effects (I/O) and reports back with a [`Msg`];
 //! - [`view`]: draws the screen shown, the status bar and the help popup.
 
+mod agent;
 mod app;
 mod compose;
 mod effects;
@@ -36,7 +38,7 @@ use tokio::sync::mpsc;
 use crate::bootstrap::Services;
 use app::App;
 use effects::EffectRunner;
-use msg::Msg;
+use msg::{Effect, Msg};
 
 pub use inbox::{Pick, SavedFilters};
 
@@ -110,7 +112,21 @@ async fn event_loop(
             _ = ticker.tick() => Some(Msg::Tick),
         };
         if let Some(msg) = msg {
-            runner.run_all(update::update(&mut app, msg));
+            for effect in update::update(&mut app, msg) {
+                match effect {
+                    Effect::RunAgent { agent, skill, id } => {
+                        // The agent reads the keys: no event stream meanwhile.
+                        drop(events);
+                        let status = agent::run(terminal, agent, skill, &id).await?;
+                        events = EventStream::new();
+                        ticker.reset(); // no burst of missed ticks after a long session
+                        if status.is_some() {
+                            app.status = status;
+                        }
+                    }
+                    effect => runner.run(effect),
+                }
+            }
         }
     }
     Ok(SavedFilters {
