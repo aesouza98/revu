@@ -9,7 +9,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    ClearType, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::DefaultTerminal;
 use ratatui::Frame;
@@ -253,8 +253,15 @@ pub async fn run(
         .await;
     // take the terminal back
     enable_raw_mode()?;
-    execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
-    terminal.clear()?;
+    execute!(
+        stdout(),
+        EnterAlternateScreen,
+        EnableBracketedPaste,
+        crossterm::terminal::Clear(ClearType::All)
+    )?;
+    // Not `Terminal::clear`: it asks for the cursor, and the answer is lost.
+    terminal.swap_buffers();
+    terminal.swap_buffers();
     Ok(outcome(agent, result))
 }
 
