@@ -48,22 +48,26 @@ With revu running, `o` on the PR list does the same: type the name or paste the 
 
 `W` marks a pull request you opened, or one picked on the *My repos* tab, ready for review, or a draft again. `M` merges and `X` closes one the same way. revu reads it from GitHub first and asks for the key again.
 
-## Releases
+## Install
 
-Each release has `revu-<tag>-x86_64-unknown-linux-gnu.tar.gz`, `revu-<tag>-x86_64-pc-windows-msvc.zip`
-and `SHA256SUMS`. On macOS, build from source.
-
-To cut one, set `version` under `[workspace.package]` in `Cargo.toml`, then:
+There are no release binaries: build `revu` on your machine.
 
 ```sh
-cargo check                  # updates Cargo.lock
-git add Cargo.toml Cargo.lock
-git commit -m "Release 0.2.0"
-git tag v0.2.0
-git push origin main v0.2.0
+git clone https://github.com/aesouza98/revu
+cd revu
+cargo build --release --locked -p revu
+install -m 755 target/release/revu ~/.local/bin/revu   # or any directory on your PATH
 ```
 
-The workflow fails if the tag and the version differ.
+On Windows, copy `target\release\revu.exe` to a directory on your `PATH`.
+
+Or, in one step (the binary goes to `~/.cargo/bin`):
+
+```sh
+cargo install --locked --git https://github.com/aesouza98/revu revu
+```
+
+To update, `git pull` in the clone, then build and install again.
 
 ## Configuration (optional)
 

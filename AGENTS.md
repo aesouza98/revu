@@ -2,7 +2,7 @@
 
 ## Branches
 - `main`: the only long-lived branch of the fork. The installed binary is built from it.
-- `main` has the upstream `main` (`lucian-augusto/revu`) as of the last sync, and the fork-only changes: the release workflow, the recent filter (`R`), the repo and author filters (`f`, `u`: one popup), the link copy (`y`), the agent review (`A`), the draft toggle (`W`), the merge and close keys (`M`, `X`), the terminal title, this file.
+- `main` has the upstream `main` (`lucian-augusto/revu`) as of the last sync, and the fork-only changes: the recent filter (`R`), the repo and author filters (`f`, `u`: one popup), the link copy (`y`), the agent review (`A`), the draft toggle (`W`), the merge and close keys (`M`, `X`), the terminal title, this file.
 - `feat/<name>`: a short-lived branch for one change. Start it from `main`. Merge it into `main` when the owner accepts the change. Then delete it.
 - A branch for a pull request to the upstream repository starts from the upstream `main`. Keep fork-only changes out of it. Keep it on `origin` while the pull request is open.
 - Open upstream pull requests: `feat/draft-toggle` (#95), `feat/terminal-title` (#110).
@@ -32,7 +32,6 @@
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`
 - `actionlint` after a change in `.github/workflows/`.
 
-## Release
-- `.github/workflows/build.yml` builds Linux and Windows binaries on each push to `main`.
-- A tag `v<version>` also publishes a GitHub Release with the binaries.
-- The tag must match `version` in `Cargo.toml`. See `README.md`, section Releases.
+## Build
+- There are no GitHub releases and no binary builds in CI. The build is local: see `README.md`, section Install, and the sections Local binary and Test binaries above.
+- Do not add a release or build workflow.
