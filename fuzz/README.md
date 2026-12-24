@@ -11,7 +11,9 @@ the time limit, and the value keeps the promises noted in the target.
 | `web_url` | a link before it reaches the browser (`WebUrl::parse`) | GitHub data, from other people |
 
 This is its own Cargo workspace, so the app's builds, MSRV and checks never
-see it.
+see it. It has its own lockfile: when `revu-kernel` or `revu-pull-requests`
+gains a dependency, run `cargo update -w --manifest-path fuzz/Cargo.toml`
+and commit `fuzz/Cargo.lock` (CI's `fuzz-check` fails until then).
 
 ## Running
 

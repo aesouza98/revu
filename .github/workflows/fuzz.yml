@@ -25,7 +25,12 @@ permissions:
   actions: read
 
 # Third-party actions are pinned by commit SHA (supply-chain safety);
-# Dependabot keeps the pins and their version comments up to date.
+# Dependabot keeps the pins and their version comments up to date. The pin
+# covers ClusterFuzzLite's action files only: they run Google's
+# clusterfuzzlite-build-fuzzers and -run-fuzzers images by their mutable
+# :v1 tag, which can't be pinned from here. The jobs hold a read-only token
+# and no secrets. The image our fuzz targets are built in is pinned by
+# digest (.clusterfuzzlite/Dockerfile).
 
 concurrency:
   group: fuzz-${{ github.ref }}

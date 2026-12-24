@@ -160,9 +160,6 @@ jobs:
           tool: cargo-deny@0.22.3
       - run: cargo deny --locked check
 
-  # The check merges require. It passes when every other job passed or was
-  # skipped, and fails if any failed or was cancelled, e.g. for lack of a
-  # runner.
   # The fuzz targets (fuzz/, its own workspace) still build against the
   # crates they call, so a rename there fails the pull request, not the
   # next scheduled fuzzing run. A check works on stable.
@@ -180,6 +177,9 @@ jobs:
           workspaces: fuzz
       - run: cargo check --manifest-path fuzz/Cargo.toml --locked --bins
 
+  # The check merges require. It passes when every other job passed or was
+  # skipped, and fails if any failed or was cancelled, e.g. for lack of a
+  # runner.
   ci:
     if: always()
     needs: [changes, fmt, clippy, doc, test, msrv, deny, fuzz-check]
