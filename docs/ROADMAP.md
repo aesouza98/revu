@@ -24,6 +24,7 @@ clean, plus something runnable or demonstrable.
 - [x] `R` on the PR list: only the pull requests updated in the last 2 weeks, on every filter
 - [x] `f` on the PR list: pick the repositories shown (`Space` hides or shows one, `Enter` only that one, `a` all), on every filter; saved to `state.toml` on quit
 - [x] `u` on the PR list: pick the authors shown (same keys as `f`), on every filter; saved to `state.toml` on quit
+- [x] `f` and `u` open one popup; `Tab` switches between the repositories and the authors
 - **Demo:** `cargo run` lists your open PRs and lets you switch filters
 
 ## Phase 2 — Inspect a pull request

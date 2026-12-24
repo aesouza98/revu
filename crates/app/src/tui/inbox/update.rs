@@ -9,7 +9,7 @@ use crate::tui::pull_request::PullRequestScreen;
 use crate::tui::search::Outcome;
 use crate::tui::update::PAGE;
 
-use super::OpenBox;
+use super::{FilterPane, OpenBox};
 
 pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
     let inbox = &mut app.inbox;
@@ -42,16 +42,16 @@ pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
             }));
         }
         KeyCode::Char('f') => {
-            if !inbox.open_repo_menu() {
+            if !inbox.open_filter_menu(FilterPane::Repos) {
                 app.status = Some(Status::info(
-                    "Nothing loaded here yet: no repositories to pick from.",
+                    "Nothing loaded here yet: no repositories or authors to pick from.",
                 ));
             }
         }
         KeyCode::Char('u') => {
-            if !inbox.open_author_menu() {
+            if !inbox.open_filter_menu(FilterPane::Authors) {
                 app.status = Some(Status::info(
-                    "Nothing loaded here yet: no authors to pick from.",
+                    "Nothing loaded here yet: no repositories or authors to pick from.",
                 ));
             }
         }

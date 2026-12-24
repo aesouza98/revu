@@ -169,7 +169,7 @@ pub(super) fn draw<T: Ord + Clone>(
     frame: &mut Frame,
     menu: &PickMenu<T>,
     filter: &Pick<T>,
-    title: &str,
+    title: Line<'_>,
     show: impl Fn(&T) -> String,
 ) {
     let visible = menu
@@ -212,7 +212,7 @@ pub(super) fn draw<T: Ord + Clone>(
     let block = Block::bordered()
         .title(title)
         .title_bottom(
-            Line::from(" Space hide/show · Enter only this · a all · Esc ").right_aligned(),
+            Line::from(" Tab switch · Space hide/show · Enter only · a all · Esc ").right_aligned(),
         )
         .border_style(Style::new().fg(ACCENT));
     frame.render_widget(Clear, area);

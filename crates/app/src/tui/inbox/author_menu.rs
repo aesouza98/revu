@@ -1,13 +1,6 @@
-//! The author menu: a popup over the PR list to pick the authors every tab
-//! shows, and the filter it sets.
+//! The authors the filter menu picks from, and the filter they set.
 
-use crossterm::event::KeyEvent;
-use ratatui::Frame;
-
-use super::Inbox;
-use super::pick::{self, Outcome, Pick, PickMenu};
-use crate::tui::app::{App, Status};
-use crate::tui::msg::Effect;
+use super::pick::{Pick, PickMenu};
 use crate::tui::view::format::plain;
 
 pub type AuthorFilter = Pick<String>;
@@ -25,73 +18,28 @@ impl Pick<String> {
     }
 }
 
-impl Inbox {
-    /// Open the author menu on the active tab's authors. False if there are none.
-    pub fn open_author_menu(&mut self) -> bool {
-        let tab = self.active();
-        let selected = tab.selected_item().map(|pr| &pr.author);
-        let menu = AuthorMenu::open(
-            tab.items().iter().map(|pr| &pr.author),
-            &self.authors,
-            selected,
-        );
-        match menu {
-            Some(menu) => {
-                self.author_menu = Some(menu);
-                true
-            }
-            None => false,
-        }
-    }
-}
-
-/// The author menu takes every key while it's open.
-pub(crate) fn on_key(app: &mut App, key: KeyEvent) -> Vec<Effect> {
-    let inbox = &mut app.inbox;
-    let Some(menu) = &mut inbox.author_menu else {
-        return Vec::new();
-    };
-    match pick::on_key(menu, &mut inbox.authors, key, 'u') {
-        Outcome::Stay => {}
-        Outcome::Changed => inbox.refilter(),
-        Outcome::Only(author) => {
-            inbox.author_menu = None;
-            inbox.refilter();
-            app.status = Some(Status::info(format!(
-                "Showing only pull requests by {author}: u changes it."
-            )));
-        }
-        Outcome::All => {
-            inbox.author_menu = None;
-            inbox.refilter();
-            app.status = Some(Status::info("Showing every author."));
-        }
-        Outcome::Close => inbox.author_menu = None,
-    }
-    Vec::new()
-}
-
-pub fn draw(frame: &mut Frame, menu: &AuthorMenu, filter: &AuthorFilter) {
-    pick::draw(frame, menu, filter, " Authors ", |author| plain(author));
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use revu_pull_requests::domain::{InboxFilter, InboxSort};
 
     use super::*;
+    use crate::tui::app::App;
     use crate::tui::fixtures::{authors_app, page, pr_in, press};
     use crate::tui::msg::Msg;
     use crate::tui::update::update;
     use crate::tui::view::{draw, hostile};
 
     fn menu(app: &App) -> &AuthorMenu {
-        app.inbox.author_menu.as_ref().expect("the menu is open")
+        app.inbox
+            .filter_menu
+            .as_ref()
+            .and_then(|menu| menu.authors.as_ref())
+            .expect("the authors are open")
     }
 
     fn numbers(app: &App) -> Vec<u64> {
@@ -152,7 +100,7 @@ mod tests {
             AuthorFilter::Hidden(BTreeSet::from(["bo".to_owned()]))
         );
         assert_eq!(numbers(&app), [1, 2, 4]);
-        assert!(app.inbox.author_menu.is_some(), "still open");
+        assert!(app.inbox.filter_menu.is_some(), "still open");
 
         press(&mut app, KeyCode::Char(' '));
         assert_eq!(app.inbox.authors, AuthorFilter::All);
@@ -164,7 +112,7 @@ mod tests {
         let mut app = authors_app();
         press(&mut app, KeyCode::Char('u'));
         assert_eq!(press(&mut app, KeyCode::Enter), []);
-        assert!(app.inbox.author_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(app.inbox.authors, AuthorFilter::Only("ana".to_owned()));
         assert_eq!(numbers(&app), [1, 2]);
         assert_eq!(
@@ -174,7 +122,7 @@ mod tests {
 
         press(&mut app, KeyCode::Char('u'));
         assert_eq!(press(&mut app, KeyCode::Char('a')), []);
-        assert!(app.inbox.author_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(app.inbox.authors, AuthorFilter::All);
         assert_eq!(numbers(&app), [1, 2, 3, 4]);
         assert_eq!(app.status.as_ref().unwrap().text, "Showing every author.");
@@ -221,7 +169,6 @@ mod tests {
         for close in [KeyCode::Esc, KeyCode::Char('u'), KeyCode::Char('q')] {
             press(&mut app, KeyCode::Char('u'));
             for code in [
-                KeyCode::Char('f'),
                 KeyCode::Char('?'),
                 KeyCode::Char('s'),
                 KeyCode::Char('r'),
@@ -229,12 +176,10 @@ mod tests {
                 KeyCode::Char('/'),
                 KeyCode::Char('R'),
                 KeyCode::Char('O'),
-                KeyCode::Tab,
             ] {
                 assert_eq!(press(&mut app, code), [], "{code:?}");
             }
             assert!(!app.show_help);
-            assert!(app.inbox.repo_menu.is_none());
             assert!(app.inbox.sort_menu.is_none());
             assert!(app.inbox.open_box.is_none());
             assert!(app.inbox.search.is_none());
@@ -242,12 +187,12 @@ mod tests {
             assert_eq!(app.inbox.active, 0);
             assert_eq!(app.inbox.authors, AuthorFilter::All);
             assert!(
-                app.inbox.author_menu.is_some(),
+                app.inbox.filter_menu.is_some(),
                 "{close:?} is not yet pressed"
             );
 
             press(&mut app, close);
-            assert!(app.inbox.author_menu.is_none(), "{close:?} closes");
+            assert!(app.inbox.filter_menu.is_none(), "{close:?} closes");
             assert_eq!(app.inbox.authors, AuthorFilter::All);
             assert!(!app.should_quit, "{close:?} doesn't quit");
         }
@@ -255,7 +200,7 @@ mod tests {
         press(&mut app, KeyCode::Char('u'));
         let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
         assert_eq!(update(&mut app, Msg::Key(ctrl_s)), []);
-        assert!(app.inbox.author_menu.is_some());
+        assert!(app.inbox.filter_menu.is_some());
         assert_eq!(app.inbox.sort, InboxSort::default());
     }
 
@@ -264,10 +209,10 @@ mod tests {
         let mut app = App::new();
         app.start();
         assert_eq!(press(&mut app, KeyCode::Char('u')), []);
-        assert!(app.inbox.author_menu.is_none());
+        assert!(app.inbox.filter_menu.is_none());
         assert_eq!(
             app.status.as_ref().unwrap().text,
-            "Nothing loaded here yet: no authors to pick from."
+            "Nothing loaded here yet: no repositories or authors to pick from."
         );
     }
 
@@ -318,7 +263,7 @@ mod tests {
             " [ ] 2  ana",
             " [x] 1  bo",
             " [x] 1  cy",
-            "Space hide/show · Enter only this · a all · Esc",
+            "Tab switch · Space hide/show · Enter only · a all · Esc",
         ] {
             assert!(
                 screen.contains(expected),
