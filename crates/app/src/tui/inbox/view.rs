@@ -64,8 +64,11 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     );
 
     // `all_counts`: every tab shows its count, or only the active one.
-    // While searching, recent or on a repo filter, a count says how many match of how many loaded.
-    let searching = app.inbox.needle().is_some() || app.inbox.recent || app.inbox.repos.is_on();
+    // While searching, recent or on a repo or author filter, a count says how many match of how many loaded.
+    let searching = app.inbox.needle().is_some()
+        || app.inbox.recent
+        || app.inbox.repos.is_on()
+        || app.inbox.authors.is_on();
     let titles_with = |label: fn(InboxFilter) -> &'static str, all_counts: bool| -> Vec<String> {
         app.inbox
             .tabs
@@ -129,8 +132,9 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &App) {
         parts.push("last 2 weeks".to_owned());
     }
     parts.extend(app.inbox.repos.label());
-    if !app.inbox.auto_refresh {
-        parts.push("auto-refresh paused".to_owned());
+    parts.extend(app.inbox.authors.label());
+    if app.inbox.auto_refresh {
+        parts.push("auto-refresh on".to_owned());
     }
     let label = parts.join(" · ");
     let title = if refreshing {
@@ -238,21 +242,34 @@ fn empty_message(tab: &InboxTab, app: &App) -> Line<'static> {
             Span::raw("Press r to retry.").dark_gray(),
         ]),
         LoadState::Loaded if !tab.items().is_empty() => {
-            // What hides what was loaded: the search, the recent filter, the repositories, or any of them.
+            // What hides what was loaded: the search, the recent filter, the repositories, the authors, or any of them.
             let searched = app
                 .inbox
                 .search
                 .as_ref()
                 .and_then(|search| search.needle().map(|_| search.shown()));
-            let text = match (searched, app.inbox.recent, app.inbox.repos.is_on()) {
+            let repos_on = app.inbox.repos.is_on();
+            let authors_on = app.inbox.authors.is_on();
+            let (scope, keys) = match (repos_on, authors_on) {
+                (true, false) => ("in the repositories shown", "f picks repositories"),
+                (false, true) => ("by the authors shown", "u picks authors"),
+                _ => (
+                    "in the repositories and by the authors shown",
+                    "f picks repositories; u picks authors",
+                ),
+            };
+            let picked = repos_on || authors_on;
+            let text = match (searched, app.inbox.recent, picked) {
                 (Some(searched), true, true) => format!(
-                    " Nothing updated in the last 2 weeks in the repositories shown matches “{searched}”. Esc clears the search; R shows all; f picks repositories."
+                    " Nothing updated in the last 2 weeks {scope} matches “{searched}”. Esc clears the search; R shows all; {keys}."
                 ),
-                (Some(searched), false, true) => format!(
-                    " Nothing in the repositories shown matches “{searched}”. Esc clears the search; f picks repositories."
+                (Some(searched), false, true) => {
+                    format!(" Nothing {scope} matches “{searched}”. Esc clears the search; {keys}.")
+                }
+                (None, true, true) => format!(
+                    " Nothing here {scope} was updated in the last 2 weeks. R shows every pull request; {keys}."
                 ),
-                (None, true, true) => " Nothing here in the repositories shown was updated in the last 2 weeks. R shows every pull request; f picks repositories.".to_owned(),
-                (None, false, true) => " Nothing here in the repositories shown. f picks repositories.".to_owned(),
+                (None, false, true) => format!(" Nothing here {scope}. {keys}."),
                 (Some(searched), true, false) => format!(
                     " Nothing updated in the last 2 weeks matches “{searched}”. Esc clears the search; R shows all."
                 ),
@@ -332,6 +349,7 @@ pub const HINTS: &[(&str, &str)] = &[
     ("s", "sort"),
     ("R", "recent"),
     ("f", "repos"),
+    ("u", "authors"),
     ("o", "go to PR"),
     ("O", "browser"),
     ("r", "refresh"),
@@ -353,6 +371,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("s, then Ctrl+S", "save the sort as your default"),
     ("R", "only the last 2 weeks, or all"),
     ("f", "pick the repositories shown"),
+    ("u", "pick the authors shown"),
     ("o", "open a pull request by name or link"),
     ("O", "open the selected one on GitHub"),
     ("W", "ready for review, or a draft again"),
@@ -387,7 +406,7 @@ mod tests {
     use crossterm::event::KeyCode;
 
     use crate::tui::app::{App, Status};
-    use crate::tui::fixtures::{pr_in, press, repos_app};
+    use crate::tui::fixtures::{authors_app, pr_in, press, repos_app};
     use crate::tui::msg::Msg;
     use crate::tui::update::update;
     use crate::tui::view::{draw, hostile};
@@ -1021,5 +1040,58 @@ mod tests {
         app.show_help = true;
         let screen = render_sized(&app, 120, 30);
         assert!(screen.contains("pick the repositories shown"), "{screen}");
+    }
+
+    #[test]
+    fn u_is_in_the_status_bar_and_the_help() {
+        let mut app = authors_app();
+        assert!(render(&app).contains("u authors"));
+        app.show_help = true;
+        let screen = render_sized(&app, 120, 30);
+        assert!(screen.contains("pick the authors shown"), "{screen}");
+    }
+
+    #[test]
+    fn the_title_says_which_authors_are_hidden() {
+        let mut app = authors_app();
+        press(&mut app, KeyCode::Char('u'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        let screen = render(&app);
+        assert!(
+            screen.contains("Review requested · 1 author hidden"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn an_empty_list_says_what_hides_its_pull_requests_by_author() {
+        let mut app = authors_app();
+        press(&mut app, KeyCode::Char('u'));
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Char(' '));
+            press(&mut app, KeyCode::Char('j'));
+        }
+        press(&mut app, KeyCode::Esc);
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains("Nothing here by the authors shown. u picks authors."),
+            "{screen}"
+        );
+
+        let mut app = authors_app();
+        press(&mut app, KeyCode::Char('u'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Esc);
+        let screen = render_sized(&app, 180, 12);
+        assert!(
+            screen.contains(
+                "Nothing here in the repositories and by the authors shown. f picks repositories; u picks authors."
+            ),
+            "{screen}"
+        );
     }
 }

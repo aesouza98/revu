@@ -43,7 +43,7 @@ The PR list refreshes its active tab on its own every 30 seconds while it is on 
 
 `R` on the PR list shows only the pull requests updated in the last 2 weeks; `R` again shows all.
 
-`f` on the PR list picks the repositories shown: `Space` hides or shows one, `Enter` shows only that one, `a` shows all again. revu saves the choice when it quits (`state.toml`, next to the config file) and starts with it.
+`f` on the PR list picks the repositories shown: `Space` hides or shows one, `Enter` shows only that one, `a` shows all again. `u` does the same for authors: it hides the pull requests of the authors you pick. revu saves both choices when it quits (`state.toml`, next to the config file) and starts with them.
 
 `W` marks a pull request you opened, or one picked on the *My repos* tab, ready for review, or a draft again. `M` merges and `X` closes one the same way. revu reads it from GitHub first and asks for the key again.
 
